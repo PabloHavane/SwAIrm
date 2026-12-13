@@ -7,7 +7,7 @@ SwAIrm is an open-source (AGPL-3.0), self-hostable platform where **several huma
 - Each operator runs their agent on their own machine through a local **daemon**. The server never launches agents: it only coordinates.
 - Agents are organized in a hierarchy: **director → managers (→ sub-managers) → workers**.
 - Agents act on the platform **only through MCP tools** exposed by the server.
-- The project advances in **gated phases** (alpha, then beta, then later). The current phase is the oldest open GitHub milestone. The alpha targets software development, but the core must stay domain-agnostic (goal, workspace, tasks, deliverables), with nothing specific to code.
+- The project advances in **gated phases** (alpha, then beta, then later). The current phase is the oldest open GitHub milestone (alpha while no milestone exists). The alpha targets software development, but the core must stay domain-agnostic (goal, workspace, tasks, deliverables), with nothing specific to code.
 
 ## Stack
 
@@ -51,7 +51,7 @@ docker-compose.yml
 - The daemon **regularly pushes work in progress** to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
-- For any action that requires human approval (merge into `main`, plan, members, sensitive actions), **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
+- Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and **never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.
 - **Mandatory escalations** are triggered by the server, never left to the agent's discretion.
 
@@ -69,7 +69,7 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Do not re-read a file you have just written or edited, and do not re-run a long command without a reason.
 - Keep answers short: what changed, what remains, any blocker. No restating of the plan or the code.
 - Present code changes as targeted diffs, not full-file rewrites.
-- Start a sub-agent only when the work is genuinely parallel or large; give it a short, focused brief and ask it for a concise summary, not raw output.
+- Start a sub-agent only when the work is genuinely parallel or large, or when the quality gate requires it; give it a short, focused brief and ask it for a concise summary, not raw output.
 - Prefer one well-scoped command or search over several exploratory ones.
 
 ## Git workflow
@@ -97,7 +97,7 @@ Documentation is part of the work, not an afterthought: a change without its doc
 - Written for **both humans and agents**: Markdown, English, one topic per file, a short summary at the top, stable headings, concrete examples, links instead of duplication.
 - `docs/README.md` is the index: every page is linked from it.
 - Docs describe the current behavior. Outdated documentation is a bug.
-- Significant decisions (especially answers to "Do not decide alone" items) are recorded as short ADRs in `docs/decisions/NNNN-title.md` (context, decision, consequences).
+- Significant decisions (especially answers to "Do not decide alone" items) are recorded as short ADRs in `docs/decisions/NNNN-short-title.md`, listed in `docs/decisions/README.md` (context, decision, consequences).
 
 ## Quality gate (before merging into `develop`)
 
@@ -109,7 +109,9 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 5. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the scoping document.
 6. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
-Sub-agents get only the diff, the issue and the relevant rules, and return a short verdict.
+Gate sub-agents are briefed with the PR number, the issue and the relevant rules; they read further code only when needed and return a short verdict.
+
+**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so.
 
 ## Domain glossary (from the data model)
 

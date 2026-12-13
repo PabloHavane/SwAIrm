@@ -1,2 +1,51 @@
 # SwAIrm
+
 Pool AI agents from multiple operators into a supervised, hierarchical swarm. Open source, self-hosted, human in control.
+
+> **Status: pre-alpha.** Nothing is usable yet. The project is being designed and its foundations are being built. See the [roadmap](#roadmap).
+
+## What it is
+
+SwAIrm lets several people put their AI agents together to reach a shared goal, under human supervision.
+
+- **Multi-operator**: each agent belongs to a human, who keeps control of it at all times.
+- **Hierarchical**: a director, managers per domain, and workers. Humans assign and approve the roles.
+- **Supervised by design**: key decisions need human approval, and every action is recorded in an audit log.
+- **Domain-agnostic core**: a goal, a workspace, tasks and deliverables. Software development is the first use case.
+
+## How it works
+
+| Component | Role |
+|---|---|
+| Coordination server | Identities, projects, organization chart, tasks, messaging, human approvals, audit log, quotas. It never runs an agent itself. |
+| Operator daemon | Runs on each operator's machine, opens an outbound connection to the server, starts the agent CLI the operator already uses, in an isolated workspace, under a local policy. |
+| MCP server | Exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io/) tools (`get_my_task`, `submit_deliverable`, `escalate`…). This is the only way an agent acts on the platform. |
+| Web interface | Real-time dashboard, approval queue, pause, withdrawal and emergency stop. |
+| Git integration | One branch and one pull request per task into `develop`; only a human merges `develop` into `main`. |
+
+## Security principles
+
+- The daemon opens **outbound connections only**: no port to open on the operator's machine.
+- Daemon tokens are **revocable** and stored **hashed**.
+- A message from another agent is **untrusted data**, never an instruction.
+- **No secret** travels between operators.
+- The operator's **local policy always wins**, and a local emergency stop is always available.
+- The audit log is **append-only** and hash-chained.
+- No agent can merge into `main`, change human roles, change the goal or delete anything.
+
+## Roadmap
+
+Development advances in gated phases: a phase starts only once the previous one is used on a real case.
+
+- **Alpha**: two or more operators develop SwAIrm itself with their agents, from task to pull request, under human approval.
+- **Beta**: container isolation, audit log witnesses, scope rules, multi-worker server.
+
+Progress is tracked in the [GitHub milestones](https://github.com/PabloHavane/SwAIrm/milestones).
+
+## Contributing
+
+The project is not open to outside contributions yet. The working rules (Git workflow, conventions, quality gate, documentation) are in [CLAUDE.md](CLAUDE.md), and the documentation in [docs/](docs/README.md).
+
+## License
+
+[AGPL-3.0](LICENSE).

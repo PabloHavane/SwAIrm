@@ -14,7 +14,7 @@ Check, in this order:
 2. **Correctness**: bugs, unhandled errors, edge cases, race conditions, broken migrations.
 3. **Tests**: every behavior change is tested; every security rule touched has an explicit test. Tests must not be weakened or skipped.
 4. **Documentation**: every new or changed behavior is documented in `docs/` and linked from `docs/README.md`; ADR present for significant decisions. Missing or outdated documentation is `(blocking)`.
-5. **Conformance**: conventions (Conventional Commits PR title, branch name, `Closes #n`, CHANGELOG entry), English naming, domain-agnostic core, no code copied from incompatible licenses, nothing beyond the issue's scope.
+5. **Conformance**: conventions (Conventional Commits PR title, Conventional Branch name, `Closes #n` unless the bootstrap exception of CLAUDE.md applies, CHANGELOG entry for user-facing changes), English naming, domain-agnostic core, no code copied from incompatible licenses, nothing beyond the issue's scope.
 
 Be frugal: read the diff and only the surrounding code you need. Do not report style nits a linter would catch.
 

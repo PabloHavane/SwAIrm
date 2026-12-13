@@ -3,6 +3,7 @@
 <!-- What changes and why, in a few lines. Title in Conventional Commits format. -->
 
 Closes #
+<!-- No issue? State the bootstrap exception from CLAUDE.md instead. -->
 
 ## Quality gate
 

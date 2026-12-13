@@ -16,3 +16,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Reviewer sub-agent: explicit token budget (diff first, targeted reads, review sized to risk, at most 5 findings, 8 turns).
+- Product owner sub-agent: same token budget (6 turns). Every future sub-agent must carry one (`CLAUDE.md`).

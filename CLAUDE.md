@@ -71,6 +71,7 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Present code changes as targeted diffs, not full-file rewrites.
 - Start a sub-agent only when the work is genuinely parallel or large, or when the quality gate requires it; give it a short, focused brief and ask it for a concise summary, not raw output.
 - Prefer one well-scoped command or search over several exploratory ones.
+- Every sub-agent definition in `.claude/agents/` carries a **token budget**: a `maxTurns` limit, a read strategy (targeted reads, no repository exploration), a capped output, and a `PARTIAL:` verdict when it runs out of turns. `reviewer.md` is the reference.
 
 ## Git workflow
 

@@ -1,0 +1,39 @@
+name: Task
+description: A unit of work (feature, chore, docs) with acceptance criteria.
+labels: ["feature"]
+body:
+  - type: markdown
+    attributes:
+      value: "Set the milestone (phase) after creating the issue. Adjust the label if this is a chore or docs task."
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this task delivers and why, in a few sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Verifiable criteria, one per line. The product-owner agent checks the PR against them.
+      placeholder: "- [ ] ..."
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Out of scope
+      description: What this task deliberately does not do.
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Scoping document section, related issues, ADRs.
+  - type: checkboxes
+    id: impacts
+    attributes:
+      label: Impacts
+      options:
+        - label: Touches a security rule (add the `security` label)
+        - label: Depends on an open question from CLAUDE.md (add the `decision` or `blocked` label)

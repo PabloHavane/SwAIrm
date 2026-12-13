@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
+- Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.
+- README describing the project, its principles and its status.
+- Issue forms (task, bug, decision), pull request template and security policy (`SECURITY.md`).
+
+### Changed
+
+- Reviewer sub-agent: explicit token budget (diff first, targeted reads, review sized to risk, at most 5 findings, 8 turns).
+- Product owner sub-agent: same token budget (6 turns). Every future sub-agent must carry one (`CLAUDE.md`).

@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work as documented.
+labels: ["bugfix"]
+body:
+  - type: markdown
+    attributes:
+      value: "For a security vulnerability, do not open an issue: use private vulnerability reporting (see SECURITY.md)."
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happens
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+      description: Link the documentation that describes the expected behavior, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit

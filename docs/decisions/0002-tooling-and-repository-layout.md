@@ -11,6 +11,13 @@ Issue #12: before the repository skeleton (#16) can be created, the project need
 
 The daemon is installed on every operator's machine: it must not ship server code or server dependencies.
 
+Sources:
+[Python version status](https://devguide.python.org/versions/),
+[uv workspaces](https://docs.astral.sh/uv/concepts/projects/workspaces),
+[uv locking and syncing](https://docs.astral.sh/uv/concepts/projects/sync/),
+[ty 1.0 release notes](https://newreleases.io/project/pypi/ty/release/1.0.0),
+[Alembic changelog](https://alembic.sqlalchemy.org/en/latest/changelog.html).
+
 ## Decision
 
 | Topic | Choice |
@@ -37,7 +44,7 @@ docs/
 docker-compose.yml
 ```
 
-- `swairm_daemon` may depend on `swairm_shared` only, never on `swairm_server`; `swairm_shared` depends on neither. This is enforced by Ruff banned imports (`flake8-tidy-imports`) and by a test, since uv does not enforce it.
+- `swairm_daemon` may depend on `swairm_shared` only, never on `swairm_server`; `swairm_shared` depends on neither. This is enforced by Ruff banned imports (`flake8-tidy-imports`) and by a test, since uv does not enforce it. Both are added with the skeleton (#16).
 - Package names are provisional: the project name is still an open question. They are renamed, if needed, before v0.1.0.
 - The data access style (ORM or SQLAlchemy Core) is left to the data model issue.
 - All tool versions are pinned (lockfile, pre-commit or CI action versions).

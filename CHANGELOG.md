@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
 - Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.
 - README describing the project, its principles and its status.
+- Issue forms (task, bug, decision), pull request template and security policy (`SECURITY.md`).
 
 ### Changed
 

@@ -10,3 +10,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
+- Documentation index (`docs/README.md`) and ADR folder.

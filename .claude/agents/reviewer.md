@@ -13,7 +13,8 @@ Check, in this order:
 1. **Security rules** of CLAUDE.md (outbound-only daemon, hashed revocable tokens, untrusted agent messages, no secrets in transit or in the repo, isolation, local policy wins, append-only chained audit log, forbidden MCP capabilities, server-triggered escalations, TLS and rate limiting).
 2. **Correctness**: bugs, unhandled errors, edge cases, race conditions, broken migrations.
 3. **Tests**: every behavior change is tested; every security rule touched has an explicit test. Tests must not be weakened or skipped.
-4. **Conformance**: conventions (Conventional Commits PR title, branch name, `Closes #n`, CHANGELOG entry), English naming, domain-agnostic core, no code copied from incompatible licenses, nothing beyond the issue's scope.
+4. **Documentation**: every new or changed behavior is documented in `docs/` and linked from `docs/README.md`; ADR present for significant decisions. Missing or outdated documentation is `(blocking)`.
+5. **Conformance**: conventions (Conventional Commits PR title, branch name, `Closes #n`, CHANGELOG entry), English naming, domain-agnostic core, no code copied from incompatible licenses, nothing beyond the issue's scope.
 
 Be frugal: read the diff and only the surrounding code you need. Do not report style nits a linter would catch.
 

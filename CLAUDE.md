@@ -90,14 +90,24 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Tables, columns, entities, functions and MCP tools: **in English**. Code, comments, docs, commits and PRs: in English.
 - Person and agent names are **copied** into tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
 
+## Documentation
+
+Documentation is part of the work, not an afterthought: a change without its documentation is not done.
+- Every feature, component, protocol, MCP tool, configuration option and operator procedure is documented in `docs/`, **in the same PR** as the change.
+- Written for **both humans and agents**: Markdown, English, one topic per file, a short summary at the top, stable headings, concrete examples, links instead of duplication.
+- `docs/README.md` is the index: every page is linked from it.
+- Docs describe the current behavior. Outdated documentation is a bug.
+- Significant decisions (especially answers to "Do not decide alone" items) are recorded as short ADRs in `docs/decisions/NNNN-title.md` (context, decision, consequences).
+
 ## Quality gate (before merging into `develop`)
 
 Autonomy comes with self-control. A PR is merged only when all of these hold:
 1. CI is green (lint, tests). Never skip, disable or weaken a check to make it pass.
 2. Every change comes with tests; every security rule touched has an explicit test.
-3. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
-4. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the scoping document.
-5. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
+3. Documentation is added or updated (see above).
+4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
+5. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the scoping document.
+6. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
 Sub-agents get only the diff, the issue and the relevant rules, and return a short verdict.
 

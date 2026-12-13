@@ -21,6 +21,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: security
+    attributes:
+      label: Security considerations
+      description: Assets at stake, who could abuse this and how, and the controls planned. Write "None" only after thinking about it.
+    validations:
+      required: true
+  - type: textarea
     id: scope
     attributes:
       label: Out of scope

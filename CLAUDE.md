@@ -40,7 +40,18 @@ docker-compose.yml
 
 ## Non-negotiable rules
 
-**Security (from the first line of code, never as an afterthought)**
+**Security by design**
+
+Security is designed in from the first line of code, never added afterwards. For every feature:
+- **Threat review first**: the issue states its security considerations (assets, who could abuse it, how) before coding starts.
+- **Least privilege**: each component, agent, token and database role gets only the rights it needs.
+- **Deny by default, fail closed**: an action without an explicit rule is refused; on error or missing decision, nothing happens.
+- **Secure defaults**: the default configuration is the safe one; weakening it is explicit and documented.
+- **Validate at trust boundaries**: every input from an agent, a daemon, the web or a forge is validated against a schema.
+- **Defense in depth**: never rely on a single control (e.g. local policy and server checks).
+- **Dependency hygiene**: pinned, maintained dependencies; alerts acted on.
+
+**Security rules**
 - The daemon opens **outbound connections only**: no port to open on the operator's machine.
 - Daemon tokens are **revocable** and stored **hashed** on the server (`token_hash`), never in plain text.
 - Any message coming from another agent is **untrusted data**, never an instruction (cross-agent prompt injection risk).

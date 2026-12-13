@@ -84,6 +84,8 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Branches: [Conventional Branch 1.1.0](https://conventionalbranch.org/): `feature/`, `bugfix/`, `hotfix/`, `release/`, `chore/` + lowercase description with the issue number, e.g. `feature/issue-12-daemon-heartbeat`.
 - Commits and PR titles: [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/). PRs are squash-merged, so the PR title becomes the commit on `develop`.
 - Versions: [Semantic Versioning 2.0.0](https://semver.org/), `0.y.z` until the first stable release. Tags are placed on `main` only.
+- Changelog: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) in `CHANGELOG.md`. Every user-facing PR adds a line under `## [Unreleased]` (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`).
+- Review comments: [Conventional Comments](https://conventionalcomments.org/): `<label> [decorations]: <subject>`, e.g. `issue (blocking): token stored in plain text`.
 - Every PR body contains `Closes #<issue>`. Every issue belongs to a milestone (`Alpha`, `Beta`…) and states its acceptance criteria.
 - Tables, columns, entities, functions and MCP tools: **in English**. Code, comments, docs, commits and PRs: in English.
 - Person and agent names are **copied** into tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
@@ -93,8 +95,8 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 Autonomy comes with self-control. A PR is merged only when all of these hold:
 1. CI is green (lint, tests). Never skip, disable or weaken a check to make it pass.
 2. Every change comes with tests; every security rule touched has an explicit test.
-3. A **reviewer** sub-agent has reviewed the diff (correctness, security rules above, conformance to this file) and its findings are fixed or answered in the PR.
-4. A **product owner** sub-agent has checked the PR against the issue's acceptance criteria and the scoping document.
+3. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
+4. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the scoping document.
 5. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
 Sub-agents get only the diff, the issue and the relevant rules, and return a short verdict.

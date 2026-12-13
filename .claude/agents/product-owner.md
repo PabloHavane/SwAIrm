@@ -17,7 +17,7 @@ Check:
 4. **User value**: the behavior is usable as described (docs or README updated when an operator would need them, CHANGELOG entry present).
 
 **Token budget.** Tokens are scarce for every contributor: spend them only on what decides the verdict.
-- Start with `gh issue view <n>` and `gh pr view <n> --json title,body,commits`, then `gh pr diff <n> --name-only`.
+- Start with `gh issue view <n>` (if there is an issue) and `gh pr view <n> --json title,body,commits`, then `gh pr diff <n> --name-only`.
 - Read the diff only for the files that prove or disprove a criterion; never read whole files or explore the repository.
 - Do not review code quality (the reviewer does that), and do not restate the issue or the diff.
 - On a re-check, look only at the commits added since the previous check.

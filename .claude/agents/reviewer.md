@@ -23,6 +23,7 @@ Check, in this order:
 - Size the review to the risk: security-sensitive code (auth, tokens, daemon, audit log, MCP tools, migrations) gets full attention; docs, config and tests get a consistency check only.
 - On a re-review, read only the commits added since the previous review.
 - Do not report style nits a linter would catch, praise, or restate the diff.
+- If you are running out of turns, stop exploring and give your verdict on what you have read, prefixed with `PARTIAL:` and the files you did not review.
 
 Output, nothing else:
 - A verdict line: `APPROVE` or `CHANGES REQUESTED`.

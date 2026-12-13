@@ -1,0 +1,27 @@
+name: Decision
+description: An open question that a human must decide; the answer is recorded as an ADR.
+labels: ["decision"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: textarea
+    id: options
+    attributes:
+      label: Options
+      description: Each option with its pros, cons and sources.
+    validations:
+      required: true
+  - type: textarea
+    id: blocks
+    attributes:
+      label: What it blocks
+      description: Issues or features waiting on this decision.
+  - type: input
+    id: adr
+    attributes:
+      label: ADR
+      description: Filled in once decided, e.g. docs/decisions/0002-agent-git-identity.md

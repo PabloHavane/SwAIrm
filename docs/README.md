@@ -1,0 +1,10 @@
+# SwAIrm documentation
+
+SwAIrm is a self-hostable platform where several human operators pool their AI agents to reach a shared goal, under human supervision. This folder documents how it works and how to use it, for humans and agents alike.
+
+## Index
+
+- [Decisions](decisions/README.md): architecture decision records (ADRs), one file per decision.
+  - [0001 — Claude Code merges its own PRs into develop before the alpha](decisions/0001-claude-code-merges-into-develop.md)
+
+Every new page must be linked from this index.

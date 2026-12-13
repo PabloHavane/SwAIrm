@@ -1,3 +1,9 @@
+# Claude
+CLAUDE.local.md
+
+# VS Code
+.vscode/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]

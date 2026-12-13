@@ -51,7 +51,7 @@ docker-compose.yml
 - The daemon **regularly pushes work in progress** to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
-- Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and **never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
+- Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.
 - **Mandatory escalations** are triggered by the server, never left to the agent's discretion.
 
@@ -86,7 +86,7 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Versions: [Semantic Versioning 2.0.0](https://semver.org/), `0.y.z` until the first stable release. Tags are placed on `main` only.
 - Changelog: [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) in `CHANGELOG.md`. Every user-facing PR adds a line under `## [Unreleased]` (`Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, `Security`).
 - Review comments: [Conventional Comments](https://conventionalcomments.org/): `<label> [decorations]: <subject>`, e.g. `issue (blocking): token stored in plain text`.
-- Every PR body contains `Closes #<issue>`. Every issue belongs to a milestone (`Alpha`, `Beta`…) and states its acceptance criteria.
+- Every PR body contains `Closes #<issue>`, and branch names carry the issue number, except under the bootstrap exception (see Quality gate). Every issue states its acceptance criteria and belongs to a milestone (`Alpha`, `Beta`…) once milestones exist.
 - Tables, columns, entities, functions and MCP tools: **in English**. Code, comments, docs, commits and PRs: in English.
 - Person and agent names are **copied** into tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
 
@@ -111,7 +111,7 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 
 Gate sub-agents are briefed with the PR number, the issue and the relevant rules; they read further code only when needed and return a short verdict.
 
-**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so.
+**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so, and the `product-owner` checks the PR against the user's explicit request and the scoping document.
 
 ## Domain glossary (from the data model)
 

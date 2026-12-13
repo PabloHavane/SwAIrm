@@ -44,7 +44,7 @@ Progress is tracked in the [GitHub milestones](https://github.com/PabloHavane/Sw
 
 ## Contributing
 
-The project is not open to outside contributions yet. The working rules (Git workflow, conventions, quality gate, documentation) are in [CLAUDE.md](CLAUDE.md), and the documentation in [docs/](docs/README.md).
+The working rules (Git workflow, conventions, quality gate, documentation) are in [CLAUDE.md](CLAUDE.md), and the documentation in [docs/](docs/README.md).
 
 ## License
 

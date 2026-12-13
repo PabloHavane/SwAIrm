@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.
 - README describing the project, its principles and its status.
 - Issue forms (task, bug, decision), pull request template and security policy (`SECURITY.md`).
+- ADR 0002: tooling (Python 3.14, uv workspace, Ruff, mypy, pytest, Alembic) and repository layout.
 
 ### Changed
 

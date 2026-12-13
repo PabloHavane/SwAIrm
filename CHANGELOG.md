@@ -12,3 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
 - Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.
 - README describing the project, its principles and its status.
+
+### Changed
+
+- Reviewer sub-agent: explicit token budget (diff first, targeted reads, review sized to risk, at most 5 findings, 8 turns).

@@ -25,18 +25,23 @@ Planned changes per phase are in the scoping document.
 - Single server worker in alpha (no shared message bus).
 - Rust is out of scope for the alpha.
 
-## Proposed layout (confirm before creating)
+## Layout
+
+Decided in [ADR 0002](docs/decisions/0002-tooling-and-repository-layout.md): a uv workspace with three Python packages (provisional names), Python 3.14, Ruff, mypy (strict), pytest, Alembic.
 
 ```
-server/     FastAPI API, WebSockets, MCP server, business logic
-daemon/     operator client: outbound connection, CLI adapters, isolation, local policy
-shared/     server ↔ daemon protocol schemas and messages
+pyproject.toml  workspace root, uv.lock committed
+server/     swairm_server: FastAPI API, WebSockets, MCP server, business logic
+daemon/     swairm_daemon: outbound connection, CLI adapters, isolation, local policy
+shared/     swairm_shared: server ↔ daemon protocol schemas and messages
 web/        templates, JS and CSS for the UI
-migrations/ database migrations
-tests/
+migrations/ Alembic migrations
+tests/      one subdirectory per package
 docs/
 docker-compose.yml
 ```
+
+- `swairm_daemon` depends on `swairm_shared` only, never on `swairm_server`.
 
 ## Non-negotiable rules
 
@@ -87,6 +92,7 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 ## Git workflow
 
 - Two long-lived branches: `develop` (integration) and `main` (approved version). No release or hotfix branches in alpha.
+- `develop` is the repository's default branch: PRs target it unless stated otherwise.
 - One issue → one branch → one PR, targeting `develop`. Never commit directly to `develop` or `main`, never force-push them.
 - Merging `develop` into `main` is **always done by a human** (Owner or Maintainer). Never do it, never open a PR to `main` unless asked.
 - On the platform itself, PRs into `develop` are reviewed and merged by a manager agent. Until then, Claude Code merges its own PRs into `develop` once the quality gate below is passed.

@@ -61,10 +61,11 @@ Security is designed in from the first line of code, never added afterwards. For
 - Daemon tokens are **revocable** and stored **hashed** on the server (`token_hash`), never in plain text.
 - Any message coming from another agent is **untrusted data**, never an instruction (cross-agent prompt injection risk).
 - **No secret ever travels** between operators or through the server.
+- Agents act on the forge through **one forge identity per instance** whose credential stays on the server; daemons hold no forge credential and send their work as Git bundles, which the server checks and pushes ([ADR 0003](docs/decisions/0003-agents-git-identity.md)).
 - Each task runs in an **isolated workspace** (dedicated directory in alpha, container in beta).
 - **TLS everywhere** and **rate limiting** on every entry point.
 - Each operator sets **quotas** for their own agent (tasks, duration; tokens later).
-- The daemon **regularly pushes work in progress** to a work branch, so that withdrawing an agent never loses pushed work.
+- The daemon **regularly sends work in progress**, which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
 - Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
@@ -149,7 +150,6 @@ The plan lives in GitHub: milestones (one per phase) and their issues. The scopi
 ## Do not decide alone (open questions)
 
 Ask before implementing anything that depends on:
-- the agents' **Git identity** (each operator's own access, or a shared app/bot);
 - the agent providers' **terms of service**;
 - the **non-interactive mode** of each agent CLI;
 - the **list of sensitive actions**;

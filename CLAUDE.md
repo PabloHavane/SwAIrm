@@ -67,6 +67,7 @@ Security is designed in from the first line of code, never added afterwards. For
 - Each operator sets **quotas** for their own agent (tasks, duration; tokens later).
 - The daemon **regularly sends work in progress**, which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
+- Agent CLIs run with an **API key by default**; a subscription is an explicit opt-in in the local policy, offered only where the provider's terms allow it. SwAIrm never handles provider credentials ([ADR 0004](docs/decisions/0004-agent-providers-terms.md)).
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
 - Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.
@@ -150,7 +151,7 @@ The plan lives in GitHub: milestones (one per phase) and their issues. The scopi
 ## Do not decide alone (open questions)
 
 Ask before implementing anything that depends on:
-- the agent providers' **terms of service**;
+- the **terms of service** of any new agent provider (re-checked per adapter, see ADR 0004);
 - the **non-interactive mode** of each agent CLI;
 - the **list of sensitive actions**;
 - **default values** (attempts, thresholds, quotas, hierarchy limits);

@@ -5,3 +5,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0001 — Claude Code merges its own PRs into develop before the alpha](0001-claude-code-merges-into-develop.md)
 - [0002 — Tooling and repository layout](0002-tooling-and-repository-layout.md)
 - [0003 — Agents' Git identity: one forge identity per instance, server-side pushes](0003-agents-git-identity.md)
+- [0004 — Agent providers' terms: API key by default, subscription as an explicit operator opt-in](0004-agent-providers-terms.md)

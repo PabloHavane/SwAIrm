@@ -8,5 +8,6 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
   - [0001 — Claude Code merges its own PRs into develop before the alpha](decisions/0001-claude-code-merges-into-develop.md)
   - [0002 — Tooling and repository layout](decisions/0002-tooling-and-repository-layout.md)
   - [0003 — Agents' Git identity: one forge identity per instance, server-side pushes](decisions/0003-agents-git-identity.md)
+  - [0004 — Agent providers' terms: API key by default, subscription as an explicit operator opt-in](decisions/0004-agent-providers-terms.md)
 
 Every new page must be linked from this index.

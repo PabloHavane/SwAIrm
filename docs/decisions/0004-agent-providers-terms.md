@@ -36,5 +36,5 @@ Option C, for every agent CLI:
 
 - The default configuration stays within published terms; operators who opt in to a subscription accept a possible account suspension without notice.
 - An operator whose account is suspended loses their agent mid-task: requeue and regular work-in-progress pushes cover it.
-- Operator docs must explain both modes and the cost of API keys.
+- Operator docs must explain both modes and the cost of API keys (tracked in #36); the opt-in setting belongs to the local policy (#23) and the Claude Code adapter (#24).
 - The grey area is to be cleared in the beta (#42): written clarification from providers, then this ADR is confirmed or superseded.

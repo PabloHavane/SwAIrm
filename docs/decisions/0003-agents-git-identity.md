@@ -32,9 +32,13 @@ Sources:
 Option **B2**.
 
 - Each SwAIrm instance has **one forge identity**: a GitHub App on GitHub, a project access token bot on GitLab, an equivalent to be chosen for Forgejo. Its credential lives **only on the server**.
-- The forge identity gets the **least privilege** needed: write access to contents and pull requests on the project repository only.
+- The forge identity gets the **least privilege** needed: write access to contents and pull requests on the project repository only, never the GitHub `workflows` permission, so agent work cannot change CI files. On GitLab, the bot has the Developer role, below the Maintainers allowed on `main`. One installation or token per project repository, rotatable.
 - The forge forbids it to update `main`: on GitHub, a `main` ruleset with "Restrict updates" whose bypass list holds only Maintainers and Owners; on GitLab, `main` protected with push and merge allowed to Maintainers only. `develop` requires a pull request.
-- **Daemons hold no forge credential.** A daemon sends its work as a Git bundle to the server. The server **checks before pushing** that the bundle only updates the task's work branch, and refuses anything else (deny by default).
+- **Daemons hold no forge credential.** A daemon sends its work as a Git bundle to the server. The server **checks before pushing** that the bundle only updates the task's work branch, and refuses anything else (deny by default). The bundle comes from an untrusted daemon:
+  - size and object count are capped;
+  - it is fetched into a scratch ref with hooks and repository config disabled, without submodule or LFS handling;
+  - the push is fast-forward only: no force, no deletion;
+  - commit author and committer are validated against the agent's identity, so an agent cannot impersonate its operator or another agent.
 - The server opens PRs and merges into `develop` on behalf of a manager agent, after its own checks. It has no code path that merges into `main`.
 - Each push, PR and merge is recorded in `audit_event` with the agent, operator, task and commit SHA.
 - Humans keep using their own forge accounts.
@@ -42,6 +46,8 @@ Option **B2**.
 ## Consequences
 
 - A merge into `main` by an agent is blocked twice: by the server, and by the forge's own branch rules.
+- On `develop`, the forge adds only required status checks (CI): the server opens and merges those PRs itself, so its merge checks are the main control there. This is accepted for the alpha.
+- A server compromise exposes the forge identity of every project on the instance; scoping each credential to one repository limits the reach of a leak to a project.
 - The server holds a high-value secret (the App private key or GitLab token): it is stored outside the database and code, readable only by the server process, and rotated on a schedule (automated on GitLab).
 - The server keeps a local clone of each project repository to receive bundles and push: more server-side work and disk for the alpha.
 - "The daemon regularly pushes work in progress" now means: the daemon regularly sends bundles, and the server pushes them.

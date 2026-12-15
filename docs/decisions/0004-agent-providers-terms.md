@@ -1,5 +1,7 @@
 # 0004 — Agent providers' terms: API key by default, subscription as an explicit operator opt-in
 
+Status: narrowed by [ADR 0005](0005-attached-agent-model.md): applies only to a future launched mode.
+
 ## Context
 
 Issue #7: may an operator's subscription be driven by a SwAIrm daemon? SwAIrm runs the provider's own, unmodified CLI on the operator's machine, signed in with the operator's own account; SwAIrm never sees the credentials. Official terms were read in December 2026. This is not legal advice.

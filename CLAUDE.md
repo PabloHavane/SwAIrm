@@ -4,7 +4,7 @@
 
 SwAIrm is an open-source (AGPL-3.0), self-hostable platform where **several human operators pool their AI agents** to reach a shared goal, **under human supervision**.
 
-- Each operator runs their agent on their own machine through a local **daemon**. The server never launches agents: it only coordinates.
+- Each operator starts and supervises their own agent on their own machine; the agent connects to SwAIrm through a local **daemon** that serves the MCP tools ([ADR 0005](docs/decisions/0005-attached-agent-model.md)). Neither the server nor the daemon launches agents: they only coordinate.
 - Agents are organized in a hierarchy: **director → managers (→ sub-managers) → workers**.
 - Agents act on the platform **only through MCP tools** exposed by the server.
 - The project advances in **gated phases** (alpha, then beta, then later). The current phase is the oldest open GitHub milestone (alpha while no milestone exists). The alpha targets software development, but the core must stay domain-agnostic (goal, workspace, tasks, deliverables), with nothing specific to code.
@@ -32,7 +32,7 @@ Decided in [ADR 0002](docs/decisions/0002-tooling-and-repository-layout.md): a u
 ```
 pyproject.toml  workspace root, uv.lock committed
 server/     swairm_server: FastAPI API, WebSockets, MCP server, business logic
-daemon/     swairm_daemon: outbound connection, CLI adapters, isolation, local policy
+daemon/     swairm_daemon: outbound connection, local MCP server, task workspaces, local policy
 shared/     swairm_shared: server ↔ daemon protocol schemas and messages
 web/        templates, JS and CSS for the UI
 migrations/ Alembic migrations
@@ -65,9 +65,10 @@ Security is designed in from the first line of code, never added afterwards. For
 - Each task runs in an **isolated workspace** (dedicated directory in alpha, container in beta).
 - **TLS everywhere** and **rate limiting** on every entry point.
 - Each operator sets **quotas** for their own agent (tasks, duration; tokens later).
-- The daemon **regularly sends work in progress**, which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
+- The daemon **regularly sends work in progress** (a daemon-side timer bundles the task workspace), which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
-- Agent CLIs run with an **API key by default**; a subscription is an explicit opt-in in the local policy, set by the operator only (never by the server), offered only where the provider's terms allow it. SwAIrm never handles provider credentials ([ADR 0004](docs/decisions/0004-agent-providers-terms.md)).
+- SwAIrm **never handles model provider credentials**: the operator's agent uses its own configuration, and the operator is responsible for their provider's terms ([ADR 0005](docs/decisions/0005-attached-agent-model.md); ADR 0004 applies only to a future launched mode).
+- **Task isolation is a security priority**: one fresh workspace per task with no secret and no Git remote, MCP-side path checks by the daemon, and documented agent confinement. The daemon cannot confine the agent's own tools: say so wherever isolation is described (ADR 0005).
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
 - Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.
@@ -151,8 +152,7 @@ The plan lives in GitHub: milestones (one per phase) and their issues. The scopi
 ## Do not decide alone (open questions)
 
 Ask before implementing anything that depends on:
-- the **terms of service** of any new agent provider (re-checked per adapter, see ADR 0004);
-- the **non-interactive mode** of each agent CLI;
+- reintroducing a **launched agent mode** (daemon starting agent CLIs), and the provider terms it would involve (ADR 0004);
 - the **list of sensitive actions**;
 - **default values** (attempts, thresholds, quotas, hierarchy limits);
 - the project **name**.

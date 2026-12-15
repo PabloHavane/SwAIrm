@@ -23,17 +23,21 @@ Findings on Claude Code's non-interactive mode, kept for a future launched mode 
 The alpha uses the **attached model**. The launched model may come back later as an option for strict isolation (beta, with containers).
 
 - The **operator starts and supervises their agent**, any MCP-capable agent, with its own configuration and model access. SwAIrm never launches it and never handles its credentials.
-- The **daemon serves SwAIrm's MCP tools locally**. The agent starts it as an stdio MCP server, which bridges to the running daemon over a local socket readable only by the operator. No network port is opened.
+- The **daemon serves SwAIrm's MCP tools locally**. The agent starts it as an stdio MCP server, which bridges to the running daemon over a local Unix socket. No network port is opened. The socket:
+  - has mode `0600` in a `0700` directory owned by the daemon's user;
+  - checks the connecting process's credentials (`SO_PEERCRED`) and serves only the expected user;
+  - binds one agent session to one task at a time, and refuses any other local process.
 - The **daemon stays the gatekeeper**: every tool call goes through the local policy first, then the server. An agent can only act on the platform through these tools.
 - Waiting for work is a **blocking MCP tool** (for example `wait_for_task`) that returns on a new task or after a timeout shorter than the agent's tool timeout.
-- **Work is handed back through MCP** (for example `submit_work`): the daemon builds the Git bundle from the task workspace and sends it to the server (ADR 0003).
-- **Task isolation is a security priority**, enforced by the daemon as far as it can and completed by the operator's agent configuration:
+- **Work is handed back through MCP** (for example `submit_work`): the daemon builds the Git bundle from the task workspace and sends it to the server (ADR 0003). Independently of the agent, a daemon-side timer regularly bundles the commits in the workspace, so withdrawing an agent never loses committed work.
+- **Task isolation is a security priority.** The daemon enforces what it controls (the workspace and the MCP tools); the agent's own shell and file tools are outside its reach and are confined only by the operator's agent configuration. Mandatory, enforced by the daemon:
   - one fresh workspace per task, created by the daemon outside the operator's personal directories, holding no secret and no Git remote, with Git hooks and local config removed;
   - tool calls and `submit_work` only accept paths inside the task workspace; symlinks or files pointing outside it are refused;
   - the bundle is checked before it leaves (task branch only, size limits, no hooks or config);
   - content from other agents is returned as untrusted data, never as instructions;
-  - operator docs give, per supported agent, the configuration that confines it to the workspace (permissions, sandbox), and strongly recommend running the agent under a dedicated OS user or in a container;
   - the daemon refuses to serve tasks until the operator has acknowledged the isolation checklist in the local policy.
+
+  Recommended, documented, not enforceable by the daemon: per supported agent, the configuration that confines it to the workspace (permissions, sandbox); running the agent under a dedicated OS user or in a container.
 - **Quotas** (tasks, duration) are enforced on the MCP side: the daemon refuses new tasks and marks overdue tasks. The **emergency stop** immediately cuts every MCP tool, abandons the task workspace and reports it; stopping the agent process is the operator's action.
 - ADR 0004 now applies only to a future launched mode; in the attached model, each operator is responsible for their own provider's terms.
 

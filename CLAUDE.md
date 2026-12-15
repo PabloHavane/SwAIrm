@@ -65,10 +65,10 @@ Security is designed in from the first line of code, never added afterwards. For
 - Each task runs in an **isolated workspace** (dedicated directory in alpha, container in beta).
 - **TLS everywhere** and **rate limiting** on every entry point.
 - Each operator sets **quotas** for their own agent (tasks, duration; tokens later).
-- The daemon **regularly sends work in progress**, which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
+- The daemon **regularly sends work in progress** (a daemon-side timer bundles the task workspace), which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
 - SwAIrm **never handles model provider credentials**: the operator's agent uses its own configuration, and the operator is responsible for their provider's terms ([ADR 0005](docs/decisions/0005-attached-agent-model.md); ADR 0004 applies only to a future launched mode).
-- **Task isolation is a security priority**: one fresh workspace per task with no secret and no Git remote, paths outside it refused by the daemon, and documented agent confinement (ADR 0005).
+- **Task isolation is a security priority**: one fresh workspace per task with no secret and no Git remote, MCP-side path checks by the daemon, and documented agent confinement. The daemon cannot confine the agent's own tools: say so wherever isolation is described (ADR 0005).
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
 - Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.

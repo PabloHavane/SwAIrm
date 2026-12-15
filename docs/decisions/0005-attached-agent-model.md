@@ -37,7 +37,10 @@ The alpha uses the **attached model**. The launched model may come back later as
   - content from other agents is returned as untrusted data, never as instructions;
   - the daemon refuses to serve tasks until the operator has acknowledged the isolation checklist in the local policy.
 
-  Recommended, documented, not enforceable by the daemon: per supported agent, the configuration that confines it to the workspace (permissions, sandbox); running the agent under a dedicated OS user or in a container.
+  Recommended, documented, not enforceable by the daemon:
+  - per supported agent, the configuration that confines it to the workspace (permissions, sandbox);
+  - running the agent under a dedicated OS user;
+  - running the agent in an isolated environment (dedicated VM, container…). Providing such an environment is a candidate SwAIrm feature (#45).
 - **Quotas** (tasks, duration) are enforced on the MCP side: the daemon refuses new tasks and marks overdue tasks. The **emergency stop** immediately cuts every MCP tool, abandons the task workspace and reports it; stopping the agent process is the operator's action.
 - ADR 0004 now applies only to a future launched mode; in the attached model, each operator is responsible for their own provider's terms.
 

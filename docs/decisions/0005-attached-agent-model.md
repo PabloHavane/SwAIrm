@@ -29,10 +29,10 @@ The alpha uses the **attached model**. The launched model may come back later as
   - binds one agent session to one task at a time, and refuses any other local process.
 - The **daemon stays the gatekeeper**: every tool call goes through the local policy first, then the server. An agent can only act on the platform through these tools.
 - Waiting for work is a **blocking MCP tool** (for example `wait_for_task`) that returns on a new task or after a timeout shorter than the agent's tool timeout.
-- **Work is handed back through MCP** (for example `submit_work`): the daemon builds the Git bundle from the task workspace and sends it to the server (ADR 0003). Independently of the agent, a daemon-side timer regularly bundles the commits in the workspace, so withdrawing an agent never loses committed work.
+- **Work is handed back through MCP** (for example `submit_deliverable`): the daemon builds the Git bundle from the task workspace and sends it to the server (ADR 0003). Independently of the agent, a daemon-side timer regularly bundles the commits in the workspace, so withdrawing an agent never loses committed work.
 - **Task isolation is a security priority.** The daemon enforces what it controls (the workspace and the MCP tools); the agent's own shell and file tools are outside its reach and are confined only by the operator's agent configuration. Mandatory, enforced by the daemon:
   - one fresh workspace per task, created by the daemon outside the operator's personal directories, holding no secret and no Git remote, with Git hooks and local config removed;
-  - tool calls and `submit_work` only accept paths inside the task workspace; symlinks or files pointing outside it are refused;
+  - tool calls and `submit_deliverable` only accept paths inside the task workspace; symlinks or files pointing outside it are refused;
   - the bundle is checked before it leaves (task branch only, size limits, no hooks or config);
   - content from other agents is returned as untrusted data, never as instructions;
   - the daemon refuses to serve tasks until the operator has acknowledged the isolation checklist in the local policy.

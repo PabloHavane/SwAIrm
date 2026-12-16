@@ -70,9 +70,10 @@ Security is designed in from the first line of code, never added afterwards. For
 - SwAIrm **never handles model provider credentials**: the operator's agent uses its own configuration, and the operator is responsible for their provider's terms ([ADR 0005](docs/decisions/0005-attached-agent-model.md); ADR 0004 applies only to a future launched mode).
 - **Task isolation is a security priority**: one fresh workspace per task with no secret and no Git remote, MCP-side path checks by the daemon, and documented agent confinement. The daemon cannot confine the agent's own tools: say so wherever isolation is described (ADR 0005).
 - `audit_event` is **append-only**, chained with `previous_hash`. No update or delete route.
-- Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **performed by humans only**: an agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
+- Actions that require human approval (merge into `main`, plan, members, reorganizations, sensitive actions) are **decided by humans only**; the server executes them only after approval. An agent may at most request the approval, and only for actions its operator's role allows: **an agent never has more rights than its operator**. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.
 - No MCP tool may merge into `main`, change human roles, change the goal, or delete anything.
 - **Mandatory escalations** are triggered by the server, never left to the agent's discretion.
+- **Sensitive actions** are detected by the server from each deliverable and can only be raised, never lowered, by an agent ([ADR 0006](docs/decisions/0006-sensitive-actions.md)).
 
 **Method**
 - Work phase by phase: nothing from a phase until the previous one has passed its gate (criteria in the scoping document and in the milestone description).
@@ -153,6 +154,6 @@ The plan lives in GitHub: milestones (one per phase) and their issues. The scopi
 
 Ask before implementing anything that depends on:
 - reintroducing a **launched agent mode** (daemon starting agent CLIs), and the provider terms it would involve (ADR 0004);
-- the **list of sensitive actions**;
+- changing the **list of sensitive actions** (ADR 0006);
 - **default values** (attempts, thresholds, quotas, hierarchy limits);
 - the project **name**.

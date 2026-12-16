@@ -7,3 +7,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0003 — Agents' Git identity: one forge identity per instance, server-side pushes](0003-agents-git-identity.md)
 - [0004 — Agent providers' terms: API key by default, subscription as an explicit operator opt-in](0004-agent-providers-terms.md)
 - [0005 — Attached agent model: the operator runs the agent, the daemon serves MCP tools](0005-attached-agent-model.md)
+- [0006 — Sensitive actions: server-detected, human-approved, never lowered](0006-sensitive-actions.md)

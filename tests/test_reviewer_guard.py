@@ -55,6 +55,9 @@ def bash(command: str) -> str:
         "sort -uo out in",
         "sort --compress-program=sh in",
         "uniq in out",
+        'grep "x$HOME" docs/README.md',
+        "cat a\\'$(id)'",
+        "cat \\$HOME",
         "cat a#; touch x",
         "grep x a#|sh",
         "gh pr view 54 -w",
@@ -86,6 +89,8 @@ def test_guard_blocks_anything_but_reads(command: str) -> None:
         "gh pr diff 54 | grep -n security | head -20",
         "git show HEAD:README.md | wc -l",
         "grep -w token docs/security.md",
+        "grep -n 'token_hash$' docs/data-model.md",
+        "git log --format='%h <%an>' -3",
         "git diff -w develop",
     ],
 )

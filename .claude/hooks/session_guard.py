@@ -32,6 +32,10 @@ GH_SUBCOMMANDS = {
     *(("run", sub) for sub in ("view", "list", "watch")),
 }
 GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "--repo"}
+GH_FORBIDDEN_SHORT = set("weR")  # --web, --editor, --repo
+# Short gh flags that always take a value (body, base, title, file, head, jq, label…).
+# Not m, r, s: `gh pr merge -m/-r/-s` are booleans, so a scan must not stop there.
+GH_VALUE_SHORT = set("bBtFHqlapTLAS")
 GIT_NETWORK = {"push", "fetch", "pull"}
 INTEGRATION_BRANCH = "develop"
 LONG_LIVED_BRANCHES = {"main", "develop"}
@@ -172,6 +176,23 @@ def pr_target_problem(words: list[str]) -> str | None:
     return None
 
 
+def clustered_forbidden_flag(word: str) -> bool:
+    """Whether a cluster of short flags (`-cw` is `-c -w`) holds -w, -e or -R.
+
+    Scanning stops at the first flag that takes a value (`-Bdevelop`, `-tWeb`): the rest
+    of the word is that value. An unknown letter keeps the scan going, so a value flag
+    missing from the list errs towards refusing.
+    """
+    if not word.startswith("-") or word.startswith("--") or len(word) < 3:
+        return False
+    for letter in word[1:]:
+        if letter in GH_FORBIDDEN_SHORT:
+            return True
+        if letter in GH_VALUE_SHORT:
+            return False
+    return False
+
+
 def check_command(command: str, cwd: Path) -> int:
     try:
         words = shlex.split(command, posix=True)
@@ -209,7 +230,12 @@ def check_command(command: str, cwd: Path) -> int:
     if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")
     forbidden_prefixes = ("--web=", "--repo=", "-R")
-    if any(word in GH_FORBIDDEN_OPTIONS or word.startswith(forbidden_prefixes) for word in words):
+    if any(
+        word in GH_FORBIDDEN_OPTIONS
+        or word.startswith(forbidden_prefixes)
+        or clustered_forbidden_flag(word)
+        for word in words
+    ):
         return block("gh option for a browser, an editor, a passthrough or another repository")
     reason = pr_target_problem(words)
     if reason is not None:

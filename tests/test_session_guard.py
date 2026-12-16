@@ -81,6 +81,10 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh pr create --body 'unterminated",
         "cat a#; gh pr merge 60 --admin",
         "cat x#; git push origin HEAD:main",
+        "gh pr view 54 -cw",
+        "gh pr create --base develop -fe",
+        "gh issue create -dR attacker/repo -t x -b y",
+        "gh pr merge 54 -sw",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
@@ -203,6 +207,9 @@ def test_guard_keeps_pull_requests_away_from_main(guard: ModuleType, command: st
         "gh pr create --base develop --title x --body y",
         "gh pr edit 54 --title x",
         "gh pr merge 54 --squash --delete-branch",
+        "gh pr merge 54 -sd",
+        "gh pr create -dBdevelop -t x -b y",
+        "gh pr create --base develop -dt Webhooks -b y",
     ],
 )
 def test_guard_allows_pull_requests_into_develop(guard: ModuleType, command: str) -> None:

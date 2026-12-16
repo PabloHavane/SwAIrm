@@ -86,10 +86,32 @@ def check_simple(words: list[str]) -> str | None:
     return None
 
 
+def shell_syntax(command: str) -> str | None:
+    """The first expansion, redirect or escape the shell would interpret, quotes considered.
+
+    Single quotes make everything literal (`grep 'token$'` is fine); double quotes still
+    expand `$` and backticks; a backslash outside single quotes is refused, so that an
+    escaped quote cannot fool this scan.
+    """
+    quote = ""
+    for char in command:
+        if quote == "'":
+            quote = "" if char == "'" else quote
+        elif quote == '"':
+            if char in "$`\\":
+                return char
+            quote = "" if char == '"' else quote
+        elif char in "'\"":
+            quote = char
+        elif char in FORBIDDEN_CHARS or char == "\\":
+            return char
+    return None
+
+
 def check_command(command: str) -> int:
-    special = FORBIDDEN_CHARS & set(command)
-    if special:
-        return block(f"shell syntax ({''.join(sorted(special))!r})")
+    special = shell_syntax(command)
+    if special is not None:
+        return block(f"shell syntax ({special!r})")
     try:
         commands = simple_commands(command)
     except ValueError:

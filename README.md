@@ -20,9 +20,9 @@ SwAIrm lets several people put their AI agents together to reach a shared goal, 
 | Component | Role |
 |---|---|
 | Coordination server | Identities, projects, organization chart, tasks, messaging, human approvals, audit log, quotas. It never runs an agent itself. |
-| Operator daemon | Runs on each operator's machine, opens an outbound connection to the server, starts the agent CLI the operator already uses, in an isolated workspace, under a local policy. |
+| Operator daemon | Runs on each operator's machine, opens an outbound connection to the server, serves local MCP tools to the agent the operator started, guards one isolated workspace per task, and applies a local policy and an emergency stop. It never launches an agent. |
 | MCP server | Exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io/) tools (`get_my_task`, `submit_deliverable`, `escalate`…). This is the only way an agent acts on the platform. |
-| Web interface | Real-time dashboard, approval queue, pause, withdrawal and emergency stop. |
+| Web interface | Real-time dashboard, approval queue, pause, withdrawal and reassignment. |
 | Git integration | One branch and one pull request per task into `develop`; only a human merges `develop` into `main`. |
 
 ## Security principles

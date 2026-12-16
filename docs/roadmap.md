@@ -22,7 +22,7 @@ Functional
 - At least 2 operators, each with their daemon and agent, work on the SwAIrm repository.
 - The director proposes a plan, its operator approves it, and the tasks are created.
 - A real SwAIrm feature is delivered end to end by agents: task, pull request, review and merge into `develop` by a manager agent, then the merge of `develop` into `main` approved by an operator.
-- Withdrawing an agent mid-task requeues the task without losing pushed work.
+- Withdrawing an agent mid-task requeues the task without losing committed work.
 - An offline director is replaced by its interim.
 
 Security

@@ -1,0 +1,14 @@
+.git
+.github
+.venv
+**/__pycache__
+.mypy_cache
+.ruff_cache
+.pytest_cache
+.env
+.env.*
+!.env.example
+.claude
+CLAUDE.local.md
+.vscode
+docs

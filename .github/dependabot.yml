@@ -1,0 +1,20 @@
+# Dependabot: security updates only (repository setting), no version-update PRs.
+# open-pull-requests-limit: 0 disables version updates for each ecosystem while
+# keeping the ecosystems declared.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0

@@ -69,7 +69,7 @@ The server analyses every deliverable's diff. A deliverable is sensitive when it
 | S6 | Path patterns declared by the project (Owners and Maintainers only) |
 | S7 | A deliverable that cannot be analysed |
 | S8 | Quality-check configuration, and any file a CI workflow executes or loads |
-| S9 | Build and deployment files (`Dockerfile`, `docker-compose.yml`, install scripts) |
+| S9 | Build and deployment files (`Dockerfile`, `compose.yml`, `docker-compose.yml`, install scripts) |
 | Large diff | More than `large_diff_lines` changed lines or `large_diff_deleted_files` deleted files ([ADR 0007](decisions/0007-provisional-default-values.md)) |
 
 Renamed files are checked under both paths, and paths are compared case-insensitively after Unicode normalization. Projects may add patterns or lower thresholds, never remove or relax the defaults.

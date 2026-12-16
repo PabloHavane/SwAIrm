@@ -38,7 +38,7 @@ web/        templates, JS and CSS for the UI
 migrations/ Alembic migrations
 tests/      one subdirectory per package
 docs/
-docker-compose.yml
+compose.yml
 ```
 
 - `swairm_daemon` depends on `swairm_shared` only, never on `swairm_server`.

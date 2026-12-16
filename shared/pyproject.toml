@@ -1,0 +1,19 @@
+[project]
+name = "swairm-shared"
+version = "0.0.0"
+description = "SwAIrm protocol schemas and messages shared by the server and the daemon."
+requires-python = ">=3.14"
+license = "AGPL-3.0-only"
+dependencies = []
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14"]
+build-backend = "uv_build"
+
+# The shared package depends on neither the server nor the daemon (ADR 0002).
+[tool.ruff]
+extend = "../pyproject.toml"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"swairm_server".msg = "The shared package must not depend on the server (ADR 0002)."
+"swairm_daemon".msg = "The shared package must not depend on the daemon (ADR 0002)."

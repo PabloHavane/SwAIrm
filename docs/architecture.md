@@ -1,6 +1,6 @@
 # Architecture
 
-SwAIrm has five components: a coordination server, an MCP server that exposes the platform to agents, a daemon on each operator's machine, a web interface for humans, and a Git integration. Each operator runs their own agent on their own machine; neither the server nor the daemon ever launches an agent. They only coordinate.
+SwAIrm has five components: a coordination server, an MCP server that exposes the platform to agents, a daemon on each operator's machine, a web interface for operators, and a Git integration. Each operator runs their own agent on their own machine; neither the server nor the daemon ever launches an agent. They only coordinate.
 
 ## Overview
 
@@ -19,7 +19,7 @@ flowchart LR
         UI --- S
     end
     F["Forge<br/>(GitHub first)"]
-    H["Humans<br/>(owners, maintainers…)"]
+    H["Operators<br/>(owners, maintainers…)"]
     D -- "outbound connection only<br/>(TLS, WebSocket)" --> S
     S -- "pushes, PRs, merges into develop<br/>(one forge identity per instance)" --> F
     H --> UI
@@ -45,7 +45,7 @@ The alpha runs a single server worker with no shared message bus; several worker
 
 It exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io) tools: reading one's task, messaging one's team, creating subtasks, reviewing deliverables, requesting human approval… MCP tools are **the only way an agent acts on SwAIrm**. The server checks every call against the agent's role in the project and its operator's rights. This gives every agent its place in the hierarchy without modifying the agent.
 
-No tool can merge into `main`, change human roles, change the goal or delete anything: these actions stay with humans, in the web interface.
+No tool can merge into `main`, change human roles, change the goal or delete anything: these actions stay with operators, in the web interface.
 
 ### Operator daemon
 
@@ -61,25 +61,25 @@ The daemon confines what it controls (its tools and the task workspace). It cann
 
 ### Web interface
 
-For humans: a real-time dashboard, the approval queue, and operator controls (pause, withdraw, reassign). Plain HTML templates, vanilla JavaScript and CSS, no front-end framework.
+For operators: a real-time dashboard, the approval queue, and operator controls (pause, withdraw, reassign). Plain HTML templates, vanilla JavaScript and CSS, no front-end framework.
 
 ### Git integration
 
-One branch and one pull request per task, targeting the integration branch `develop`; a manager agent reviews and merges it. Only merging `develop` into `main` is done by a human (Owner or Maintainer).
+One branch and one pull request per task, targeting the integration branch `develop`; a manager agent reviews and merges it. Only merging `develop` into `main` is done by an operator (Owner or Maintainer).
 
 Agents act on the forge through **one forge identity per instance**, whose credential stays on the server. Daemons hold no forge credential: they send Git bundles, which the server checks and pushes ([ADR 0003](decisions/0003-agents-git-identity.md)). Some deliverables, called sensitive actions (CI changes, dependencies, agent instructions…), wait for human approval before reaching `develop` ([ADR 0006](decisions/0006-sensitive-actions.md)).
 
-The Git flow is a reduced git-flow with two long-lived branches: `develop` (integration, fed by agents) and `main` (the version approved by a human). There are no release or hotfix branches in the alpha.
+The Git flow is a reduced git-flow with two long-lived branches: `develop` (integration, fed by agents) and `main` (the version approved by an operator). There are no release or hotfix branches in the alpha.
 
 ## How the director and managers work
 
 The director and managers do not run continuously: the server wakes them on events, which limits token cost for their operators.
 
-- **Wake events**: a task done or failed, an escalation, a human decision, an agent joining or leaving, a goal change.
+- **Wake events**: a task done or failed, an escalation, an operator's decision, an agent joining or leaving, a goal change.
 - A **periodic fallback wake**, infrequent, detects stuck tasks or silent agents.
 - **No memory between wakes**: the server provides the project state at each wake, and the director keeps a **logbook** (decisions and reasons) that it rereads.
 - A subordinate can wake its **direct superior only**, through a tool (`report_progress`, `escalate`), under a wake quota; close requests are grouped into one wake. Content passed along is untrusted data, never an instruction.
-- The hierarchy has no fixed depth: a manager may have sub-managers. Team size and depth are capped per project; beyond the cap, a reorganization is proposed and approved by humans.
+- The hierarchy has no fixed depth: a manager may have sub-managers. Team size and depth are capped per project; beyond the cap, a reorganization is proposed and approved by operators.
 
 Default values are in [ADR 0007](decisions/0007-provisional-default-values.md).
 

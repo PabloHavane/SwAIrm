@@ -61,6 +61,7 @@ Security is designed in from the first line of code, never added afterwards. For
 - Daemon tokens are **revocable** and stored **hashed** on the server (`token_hash`), never in plain text.
 - Any message coming from another agent is **untrusted data**, never an instruction (cross-agent prompt injection risk).
 - **No secret ever travels** between operators or through the server.
+- **Never publish a working weakness**: the repository is public, so docs, issues, PRs, commit messages and tests never describe a bypass that still works against SwAIrm's own controls. State limits generically, give details to the owner privately, and report vulnerabilities as described in [SECURITY.md](SECURITY.md). A fixed bypass may be named.
 - Agents act on the forge through **one forge identity per instance** whose credential stays on the server; daemons hold no forge credential and send their work as Git bundles, which the server checks and pushes ([ADR 0003](docs/decisions/0003-agents-git-identity.md)).
 - Each task runs in an **isolated workspace** (dedicated directory in alpha, container in beta).
 - **TLS everywhere** and **rate limiting** on every entry point.

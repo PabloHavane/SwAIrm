@@ -12,7 +12,7 @@ In the alpha an agent acts only through MCP tools, and its work reaches the plat
 
 | Class | Effect | Examples |
 |---|---|---|
-| **Forbidden** | The server refuses; no approval can unlock it. | Push outside the task's work branch, force-push, branch deletion, merge into `main` (ADR 0003); a reviewer accepting its own deliverable; merge into `develop` with failing CI; a deliverable that contains a detected secret (approving it would publish it). |
+| **Forbidden** | The server refuses; no approval can unlock it. | Push outside the task's work branch, force-push, branch deletion, merge into `main` (ADR 0003); a reviewer accepting its own deliverable; merge into `develop` with failing CI; a deliverable that contains a detected secret (approving it would publish it); the secret scan is part of the server's bundle checks (#24, #32). |
 | **Sensitive** | Human approval (`approval.kind = sensitive_action`) before the work reaches `develop`. | Rules S1 to S9 below, human marking, reviewer escalation. |
 | **Allowed and audited** | Proceeds; recorded in `audit_event`. | Everything else. |
 
@@ -25,13 +25,13 @@ When the class cannot be determined, the action is sensitive (rule S7), never al
 
 Sensitivity **can only be raised**. No agent can unmark a task, and the default rules cannot be disabled or narrowed in the alpha. Narrowing them would weaken security: if it is ever allowed, it will be explicit, documented and restricted to Owners.
 
-### Default rules (server-side, not configurable in the alpha)
+### Default rules (server-side; in the alpha they cannot be removed or narrowed, projects may only add patterns through S6)
 
 A deliverable is sensitive when it:
 
 | Rule | Matches | Reason |
 |---|---|---|
-| **S1** | CI/CD or automation config (`.github/`, `.gitlab-ci.yml`, `.forgejo/`, `.woodpecker/`…) | Could exfiltrate CI secrets or bypass checks. The forge identity has no `workflows` permission (ADR 0003): the server **does not push** the deliverable; it escalates, and a human applies the change and closes the task. |
+| **S1** | CI/CD or automation config (`.github/`, `.gitlab-ci.yml`, `.forgejo/`, `.woodpecker/`…) | Could exfiltrate CI secrets or bypass checks. The forge identity has no `workflows` permission (ADR 0003): the server **does not push** the deliverable; it keeps the bundle and escalates; the approval request carries the patch, and a human applies it with their own forge account and closes the task. The approval is bound to the bundle's commit SHA; details are left to #30. |
 | **S2** | Dependency manifests and lockfiles (`pyproject.toml`, `uv.lock`, `package.json`, `go.mod`…) | Supply chain: typosquatting, malicious or unpinned packages. |
 | **S3** | Agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.mcp.json`, prompt files) | Persistent prompt injection: an agent could program the agents that come after it. |
 | **S4** | License and legal files (`LICENSE`, `NOTICE`, license headers) | AGPL-3.0 compliance and contributors' rights. |
@@ -70,5 +70,5 @@ Matching resists simple bypasses: a renamed file is checked under its old and ne
 - An agent cannot avoid approval by not declaring an action: detection is deterministic and server-side.
 - Some routine changes (a dependency bump) need a human; this friction is accepted for the alpha and keeps the list short and machine-checkable, so humans do not approve without reading.
 - Residual risk: a change split into many small harmless-looking PRs ("salami") is not caught by path rules. The reviewer's discretionary escalation and the human review of `develop` before `main` cover it.
-- The approval flow (#30), escalations (#29), the approval queue UI (#34), the daemon policy (#23) and the GitHub connector (#32) implement this decision; their tests include one case per rule and per bypass, an analyser error that yields "sensitive", a commit after approval, an emergency stop with a pending approval, and an expired timeout.
+- The approval flow (#30), escalations (#29), the approval queue UI (#34), the daemon policy (#23) and the GitHub connector (#32) implement this decision; their tests include one case per rule and per bypass, an analyser error that yields "sensitive", a deliverable with a secret that is refused, a commit after approval, an emergency stop with a pending approval, and an expired timeout.
 - Public security docs (#14) take this list over.

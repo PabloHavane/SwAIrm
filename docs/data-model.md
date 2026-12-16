@@ -72,7 +72,7 @@ flowchart LR
     PROJECT_AGENT ---|"0,n"| manages ---|"0,1"| TASK
     PROJECT_AGENT ---|"0,n"| assigned ---|"0,1"| TASK
     PROJECT ---|"0,n"| carries ---|"1,1"| MESSAGE
-    AGENT ---|"0,n"| sends ---|"1,1"| MESSAGE
+    PROJECT_AGENT ---|"0,n"| sends ---|"1,1"| MESSAGE
     PROJECT ---|"0,n"| has ---|"1,1"| APPROVAL
     PROJECT_AGENT ---|"0,n"| requests ---|"1,1"| APPROVAL
     TASK ---|"0,n"| concerns ---|"0,1"| APPROVAL
@@ -101,7 +101,7 @@ Associations and their cardinalities:
 | manages | PROJECT_AGENT (0,n) | TASK (0,1) | |
 | is assigned | PROJECT_AGENT (0,n) | TASK (0,1) | |
 | carries | PROJECT (0,n) | MESSAGE (1,1) | |
-| sends | AGENT (0,n) | MESSAGE (1,1) | |
+| sends | PROJECT_AGENT (0,n) | MESSAGE (1,1) | |
 | has | PROJECT (0,n) | APPROVAL (1,1) | |
 | requests | PROJECT_AGENT (0,n) | APPROVAL (1,1) | |
 | concerns | TASK (0,n) | APPROVAL (0,1) | |
@@ -111,6 +111,7 @@ Associations and their cardinalities:
 - An operator owns zero or more agents; each agent belongs to exactly one operator.
 - An agent's participation in a project is an entity (PROJECT_AGENT), not a plain association, because it carries the "reports to" hierarchy, which is specific to each project.
 - An audit event may concern no project (for example a daemon registration), hence (0,1).
+- A project is created together with its creator's `owner` membership; the creator becomes its lead owner. This satisfies both "leads" (1,1) and "member of" (1,n).
 
 ## Logical data model (MLD)
 
@@ -124,7 +125,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, requires_human_approval, deliverable_ref)
 - task_dependency (**#task_id, #depends_on_task_id**)
-- message (**id**, #project_id, channel, #sender_agent_id, sender_name, content, created_at)
+- message (**id**, #project_id, channel, #sender_id, sender_name, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, #task_id, kind, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash)
 
@@ -132,7 +133,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 
 - A (1,1) association becomes a foreign key on the (1,1) side, for example `task.project_id` for "contains".
 - A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
-- `task.manager_id`, `task.assignee_id`, `approval.requested_by_id` and `project.interim_id` reference `project_agent`; `project.lead_owner_id` references `operator`.
+- `task.manager_id`, `task.assignee_id`, `message.sender_id`, `approval.requested_by_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
 - A (n,n) association becomes a table whose primary key combines both keys: `membership` (with its `role`) and `task_dependency`.
 - `project_agent.reports_to_id` (reflexive "reports to") references another `project_agent` row: the hierarchy between agents is specific to each project.
 - `audit_event.actor_id` is not a foreign key: the actor may be an operator, an agent or the system, hence `actor_type`.

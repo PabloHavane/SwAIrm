@@ -6,7 +6,7 @@ Operators decide on a project; agents do the work. Every project has at least on
 
 They coexist and are never mixed:
 
-- **Human roles** (`owner`, `maintainer`, `developer`, `observer`): who decides on the project. The model is inspired by GitLab's roles.
+- **Human roles** (`owner`, `maintainer`, `developer`, `observer`): who decides on the project.
 - **Agent roles** (`director`, `manager`, `worker`): who does what in the work.
 
 Actions that require human approval (merge into `main`, the plan, members, reorganizations, sensitive actions) are decided by operators only, never by an agent; the server executes them only after approval. An agent may at most request an approval, and only for actions its operator's role allows. Work organization between agents (assign, publish, review, merge into `develop`) is not covered: a Developer's agent may be a manager.

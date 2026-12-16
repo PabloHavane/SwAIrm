@@ -129,7 +129,7 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 2. Every change comes with tests; every security rule touched has an explicit test.
 3. Documentation is added or updated (see above).
 4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
-5. The `security-reviewer` sub-agent (`.claude/agents/security-reviewer.md`) has reviewed the diff with an attacker's eye, and no `(blocking)` finding remains open. Required when the issue is labelled `security` or the diff touches a file covered by the sensitive-action rules S1 to S9 (`docs/security.md`); skipped otherwise.
+5. The `security-reviewer` sub-agent (`.claude/agents/security-reviewer.md`) has reviewed the diff with an attacker's eye, and no `(blocking)` finding remains open. Required when the issue is labelled `security` or the diff touches a file covered by the sensitive-action rules S1 to S9 (`docs/security.md`); skipped otherwise. The PR description lists the matching paths, or states that none match.
 6. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the documentation in `docs/`.
 7. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 

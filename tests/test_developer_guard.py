@@ -51,6 +51,10 @@ def event(tool: str, **tool_input: Any) -> str:
         "git archive --exec=evil --remote=.",
         "GIT_SSH_COMMAND=evil git fetch",
         "git -c core.sshCommand=evil fetch",
+        "git init x",
+        "git clone -u evil . x",
+        "git submodule add ../x",
+        "cd x && git fetch",
         "git commit --no-veri -m wip",
         "git reset --hard && git checkout --force main",
         "git config alias.p push",
@@ -93,6 +97,7 @@ def test_guard_allows_normal_work(command: str) -> None:
         "docs/CLAUDE.md",
         str(ROOT / ".claude" / "agents" / "developer.md"),
         "server/../.git/hooks/pre-commit",
+        "x/.git/config",
         "/etc/passwd",
     ],
 )

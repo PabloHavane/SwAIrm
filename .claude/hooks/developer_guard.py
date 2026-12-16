@@ -17,8 +17,9 @@ from pathlib import Path
 
 PROTECTED_DIRS = (".git", ".claude", ".github")
 PROTECTED_FILES = ("CLAUDE.md", "CLAUDE.local.md")
-PROTECTED_MARKERS = (".git/", ".claude/", ".github/", "CLAUDE.md", "CLAUDE.local.md")
+PROTECTED_MARKERS = (".git/", "/.git", ".claude/", ".github/", "CLAUDE.md", "CLAUDE.local.md")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+NESTED_REPO_COMMANDS = ("init", "clone", "submodule", "worktree")
 GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
 FORBIDDEN_FLAGS = ("--no-verify", "--force", "--force-with-lease", "--force-if-includes")
 
@@ -42,6 +43,8 @@ def check_path(raw_path: str) -> int:
         return block(f"writing outside the project ({raw_path})")
     if relative.parts and relative.parts[0] in PROTECTED_DIRS:
         return block(f"writing to {relative.parts[0]}/")
+    if ".git" in relative.parts:
+        return block("writing to a nested .git/")
     if relative.name in PROTECTED_FILES:
         return block(f"writing to {relative}")
     return 0
@@ -55,8 +58,8 @@ def check_command(command: str) -> int:
 
     if "gh" in words:
         return block("GitHub CLI (gh)")
-    if "git" in words and "push" in words:
-        return block("git push")
+    if "git" in words and words.intersection(("push", "fetch", "pull")):
+        return block("git push, fetch or pull (the supervising session does it)")
     if "git" in words and "config" in words:
         return block("git config")
     if any("alias." in token or "hookspath" in token.lower() for token in tokens):
@@ -68,6 +71,8 @@ def check_command(command: str) -> int:
         return block("Git options that run a command (--upload-pack, --receive-pack, --exec)")
     if any(token.startswith("GIT_") for token in tokens):
         return block("GIT_* environment variables")
+    if "git" in words and words.intersection(NESTED_REPO_COMMANDS):
+        return block("creating a nested repository (git init, clone, submodule, worktree)")
     if "git" in words and "-c" in words:
         return block("git -c (inline configuration)")
     if any(token.startswith("--no-v") for token in tokens):

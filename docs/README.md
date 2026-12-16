@@ -11,5 +11,6 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
   - [0004 — Agent providers' terms: API key by default, subscription as an explicit operator opt-in](decisions/0004-agent-providers-terms.md)
   - [0005 — Attached agent model: the operator runs the agent, the daemon serves MCP tools](decisions/0005-attached-agent-model.md)
   - [0006 — Sensitive actions: server-detected, human-approved, never lowered](decisions/0006-sensitive-actions.md)
+  - [0007 — Provisional default values and the failure escalation ladder](decisions/0007-provisional-default-values.md)
 
 Every new page must be linked from this index.

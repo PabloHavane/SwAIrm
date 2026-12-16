@@ -155,5 +155,5 @@ The plan lives in GitHub: milestones (one per phase) and their issues. The scopi
 Ask before implementing anything that depends on:
 - reintroducing a **launched agent mode** (daemon starting agent CLIs), and the provider terms it would involve (ADR 0004);
 - changing the **list of sensitive actions** (ADR 0006);
-- **default values** (attempts, thresholds, quotas, hierarchy limits);
+- changing the **default values** (attempts, thresholds, quotas, hierarchy limits; ADR 0007);
 - the project **name**.

@@ -17,12 +17,15 @@ Exit codes: 0 allows the call, 2 blocks it (stderr is shown to Claude).
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n")
+# `#` too: bash may read `#'` as a comment where a scan sees an opening quote.
+UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n#")
+RAW_WORD = re.compile(r"[\w./-]+")
 FILE_OPTIONS = {"-F", "--body-file", "--template"}
 # Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
 GH_SUBCOMMANDS = {
@@ -32,6 +35,10 @@ GH_SUBCOMMANDS = {
     *(("run", sub) for sub in ("view", "list", "watch")),
 }
 GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "--repo"}
+GH_FORBIDDEN_SHORT = set("weR")  # --web, --editor, --repo
+# Short gh flags that always take a value (body, base, title, file, head, jq, label…).
+# Not m, r, s: `gh pr merge -m/-r/-s` are booleans, so a scan must not stop there.
+GH_VALUE_SHORT = set("bBtFHqlpTLAS")
 GIT_NETWORK = {"push", "fetch", "pull"}
 INTEGRATION_BRANCH = "develop"
 LONG_LIVED_BRANCHES = {"main", "develop"}
@@ -172,16 +179,37 @@ def pr_target_problem(words: list[str]) -> str | None:
     return None
 
 
+def clustered_forbidden_flag(word: str) -> bool:
+    """Whether a cluster of short flags (`-cw` is `-c -w`) holds -w, -e or -R.
+
+    Scanning stops at the first flag that takes a value (`-Bdevelop`, `-tWeb`): the rest
+    of the word is that value. An unknown letter keeps the scan going, so a value flag
+    missing from the list errs towards refusing.
+    """
+    if not word.startswith("-") or word.startswith("--") or len(word) < 3:
+        return False
+    for letter in word[1:]:
+        if letter in GH_FORBIDDEN_SHORT:
+            return True
+        if letter in GH_VALUE_SHORT:
+            return False
+    return False
+
+
 def check_command(command: str, cwd: Path) -> int:
+    # Words anywhere in the text, quotes ignored: only used to decide whether a command the
+    # lexer cannot parse (an apostrophe in a heredoc) may concern gh or git at all.
+    raw = {Path(word).name for word in RAW_WORD.findall(command)}
+    mentions = "gh" in raw or ("git" in raw and bool(raw & GIT_NETWORK))
     try:
         words = shlex.split(command, posix=True)
+        # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
+        names = {Path(word).name for word in lexer}
     except ValueError:
-        return block("command that cannot be parsed")
-    # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
-    names = {Path(word).name for word in lexer}
+        return block("gh or git command that cannot be parsed") if mentions else 0
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0
     # One simple command, with no shell expansion, operator or redirect (any of them
@@ -208,8 +236,13 @@ def check_command(command: str, cwd: Path) -> int:
     # Same subcommands as the sandbox's excludedCommands, gh first (no VAR=, env, wrapper).
     if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")
-    forbidden_prefixes = ("--web=", "--repo=", "-R")
-    if any(word in GH_FORBIDDEN_OPTIONS or word.startswith(forbidden_prefixes) for word in words):
+    forbidden_prefixes = ("--web=", "--editor=", "--repo=", "-R")
+    if any(
+        word in GH_FORBIDDEN_OPTIONS
+        or word.startswith(forbidden_prefixes)
+        or clustered_forbidden_flag(word)
+        for word in words
+    ):
         return block("gh option for a browser, an editor, a passthrough or another repository")
     reason = pr_target_problem(words)
     if reason is not None:

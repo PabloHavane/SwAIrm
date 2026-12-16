@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Session guard: pull requests can only be created for, moved to or merged into `develop`, `gh pr merge --admin` is refused, and `git push` is refused from `main` or `develop`, so auto mode needs no prompt to keep `main` human-only.
 - Reviewer, security reviewer and product owner sub-agents get a read-only hook: they can no longer merge, edit or comment through `gh`.
+- Session guard: clustered short flags (`-cw`, `-fe`, `-dR`) and `--editor=true` can no longer open a browser or an editor, or name another repository. The read-only hook refuses multi-line commands and `#` outside quotes, and now accepts `$` inside single quotes. A command without `gh` or `git` that the session guard cannot parse (an apostrophe in a heredoc) is no longer refused.
 
 ### Changed
 

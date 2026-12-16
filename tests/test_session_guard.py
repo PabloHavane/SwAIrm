@@ -81,6 +81,12 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh pr create --body 'unterminated",
         "cat a#; gh pr merge 60 --admin",
         "cat x#; git push origin HEAD:main",
+        "gh pr view 54 -cw",
+        "gh pr create --base develop -fe",
+        "gh issue create -dR attacker/repo -t x -b y",
+        "gh pr merge 54 -sw",
+        "gh pr comment 5 --editor=true",
+        "gh issue view 17 #x",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
@@ -110,6 +116,7 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
     "command",
     [
         "gh pr view 54 --json state -q .state",
+        "gh pr comment 54 --body 'line one\nline two'",
         "gh pr comment 54 --body 'Thanks @someone'",
         "gh pr create --base develop --title 'feat: x' --body 'Uses `code`, a & b; done'",
         "gh pr create --base develop --title 'feat: x' --body 'Closes #12'",
@@ -117,6 +124,7 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
         "git fetch",
         "ls ~/.config",
         "uv run pytest",
+        "cat > notes.md <<EOF\nthe owner's note\nEOF",
     ],
 )
 def test_guard_allows_normal_work(command: str) -> None:
@@ -203,6 +211,9 @@ def test_guard_keeps_pull_requests_away_from_main(guard: ModuleType, command: st
         "gh pr create --base develop --title x --body y",
         "gh pr edit 54 --title x",
         "gh pr merge 54 --squash --delete-branch",
+        "gh pr merge 54 -sd",
+        "gh pr create -dBdevelop -t x -b y",
+        "gh pr create --base develop -dt Webhooks -b y",
     ],
 )
 def test_guard_allows_pull_requests_into_develop(guard: ModuleType, command: str) -> None:

@@ -17,12 +17,15 @@ Exit codes: 0 allows the call, 2 blocks it (stderr is shown to Claude).
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
-UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n")
+# `#` too: bash may read `#'` as a comment where a scan sees an opening quote.
+UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n#")
+RAW_WORD = re.compile(r"[\w./-]+")
 FILE_OPTIONS = {"-F", "--body-file", "--template"}
 # Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
 GH_SUBCOMMANDS = {
@@ -203,6 +206,13 @@ def check_command(command: str, cwd: Path) -> int:
     lexer.whitespace_split = True
     lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
     names = {Path(word).name for word in lexer}
+    # A multi-line command can hide a line from the lexer behind a comment (`ls #'` then a
+    # newline): if gh or a git network command appears anywhere in it, even quoted, check it.
+    raw = {Path(word).name for word in RAW_WORD.findall(command)}
+    if ("\n" in command or "\r" in command) and (
+        "gh" in raw or ("git" in raw and raw & GIT_NETWORK)
+    ):
+        names |= raw
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0
     # One simple command, with no shell expansion, operator or redirect (any of them
@@ -229,7 +239,7 @@ def check_command(command: str, cwd: Path) -> int:
     # Same subcommands as the sandbox's excludedCommands, gh first (no VAR=, env, wrapper).
     if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")
-    forbidden_prefixes = ("--web=", "--repo=", "-R")
+    forbidden_prefixes = ("--web=", "--editor=", "--repo=", "-R")
     if any(
         word in GH_FORBIDDEN_OPTIONS
         or word.startswith(forbidden_prefixes)

@@ -15,7 +15,8 @@ import sys
 from pathlib import Path
 
 # Characters the shell would interpret beyond the operators allowed between commands.
-FORBIDDEN_CHARS = set("$`<>\n")
+# `#` too: bash may read `#'` as a comment where a scan sees an opening quote.
+FORBIDDEN_CHARS = set("$`<>\n#")
 SEPARATORS = {";", "&&", "||", "|"}
 # No sort nor uniq: `sort -o`, `sort --compress-program` and `uniq in out` write or run.
 READ_PROGRAMS = {"cat", "head", "tail", "grep", "wc", "ls", "cut", "tr", "diff"}
@@ -109,6 +110,9 @@ def shell_syntax(command: str) -> str | None:
 
 
 def check_command(command: str) -> int:
+    # One line only: a newline, even inside what looks like quotes, can start a command.
+    if "\n" in command or "\r" in command:
+        return block("multi-line command")
     special = shell_syntax(command)
     if special is not None:
         return block(f"shell syntax ({special!r})")

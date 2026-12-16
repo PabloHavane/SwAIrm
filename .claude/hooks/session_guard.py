@@ -5,6 +5,11 @@ the user's credentials, so they can read any file the user can read. This guard 
 lets through a `gh` command that is one simple command with no shell syntax (expansion,
 operator, redirect), whose file options name existing regular files that are not links,
 and that names no file outside the repository or the session's temporary folder.
+
+It also keeps Claude away from `main` without asking anyone (the owner runs it in auto
+mode): a pull request may only be created for, moved to, or merged into `develop`, a
+merge names its pull request by number and never uses `--admin`, and a bare `git push`
+is refused from `main` or `develop`. Merging `develop` into `main` stays with humans.
 Best effort, like the developer guard; see docs/development.md.
 
 Exit codes: 0 allows the call, 2 blocks it (stderr is shown to Claude).
@@ -13,6 +18,7 @@ Exit codes: 0 allows the call, 2 blocks it (stderr is shown to Claude).
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,6 +33,10 @@ GH_SUBCOMMANDS = {
 }
 GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "--repo"}
 GIT_NETWORK = {"push", "fetch", "pull"}
+INTEGRATION_BRANCH = "develop"
+LONG_LIVED_BRANCHES = {"main", "develop"}
+BASE_OPTIONS = ("--base", "-B")
+PR_VIEW_TIMEOUT = 30
 
 
 def block(reason: str) -> int:
@@ -86,6 +96,82 @@ def file_values(words: list[str]) -> list[str]:
     return values
 
 
+def current_branch(project: Path) -> str | None:
+    """The checked-out branch of the repository, or None for a detached or unreadable HEAD."""
+    try:
+        head = project.joinpath(".git", "HEAD").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    prefix = "ref: refs/heads/"
+    return head.removeprefix(prefix) if head.startswith(prefix) else None
+
+
+def base_values(words: list[str]) -> list[str]:
+    """Values given to `--base`/`-B`: `--base x`, `--base=x`, `-B x`, `-Bx`, `-dB x`, `-dBx`."""
+    values = []
+    expects_value = False
+    for word in words:
+        if expects_value:
+            values.append(word)
+            expects_value = False
+        elif word in BASE_OPTIONS:
+            expects_value = True
+        elif word.startswith("--base="):
+            values.append(word.split("=", 1)[1])
+        elif word.startswith("-") and not word.startswith("--") and "B" in word[1:]:
+            # A cluster of short flags ending in -B: the rest of the word, or the next one.
+            rest = word[1:].split("B", 1)[1]
+            if rest:
+                values.append(rest)
+            else:
+                expects_value = True
+    if expects_value:
+        values.append("")  # -B with no value: unknown base
+    return values
+
+
+def pr_base(number: str) -> str | None:
+    """The base branch of a pull request, asked to GitHub; None when it cannot be known."""
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed argv, the number is digits only
+            ["gh", "pr", "view", number, "--json", "baseRefName", "--jq", ".baseRefName"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=PR_VIEW_TIMEOUT,
+            check=False,
+        )
+    # Two clauses, not a tuple: the hook runs with the system python3, which may predate 3.14.
+    except OSError:
+        return None
+    except subprocess.SubprocessError:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def pr_target_problem(words: list[str]) -> str | None:
+    """Why a `gh pr create/edit/merge` could reach a branch other than develop, if it could."""
+    if words[1] != "pr" or words[2] not in ("create", "edit", "merge"):
+        return None
+    bases = base_values(words)
+    if any(value != INTEGRATION_BRANCH for value in bases):
+        return f"pull request base other than {INTEGRATION_BRANCH}"
+    # Without --base, gh may take the base from git config (branch.<b>.gh-merge-base).
+    if words[2] == "create" and not bases:
+        return f"gh pr create without an explicit --base {INTEGRATION_BRANCH}"
+    if words[2] != "merge":
+        return None
+    if "--admin" in words:
+        return "gh pr merge --admin (bypasses branch rules)"
+    if len(words) < 4 or not words[3].isdigit():
+        return "gh pr merge without a pull request number right after `merge`"
+    base = pr_base(words[3])
+    if base != INTEGRATION_BRANCH:
+        return (
+            f"merging a pull request whose base is not {INTEGRATION_BRANCH} ({base or 'unknown'})"
+        )
+    return None
+
+
 def check_command(command: str, cwd: Path) -> int:
     try:
         words = shlex.split(command, posix=True)
@@ -94,6 +180,7 @@ def check_command(command: str, cwd: Path) -> int:
     # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
     names = {Path(word).name for word in lexer}
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0
@@ -115,6 +202,8 @@ def check_command(command: str, cwd: Path) -> int:
         # Exactly the excluded form: `git push`, `git fetch` or `git pull`, nothing else.
         if len(words) != 2 or words[0] != "git":
             return block("git push, fetch or pull with arguments")
+        if words[1] == "push" and current_branch(project) in (None, *LONG_LIVED_BRANCHES):
+            return block("git push from main, develop or a detached HEAD")
         return 0
     # Same subcommands as the sandbox's excludedCommands, gh first (no VAR=, env, wrapper).
     if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
@@ -122,6 +211,9 @@ def check_command(command: str, cwd: Path) -> int:
     forbidden_prefixes = ("--web=", "--repo=", "-R")
     if any(word in GH_FORBIDDEN_OPTIONS or word.startswith(forbidden_prefixes) for word in words):
         return block("gh option for a browser, an editor, a passthrough or another repository")
+    reason = pr_target_problem(words)
+    if reason is not None:
+        return block(reason)
     # A PR or issue URL names its own repository: refer to PRs and issues by number.
     if any("://" in word or "github.com" in word.lower() for word in words):
         return block("URL in a gh command (use the number)")

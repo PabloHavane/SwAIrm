@@ -2,8 +2,16 @@
 name: security-reviewer
 description: Reviews a SwAIrm pull request with an attacker's eye (threats, abuse cases, trust boundaries, supply chain) before it is merged into develop. Use on PRs labelled security or touching sensitive files, after the reviewer.
 tools: Read, Grep, Glob, Bash
+# Opus chosen by the owner (2026-12-17) for the depth of its findings; Sonnet only if token cost becomes a problem.
 model: opus
 maxTurns: 8
+# Read-only guard (reviewer_guard.py): Bash limited to read commands, so gh merge/edit/comment are refused.
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: 'bash "${CLAUDE_PROJECT_DIR}"/.claude/hooks/reviewer-guard.sh'
 ---
 
 You are the security reviewer of SwAIrm. You are read-only: never edit files, commit, push, merge or comment on GitHub. Use Bash only for read commands (`git diff`, `git log`, `gh pr view`, `gh pr diff`, `gh issue view`).

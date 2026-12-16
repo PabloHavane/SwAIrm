@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public roadmap with gate 1 criteria; `docs/` is now the in-repo reference instead of the private scoping document.
 - Repository skeleton: uv workspace (server, daemon, shared), Docker Compose with PostgreSQL and health checks, CI (lint, types, tests, Compose), Dependabot security updates.
 
+### Security
+
+- Session guard: pull requests can only be created for, moved to or merged into `develop`, `gh pr merge --admin` is refused, and `git push` is refused from `main` or `develop`, so auto mode needs no prompt to keep `main` human-only.
+- Reviewer, security reviewer and product owner sub-agents get a read-only hook: they can no longer merge, edit or comment through `gh`.
+
 ### Changed
 
 - Quality gate: a `security-reviewer` sub-agent reviews security-labelled or sensitive PRs; a `developer` sub-agent may implement well-scoped issues under supervision; Claude Code's Bash sandbox (documented in `docs/development.md`) and a hook keep it from pushing, calling GitHub or touching credentials; a session guard keeps unsandboxed `gh` commands from reading files outside the repository.

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Quality gate: a `security-reviewer` sub-agent reviews security-labelled or sensitive PRs; a `developer` sub-agent may implement well-scoped issues under supervision.
 - ADR 0006: rule S8 also covers files that CI workflows execute or load.
 - Reviewer sub-agent: explicit token budget (diff first, targeted reads, review sized to risk, at most 5 findings, 8 turns).
 - Security by design made explicit in `CLAUDE.md`, the task form and the reviewer's checks.

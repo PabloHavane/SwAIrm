@@ -91,6 +91,7 @@ Be frugal with tokens. This applies to you **and to every sub-agent you start**.
 - Present code changes as targeted diffs, not full-file rewrites.
 - Start a sub-agent only when the work is genuinely parallel or large, or when the quality gate requires it; give it a short, focused brief and ask it for a concise summary, not raw output.
 - Prefer one well-scoped command or search over several exploratory ones.
+- Implementation of a well-scoped issue with a lot of code may be delegated to the `developer` sub-agent (`.claude/agents/developer.md`, Sonnet): the main session writes its brief, reviews its commits, pushes, opens the PR and runs the quality gate. Design work, delicate security code and anything needing the user's decision stay in the main session.
 - Every sub-agent definition in `.claude/agents/` carries a **token budget**: a `maxTurns` limit, a read strategy (targeted reads, no repository exploration), a capped output, and a `PARTIAL:` verdict when it runs out of turns. `reviewer.md` is the reference.
 
 ## Git workflow
@@ -128,8 +129,9 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 2. Every change comes with tests; every security rule touched has an explicit test.
 3. Documentation is added or updated (see above).
 4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
-5. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the documentation in `docs/`.
-6. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
+5. The `security-reviewer` sub-agent (`.claude/agents/security-reviewer.md`) has reviewed the diff with an attacker's eye, and no `(blocking)` finding remains open. Required when the issue is labelled `security` or the diff touches a file covered by the sensitive-action rules S1 to S9 (`docs/security.md`); skipped otherwise.
+6. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the documentation in `docs/`.
+7. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
 Gate sub-agents are briefed with the PR number, the issue and the relevant rules; they read further code only when needed and return a short verdict.
 

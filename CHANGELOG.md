@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0003: agents act on the forge through one server-held identity per instance; daemons send Git bundles.
 - ADR 0004: agent CLIs run with an API key by default; subscription use is an explicit operator opt-in.
 - ADR 0005: attached agent model: operators run their own MCP-capable agent; the daemon serves MCP tools and guards task workspaces.
+- ADR 0006: list of sensitive actions, detected by the server and approved by a human before merging into `develop`.
 
 ### Changed
 

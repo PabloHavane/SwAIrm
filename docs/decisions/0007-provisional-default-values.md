@@ -36,21 +36,21 @@ The scoping document also escalates a task to a human as soon as its cumulative 
 | Maximum task duration | 2 h | After it, the daemon stops serving the task and reports it as failed. |
 | Work-in-progress push interval | 15 min | Daemon-side timer that bundles the task workspace and sends it (ADR 0005). |
 
-These are safe defaults the operator may raise: the local policy always wins over the server.
+These are safe defaults the operator may raise. They live in the daemon's local configuration: the server can neither set nor raise them, and the local policy always wins.
 
 ### Failure escalation ladder
 
 1. **`max_attempts` (3)**: the task goes to `failed`; its manager decides (retry, split, escalate).
-2. **`max_failures` (6)**: the server escalates the task to the **superior of the task's manager** (the director when the manager reports to the director; the director's own failed task goes straight to step 3). That agent takes one decision: one last round of `max_attempts`, a split, or an escalation to a human.
-3. **`max_failures_human` (9)**: the server escalates to a human (Owner or Maintainer). The ladder climbs one level only, so a task never travels the whole hierarchy burning tokens.
+2. **`max_failures` (6)**: the server escalates the task to the **superior of the task's manager** (the director when the manager reports to the director). When the task's manager is the director itself, there is no agent above: the task is escalated to a human at `max_failures`. That agent takes one decision: one last round of `max_attempts`, a split, or an escalation to a human.
+3. **`max_failures_human` (9)**: the server escalates to a human (Owner or Maintainer), whatever the agents decided. The ladder climbs one level only, so a task never travels the whole hierarchy burning tokens.
 
-- **Splitting does not reset the counters**: subtasks of a task that reached `max_failures` inherit its count, so any further failure round reaches the human step. Splitting cannot be used to dodge escalation.
+- **The cumulative counter is never reset or bypassed.** The superior's last round counts toward it. Reassigning the task to another agent or manager keeps it. Subtasks created by a split start from the parent's count, whenever the split happens. Agents cannot cancel or recreate a task (human-only), so they cannot start a fresh counter.
 - From `max_failures` on, the task is **flagged on the dashboard** for humans to see, without asking anything of them.
 - Every step is triggered by the server, never left to the agent, and recorded in `audit_event`.
 
 ## Consequences
 
 - Humans see a failing task only after two agent levels have tried, which keeps large projects manageable; the dashboard flag keeps them informed earlier.
-- The scoping document's mandatory escalation on cumulative failures now goes through one agent level first; the scoping document is updated accordingly.
+- The scoping document's mandatory escalation on cumulative failures now goes through one agent level first. The scoping document (the owner's working document, outside the repository) was updated in step on 2026-12-16; the public docs (#13 to #15) follow this ADR.
 - All values are guesses to be tuned by observing the alpha; changing a default is itself a "Do not decide alone" item.
-- The data model gains `max_failures_human`, `wake_grouping_window`, `fallback_wake_interval`, `large_diff_lines` and `large_diff_deleted_files` on `project` (#17); escalations (#29), the daemon local policy (#23) and the dashboard (#33) implement them, with tests for each threshold, the queued wakes, the one-level ladder, counter inheritance on split, and the refusal to raise large-diff thresholds.
+- The data model gains `max_failures_human`, `wake_grouping_window`, `fallback_wake_interval`, `large_diff_lines` and `large_diff_deleted_files` on `project` (#17); escalations (#29), the daemon local policy (#23) and the dashboard (#33) implement them, with tests for each threshold, the queued wakes, the one-level ladder, the director-owned task escalated at `max_failures`, the human step firing whatever the agents decide, the counter kept on reassignment and inherited on split, and the refusal to raise large-diff thresholds.

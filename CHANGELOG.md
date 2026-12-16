@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public docs: vision, architecture and glossary.
 - Public docs: data model, governance and security model.
 - Public roadmap with gate 1 criteria; `docs/` is now the in-repo reference instead of the private scoping document.
+- Repository skeleton: uv workspace (server, daemon, shared), Docker Compose with PostgreSQL and health checks, CI (lint, types, tests, Compose), Dependabot security updates.
 
 ### Changed
 

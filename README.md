@@ -46,7 +46,7 @@ Details and gate criteria: [docs/roadmap.md](docs/roadmap.md). Progress is track
 
 ## Contributing
 
-The working rules (Git workflow, conventions, quality gate, documentation) are in [CLAUDE.md](CLAUDE.md), and the documentation in [docs/](docs/README.md).
+The working rules (Git workflow, conventions, quality gate, documentation) are in [CLAUDE.md](CLAUDE.md), and the documentation in [docs/](docs/README.md). To set up the repository and run the checks, see [docs/development.md](docs/development.md).
 
 ## License
 

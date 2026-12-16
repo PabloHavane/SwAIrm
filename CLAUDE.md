@@ -11,7 +11,7 @@ SwAIrm is an open-source (AGPL-3.0), self-hostable platform where **several huma
 
 ## Stack
 
-Planned changes per phase are in the scoping document.
+Planned changes per phase are in [docs/roadmap.md](docs/roadmap.md).
 
 | Component | Choice |
 |---|---|
@@ -76,7 +76,7 @@ Security is designed in from the first line of code, never added afterwards. For
 - **Sensitive actions** are detected by the server from each deliverable and can only be raised, never lowered, by an agent ([ADR 0006](docs/decisions/0006-sensitive-actions.md)).
 
 **Method**
-- Work phase by phase: nothing from a phase until the previous one has passed its gate (criteria in the scoping document and in the milestone description).
+- Work phase by phase: nothing from a phase until the previous one has passed its gate (criteria in [docs/roadmap.md](docs/roadmap.md) and in the milestone description).
 - Never copy code from third-party projects whose license is incompatible with AGPL-3.0.
 - Use MCP rather than a custom protocol for the agent ↔ platform interface.
 - **Check the official documentation** for any syntax, option or version before using it, and say so explicitly when you could not.
@@ -128,14 +128,16 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 2. Every change comes with tests; every security rule touched has an explicit test.
 3. Documentation is added or updated (see above).
 4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
-5. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the scoping document.
+5. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the documentation in `docs/`.
 6. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
 Gate sub-agents are briefed with the PR number, the issue and the relevant rules; they read further code only when needed and return a short verdict.
 
-**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so, and the `product-owner` checks the PR against the user's explicit request and the scoping document.
+**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so, and the `product-owner` checks the PR against the user's explicit request and the documentation in `docs/`.
 
 ## Domain glossary (from the data model)
+
+Full glossary: [docs/glossary.md](docs/glossary.md).
 
 - Human roles (`membership.role`): `owner`, `maintainer`, `developer`, `observer`.
 - Agent roles (`project_agent.agent_role`): `director`, `manager`, `worker`. Hierarchy goes through `project_agent.reports_to_id`.
@@ -144,11 +146,11 @@ Gate sub-agents are briefed with the PR number, the issue and the relevant rules
 - `project.status`: `active`, `standby`, `archived`.
 - Director's logbook: `message` rows in the `logbook` channel, reserved for the director.
 
-The conceptual model, logical model and table list in the scoping document are authoritative.
+The conceptual model, logical model and table list in [docs/data-model.md](docs/data-model.md) are authoritative.
 
 ## Roadmap
 
-The plan lives in GitHub: milestones (one per phase) and their issues. The scoping document defines scope and gates; the issues define order and acceptance criteria.
+The plan lives in GitHub: milestones (one per phase) and their issues. [docs/roadmap.md](docs/roadmap.md) defines scope and gates; the issues define order and acceptance criteria.
 
 ## Do not decide alone (open questions)
 

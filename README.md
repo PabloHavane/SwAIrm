@@ -42,7 +42,7 @@ Development advances in gated phases: a phase starts only once the previous one 
 - **Alpha**: two or more operators develop SwAIrm itself with their agents, from task to pull request, under human approval.
 - **Beta**: container isolation, audit log witnesses, scope rules, multi-worker server.
 
-Progress is tracked in the [GitHub milestones](https://github.com/PabloHavane/SwAIrm/milestones).
+Details and gate criteria: [docs/roadmap.md](docs/roadmap.md). Progress is tracked in the [GitHub milestones](https://github.com/PabloHavane/SwAIrm/milestones).
 
 ## Contributing
 

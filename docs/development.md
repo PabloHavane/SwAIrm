@@ -115,7 +115,7 @@ Before pushing a branch the `developer` agent worked on, check that:
 
 The owner may run Claude Code in auto mode, with no permission prompt to approve. The session guard therefore keeps every session and sub-agent away from `main` on its own:
 
-- `gh pr create` and `gh pr edit` accept no base other than `develop` (`--base`, `-B`, in every spelling);
+- `gh pr create` must name its base explicitly (`--base develop`: without it, gh may read the base from Git config), and `gh pr create` and `gh pr edit` accept no base other than `develop` (`--base`, `-B`, in every spelling);
 - `gh pr merge` must name the pull request by number right after `merge` (`gh pr merge 54 --squash`), never uses `--admin`, and the guard asks GitHub for its base (`gh pr view <n> --json baseRefName`): anything but `develop`, or no answer, is refused;
 - a bare `git push` is refused while `main`, `develop` or a detached HEAD is checked out.
 

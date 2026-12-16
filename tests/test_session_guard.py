@@ -79,6 +79,8 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "/usr/bin/gh pr create -F /etc/hostname",
         "gh run download 1 -D /tmp/elsewhere",
         "gh pr create --body 'unterminated",
+        "cat a#; gh pr merge 60 --admin",
+        "cat x#; git push origin HEAD:main",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
@@ -99,7 +101,7 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
     body = SCRATCH / "session-guard-test-body.md"
     body.write_text("Closes #12")
     try:
-        assert run_guard(bash(f"gh pr create --body-file {body}")) == 0
+        assert run_guard(bash(f"gh pr create --base develop --body-file {body}")) == 0
     finally:
         body.unlink()
 
@@ -109,9 +111,9 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
     [
         "gh pr view 54 --json state -q .state",
         "gh pr comment 54 --body 'Thanks @someone'",
-        "gh pr create --title 'feat: x' --body 'Uses `code`, a & b; done'",
-        "gh pr create --title 'feat: x' --body 'Closes #12'",
-        "gh pr create --body-file docs/README.md",
+        "gh pr create --base develop --title 'feat: x' --body 'Uses `code`, a & b; done'",
+        "gh pr create --base develop --title 'feat: x' --body 'Closes #12'",
+        "gh pr create --base develop --body-file docs/README.md",
         "git fetch",
         "ls ~/.config",
         "uv run pytest",
@@ -188,6 +190,7 @@ def guard(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         "gh pr merge --squash",
         "gh pr merge feature/issue-1-x --squash",
         "gh pr merge 54 --squash --admin",
+        "gh pr create --title x --body y",
     ],
 )
 def test_guard_keeps_pull_requests_away_from_main(guard: ModuleType, command: str) -> None:
@@ -198,7 +201,6 @@ def test_guard_keeps_pull_requests_away_from_main(guard: ModuleType, command: st
     "command",
     [
         "gh pr create --base develop --title x --body y",
-        "gh pr create --title x --body y",
         "gh pr edit 54 --title x",
         "gh pr merge 54 --squash --delete-branch",
     ],

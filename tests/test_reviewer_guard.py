@@ -55,6 +55,8 @@ def bash(command: str) -> str:
         "sort -uo out in",
         "sort --compress-program=sh in",
         "uniq in out",
+        "cat a#; touch x",
+        "grep x a#|sh",
         "gh pr view 54 -w",
         "rm -rf docs",
         "python3 -c 'print(1)'",

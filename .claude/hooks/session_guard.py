@@ -152,8 +152,12 @@ def pr_target_problem(words: list[str]) -> str | None:
     """Why a `gh pr create/edit/merge` could reach a branch other than develop, if it could."""
     if words[1] != "pr" or words[2] not in ("create", "edit", "merge"):
         return None
-    if any(value != INTEGRATION_BRANCH for value in base_values(words)):
+    bases = base_values(words)
+    if any(value != INTEGRATION_BRANCH for value in bases):
         return f"pull request base other than {INTEGRATION_BRANCH}"
+    # Without --base, gh may take the base from git config (branch.<b>.gh-merge-base).
+    if words[2] == "create" and not bases:
+        return f"gh pr create without an explicit --base {INTEGRATION_BRANCH}"
     if words[2] != "merge":
         return None
     if "--admin" in words:
@@ -176,6 +180,7 @@ def check_command(command: str, cwd: Path) -> int:
     # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
     names = {Path(word).name for word in lexer}
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0

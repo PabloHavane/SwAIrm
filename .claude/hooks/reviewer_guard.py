@@ -48,6 +48,7 @@ def simple_commands(command: str) -> list[list[str]] | None:
     """The simple commands of a call split on ; && || |, or None if it uses other syntax."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
     commands: list[list[str]] = [[]]
     for token in lexer:
         if token in SEPARATORS:

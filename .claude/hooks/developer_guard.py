@@ -19,6 +19,7 @@ PROTECTED_DIRS = (".git", ".claude", ".github")
 PROTECTED_FILES = ("CLAUDE.md", "CLAUDE.local.md")
 PROTECTED_MARKERS = (".git/", ".claude/", ".github/", "CLAUDE.md", "CLAUDE.local.md")
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+GIT_COMMAND_OPTIONS = ("--upload-pack", "--receive-pack", "--exec")
 FORBIDDEN_FLAGS = ("--no-verify", "--force", "--force-with-lease", "--force-if-includes")
 
 
@@ -62,8 +63,17 @@ def check_command(command: str) -> int:
         return block("Git aliases or hooks path")
     if words.intersection(FORBIDDEN_FLAGS):
         return block("--no-verify or --force")
+    # Options and variables that make Git run an arbitrary command, possibly outside the sandbox.
+    if any(token.startswith(GIT_COMMAND_OPTIONS) for token in tokens):
+        return block("Git options that run a command (--upload-pack, --receive-pack, --exec)")
+    if any(token.startswith("GIT_") for token in tokens):
+        return block("GIT_* environment variables")
+    if "git" in words and "-c" in words:
+        return block("git -c (inline configuration)")
     if any(token.startswith("--no-v") for token in tokens):
         return block("--no-verify (or an abbreviation)")
+    # Catches -n and combined flags (-an, -nm). Deliberately broad: it also refuses
+    # harmless calls such as `git log -n 5 && git commit -m x`, which fails closed.
     if (
         "git" in words
         and "commit" in words

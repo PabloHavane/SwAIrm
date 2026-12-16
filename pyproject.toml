@@ -8,6 +8,8 @@ members = ["server", "daemon", "shared"]
 target-version = "py314"
 line-length = 100
 src = ["server/src", "daemon/src", "shared/src", "tests"]
+# Claude Code's Bash sandbox puts an unreadable placeholder there while a command runs.
+extend-exclude = [".claude/loop.md"]
 
 [tool.ruff.lint]
 select = [

@@ -119,8 +119,8 @@ The owner may run Claude Code in auto mode, with no permission prompt to approve
 - `gh pr merge` must name the pull request by number right after `merge` (`gh pr merge 54 --squash`), never uses `--admin`, and the guard asks GitHub for its base (`gh pr view <n> --json baseRefName`): anything but `develop`, or no answer, is refused;
 - a bare `git push` is refused while `main`, `develop` or a detached HEAD is checked out.
 
-The `reviewer`, `security-reviewer` and `product-owner` agents also carry a read-only hook (`.claude/hooks/reviewer_guard.py`): their Bash calls may only chain read programs (`gh pr view/diff/checks/list`, `gh issue view/list`, `gh run view/list`, `git diff/log/show/status…`, `grep`, `cat`, `head`…) with `;`, `&&`, `||` or `|`, with no redirect or expansion.
+The `reviewer`, `security-reviewer` and `product-owner` agents also carry a read-only hook (`.claude/hooks/reviewer_guard.py`): their Bash calls may only chain read programs (`gh pr view/diff/checks/list`, `gh issue view/list`, `gh run view/list`, `git diff/log/show/status…`, `grep`, `cat`, `head`…; not `sort` nor `uniq`, which can write files) with `;`, `&&`, `||` or `|`, with no redirect or expansion.
 
-Limits: both guards read the command text and can be fooled by forms they do not foresee; a hook that fails to launch at all lets the call through. The real fix is a separate GitHub identity for Claude, with Write access only, while the `main` ruleset requires a review from the owner, the only bypass actor.
+Limits: both guards read the command text and can be fooled by forms they do not foresee; the push check looks at the branch name only, not at its upstream (a feature branch set to track `main` would still push there; the `main` ruleset still requires a pull request); a hook that fails to launch at all lets the call through. The real fix is a separate GitHub identity for Claude, with Write access only, while the `main` ruleset requires a review from the owner, the only bypass actor.
 
 Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

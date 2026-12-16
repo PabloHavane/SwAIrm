@@ -52,6 +52,10 @@ def bash(command: str) -> str:
         "cat $(echo x)",
         "cat `echo x`",
         "sort -o out in",
+        "sort -uo out in",
+        "sort --compress-program=sh in",
+        "uniq in out",
+        "gh pr view 54 -w",
         "rm -rf docs",
         "python3 -c 'print(1)'",
         "gh pr view 54 &",
@@ -78,10 +82,24 @@ def test_guard_blocks_anything_but_reads(command: str) -> None:
         "grep -n 'token_hash' docs/data-model.md",
         "gh pr diff 54 | grep -n security | head -20",
         "git show HEAD:README.md | wc -l",
+        "grep -w token docs/security.md",
+        "git diff -w develop",
     ],
 )
 def test_guard_allows_reads(command: str) -> None:
     assert run_guard(bash(command)) == 0
+
+
+def test_guard_fails_closed_without_python() -> None:
+    result = subprocess.run(  # noqa: S603 - fixed script, test input only
+        ["/bin/bash", str(GUARD)],
+        input=bash("gh pr view 54"),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/nonexistent"},
+    )
+    assert result.returncode == 2
 
 
 def test_guard_ignores_other_tools() -> None:

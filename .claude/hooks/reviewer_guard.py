@@ -17,7 +17,8 @@ from pathlib import Path
 # Characters the shell would interpret beyond the operators allowed between commands.
 FORBIDDEN_CHARS = set("$`<>\n")
 SEPARATORS = {";", "&&", "||", "|"}
-READ_PROGRAMS = {"cat", "head", "tail", "grep", "wc", "ls", "sort", "uniq", "cut", "tr", "diff"}
+# No sort nor uniq: `sort -o`, `sort --compress-program` and `uniq in out` write or run.
+READ_PROGRAMS = {"cat", "head", "tail", "grep", "wc", "ls", "cut", "tr", "diff"}
 GIT_READ = {"diff", "log", "show", "status", "rev-parse", "merge-base", "ls-files", "blame"}
 GH_READ = {
     ("pr", "view"),
@@ -30,7 +31,8 @@ GH_READ = {
     ("run", "list"),
 }
 # Options that write a file or run a program.
-FORBIDDEN_OPTION_PREFIXES = ("--output", "--ext-diff", "--textconv", "--web", "-w", "--exec")
+FORBIDDEN_OPTION_PREFIXES = ("--output", "--ext-diff", "--textconv", "--exec")
+GH_FORBIDDEN_OPTION_PREFIXES = ("--web", "-w")  # opens a browser
 
 
 def block(reason: str) -> int:
@@ -70,11 +72,11 @@ def check_simple(words: list[str]) -> str | None:
     if program == "gh":
         if tuple(words[1:3]) not in GH_READ:
             return "gh subcommand outside the read-only list"
+        if any(word.startswith(GH_FORBIDDEN_OPTION_PREFIXES) for word in words[3:]):
+            return "gh option that opens a browser"
         return None
     if program not in READ_PROGRAMS:
         return f"program outside the read-only list ({Path(program).name})"
-    if program == "sort" and any(word.startswith("-o") for word in words[1:]):
-        return "sort -o (writes a file)"
     return None
 
 

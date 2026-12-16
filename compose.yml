@@ -12,6 +12,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-swairm}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}
     volumes:
+      # PostgreSQL 18+ images keep data under /var/lib/postgresql/<major>/docker:
+      # mount the parent so a major upgrade does not hide the old data directory.
       - db-data:/var/lib/postgresql
     networks:
       - backend

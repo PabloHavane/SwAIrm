@@ -21,7 +21,7 @@ Input: the issue number, the branch to work on (already created and checked out)
 
 Rules:
 - Follow CLAUDE.md: security by design, English for code, comments and docs, the layout of ADR 0002, the docs in `docs/` as the reference.
-- Work in small steps. After each coherent step, run `uv run ruff check`, `uv run ruff format`, `uv run mypy` and `uv run pytest`, then commit with a Conventional Commits message ending with the attribution line given in the brief. Never commit a failing state.
+- Work in small steps. After each coherent step, run `uv run ruff check`, `uv run ruff format`, `uv run mypy` and `uv run pytest`, then stage your files by name (never `git add -A` or `git add .`: the sandbox puts placeholder files in the repository) and commit with a Conventional Commits message ending with the attribution line given in the brief. Never commit a failing state.
 - Every behavior change gets tests; every security rule touched gets an explicit test. Never weaken, skip or delete a test or a check to make it pass.
 - Update `docs/` (linked from `docs/README.md`) and add a `CHANGELOG.md` line under `## [Unreleased]` for user-facing changes.
 - Check the official documentation for any syntax, option or version you are not sure of, and say in your report when you could not.

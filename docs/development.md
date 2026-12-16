@@ -64,3 +64,37 @@ The three jobs are required status checks on `develop` and `main`. The workflow 
 ## Dependencies
 
 Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the server's Docker image (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
+
+## Working with Claude Code
+
+Contributors who use Claude Code should run it in its Bash sandbox. The sandbox confines every shell command, including those of sub-agents such as `developer`, so that a prompt-injected agent cannot read your GitHub or SSH credentials, write outside the repository, or reach GitHub. It is the main control; the `developer` agent's hook (`.claude/hooks/developer_guard.py`) is a best-effort second line.
+
+Put this in `.claude/settings.local.json` (personal, not committed; Linux needs `bubblewrap` and `socat`):
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": ["git push *", "git fetch *", "git pull *", "gh *"],
+    "filesystem": { "allowWrite": ["~/.cache/uv"] },
+    "credentials": { "files": [{ "path": "~/.config/gh", "mode": "deny" }] },
+    "network": {
+      "allowedDomains": ["pypi.org", "files.pythonhosted.org"],
+      "deniedDomains": ["github.com", "*.github.com", "*.githubusercontent.com"]
+    }
+  },
+  "permissions": { "blockWritesOutsideWorkingDirectories": true }
+}
+```
+
+What it does and does not do:
+
+- Sandboxed commands cannot read `~/.config/gh` or SSH private keys, cannot write outside the repository (nor to `.git/hooks` or `.claude/` settings), and cannot reach GitHub.
+- `git push`, `git fetch`, `git pull` and `gh` run outside the sandbox, with your credentials, only when the Bash call is that command alone. The `developer` agent's hook blocks `git push` and `gh` for that agent.
+- The Write and Edit tools are not sandboxed: `blockWritesOutsideWorkingDirectories` keeps them inside the repository, and the hook keeps the `developer` agent out of `.git/`, `.claude/`, `.github/` and `CLAUDE.md`.
+- Claude Code's documentation states that the sandbox is not a security boundary on its own: it reduces risk, it does not remove it.
+- While a command runs, the sandbox puts empty placeholder files (`.bashrc`, `.mcp.json`, `.claude/settings.json`…) in the repository. Never commit them: stage files by name, not with `git add -A`.
+
+Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

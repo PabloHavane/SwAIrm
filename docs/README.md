@@ -11,7 +11,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Governance](governance.md): human and agent roles, approvals, the director.
 - [Security model](security.md): threats, operator control, isolation, sensitive actions, audit log.
 - [Roadmap](roadmap.md): phases, gate 1 criteria, beta and later scope.
-- [Development](development.md): setup, checks, local instance, CI.
+- [Development](development.md): setup, checks, local instance, CI, working with Claude Code.
 - [Decisions](decisions/README.md): architecture decision records (ADRs), one file per decision.
   - [0001 — Claude Code merges its own PRs into develop before the alpha](decisions/0001-claude-code-merges-into-develop.md)
   - [0002 — Tooling and repository layout](decisions/0002-tooling-and-repository-layout.md)

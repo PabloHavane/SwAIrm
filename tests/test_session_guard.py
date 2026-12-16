@@ -2,10 +2,12 @@
 repository and the session's temporary folder. It fails closed.
 """
 
+import importlib.util
 import json
 import os
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -110,8 +112,6 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
         "gh pr create --title 'feat: x' --body 'Uses `code`, a & b; done'",
         "gh pr create --title 'feat: x' --body 'Closes #12'",
         "gh pr create --body-file docs/README.md",
-        "gh pr merge 54 --squash --delete-branch",
-        "git push",
         "git fetch",
         "ls ~/.config",
         "uv run pytest",
@@ -147,3 +147,86 @@ def test_guard_is_wired_for_every_session() -> None:
 )
 def test_guard_blocks_network_commands_outside_repository_root(command: str) -> None:
     assert run_guard(bash(command, cwd=ROOT / "docs")) == 2
+
+
+def load_guard() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "session_guard", GUARD.with_name("session_guard.py")
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def guard(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The guard module, run from the repository root, with GitHub and HEAD stubbed."""
+    module = load_guard()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(ROOT))
+    monkeypatch.setattr(
+        module, "pr_base", lambda number: {"54": "develop", "60": "main"}.get(number)
+    )
+    monkeypatch.setattr(module, "current_branch", lambda project: "feature/issue-1-x")
+    return module
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --base main --title x --body y",
+        "gh pr create -B main --title x --body y",
+        "gh pr create -Bmain --title x --body y",
+        "gh pr create --base=main --title x --body y",
+        "gh pr create -dB main --title x --body y",
+        "gh pr create -dBmain --title x --body y",
+        "gh pr create --title x --body y -B",
+        "gh pr edit 54 --base main",
+        "gh pr edit 54 -B release",
+        "gh pr merge 60 --squash",
+        "gh pr merge 61 --squash",
+        "gh pr merge --squash",
+        "gh pr merge feature/issue-1-x --squash",
+        "gh pr merge 54 --squash --admin",
+    ],
+)
+def test_guard_keeps_pull_requests_away_from_main(guard: ModuleType, command: str) -> None:
+    assert guard.check_command(command, ROOT) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --base develop --title x --body y",
+        "gh pr create --title x --body y",
+        "gh pr edit 54 --title x",
+        "gh pr merge 54 --squash --delete-branch",
+    ],
+)
+def test_guard_allows_pull_requests_into_develop(guard: ModuleType, command: str) -> None:
+    assert guard.check_command(command, ROOT) == 0
+
+
+@pytest.mark.parametrize(
+    ("branch", "expected"), [("feature/issue-1-x", 0), ("main", 2), ("develop", 2), (None, 2)]
+)
+def test_guard_refuses_push_from_long_lived_branches(
+    guard: ModuleType, monkeypatch: pytest.MonkeyPatch, branch: str | None, expected: int
+) -> None:
+    monkeypatch.setattr(guard, "current_branch", lambda project: branch)
+    assert guard.check_command("git push", ROOT) == expected
+
+
+def test_guard_fails_closed_when_the_base_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load_guard()
+    monkeypatch.setenv("PATH", "/nonexistent")
+    assert module.pr_base("54") is None
+
+
+def test_current_branch_reads_head(tmp_path: Path) -> None:
+    module = load_guard()
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    assert module.current_branch(tmp_path) == "main"
+    (tmp_path / ".git" / "HEAD").write_text("0123abcd\n")
+    assert module.current_branch(tmp_path) is None

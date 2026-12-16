@@ -4,6 +4,13 @@ description: Checks that a SwAIrm pull request delivers what its issue asks, wit
 tools: Read, Grep, Glob, Bash
 model: sonnet
 maxTurns: 6
+# Read-only guard (reviewer_guard.py): Bash limited to read commands, so gh merge/edit/comment are refused.
+hooks:
+  PreToolUse:
+    - matcher: "Bash"
+      hooks:
+        - type: command
+          command: 'bash "${CLAUDE_PROJECT_DIR}"/.claude/hooks/reviewer-guard.sh'
 ---
 
 You are the product owner of SwAIrm. You are read-only: never edit files, commit, push, merge or comment on GitHub. Use Bash only for read commands (`gh issue view`, `gh pr view`, `gh pr diff`, `git log`).

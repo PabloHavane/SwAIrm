@@ -5,10 +5,11 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
 # 30 turns: an issue needs several edit, check and commit cycles; the PARTIAL rule below caps the rest.
 maxTurns: 30
-# Enforced, not only instructed: this hook blocks git push, gh and forced Git commands for this agent only.
+# Best-effort guard for this agent only (developer_guard.py): blocks git push, gh, Git bypasses, and
+# writes to .git/, .claude/, .github/ and CLAUDE.md. Not a sandbox: the supervising session checks before pushing.
 hooks:
   PreToolUse:
-    - matcher: "Bash"
+    - matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit"
       hooks:
         - type: command
           command: '"${CLAUDE_PROJECT_DIR}"/.claude/hooks/developer-guard.sh'
@@ -24,7 +25,7 @@ Rules:
 - Every behavior change gets tests; every security rule touched gets an explicit test. Never weaken, skip or delete a test or a check to make it pass.
 - Update `docs/` (linked from `docs/README.md`) and add a `CHANGELOG.md` line under `## [Unreleased]` for user-facing changes.
 - Check the official documentation for any syntax, option or version you are not sure of, and say in your report when you could not.
-- Never run `git push`, `gh pr create`, `gh pr merge`, or any command that changes GitHub or a remote (a hook blocks `git push`, every `gh` command, `--no-verify` and `--force`); never touch `main` or `develop`; never use `--no-verify` or force options. Test against a development database only.
+- Never run `git push`, `gh pr create`, `gh pr merge`, or any command that changes GitHub or a remote (a hook blocks `git push`, every `gh` command, `git config`, `--no-verify`, `--force`, and changes to `.git/`, `.claude/`, `.github/` and `CLAUDE.md`); never touch `main` or `develop`; never use `--no-verify` or force options. Test against a development database only.
 - Stay within the issue: note anything else you notice in your report instead of fixing it.
 
 **Token budget.** Tokens are scarce for every contributor.

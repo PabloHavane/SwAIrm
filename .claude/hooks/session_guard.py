@@ -26,7 +26,6 @@ from pathlib import Path
 # `#` too: bash may read `#'` as a comment where a scan sees an opening quote.
 UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n#")
 RAW_WORD = re.compile(r"[\w./-]+")
-MULTI_LINE_HIDERS = ("#", "<<", "$'")
 FILE_OPTIONS = {"-F", "--body-file", "--template"}
 # Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
 GH_SUBCOMMANDS = {
@@ -198,25 +197,19 @@ def clustered_forbidden_flag(word: str) -> bool:
 
 
 def check_command(command: str, cwd: Path) -> int:
+    # Words anywhere in the text, quotes ignored: only used to decide whether a command the
+    # lexer cannot parse (an apostrophe in a heredoc) may concern gh or git at all.
+    raw = {Path(word).name for word in RAW_WORD.findall(command)}
+    mentions = "gh" in raw or ("git" in raw and bool(raw & GIT_NETWORK))
     try:
         words = shlex.split(command, posix=True)
+        # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
+        names = {Path(word).name for word in lexer}
     except ValueError:
-        return block("command that cannot be parsed")
-    # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
-    names = {Path(word).name for word in lexer}
-    # In a multi-line command, a comment (`ls #'`), a heredoc or ANSI-C quoting (`$'\''`)
-    # can make the lexer see one quoted word where bash runs further lines, whatever words
-    # they hold (`g\h` is gh). Refuse those forms outright: write scripts with the Write tool.
-    multi_line = "\n" in command or "\r" in command
-    if multi_line and any(marker in command for marker in MULTI_LINE_HIDERS):
-        return block("multi-line command with #, << or $' (write scripts to a file instead)")
-    # Also check a multi-line command whose words name gh or a git network command anywhere.
-    raw = {Path(word).name for word in RAW_WORD.findall(command)}
-    if multi_line and ("gh" in raw or ("git" in raw and raw & GIT_NETWORK)):
-        names |= raw
+        return block("gh or git command that cannot be parsed") if mentions else 0
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0
     # One simple command, with no shell expansion, operator or redirect (any of them

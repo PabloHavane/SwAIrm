@@ -73,7 +73,12 @@ def check_simple(words: list[str]) -> str | None:
     if program == "gh":
         if tuple(words[1:3]) not in GH_READ:
             return "gh subcommand outside the read-only list"
-        if any(word.startswith(GH_FORBIDDEN_OPTION_PREFIXES) for word in words[3:]):
+        if any(
+            word.startswith(GH_FORBIDDEN_OPTION_PREFIXES)
+            # Clustered short flags: `-cw` is `-c -w`.
+            or (word.startswith("-") and not word.startswith("--") and "w" in word)
+            for word in words[3:]
+        ):
             return "gh option that opens a browser"
         return None
     if program not in READ_PROGRAMS:

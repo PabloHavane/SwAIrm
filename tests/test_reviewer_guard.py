@@ -58,6 +58,7 @@ def bash(command: str) -> str:
         "cat a#; touch x",
         "grep x a#|sh",
         "gh pr view 54 -w",
+        "gh pr view 54 -cw",
         "rm -rf docs",
         "python3 -c 'print(1)'",
         "gh pr view 54 &",

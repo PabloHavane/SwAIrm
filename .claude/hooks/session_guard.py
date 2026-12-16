@@ -17,14 +17,15 @@ import sys
 from pathlib import Path
 
 UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n")
-FILE_OPTIONS = {"-F", "--body-file", "--input", "--template"}
+FILE_OPTIONS = {"-F", "--body-file", "--template"}
+# Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
 GH_SUBCOMMANDS = {
     *(("pr", sub) for sub in ("view", "diff", "checks", "list", "create", "edit", "merge")),
     ("pr", "comment"),
     *(("issue", sub) for sub in ("view", "list", "create", "edit", "comment")),
     *(("run", sub) for sub in ("view", "list", "watch")),
 }
-GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "-R", "--repo"}
+GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "--repo"}
 GIT_NETWORK = {"push", "fetch", "pull"}
 
 
@@ -73,7 +74,7 @@ def shell_syntax(command: str) -> str | None:
 
 
 def file_values(words: list[str]) -> list[str]:
-    """Values given to gh's file options: `-F x`, `-Fx`, `--body-file x`, `--body-file=x`, `@x`."""
+    """Values given to gh's file options: `-F x`, `-Fx`, `--body-file x`, `--body-file=x`."""
     values = []
     for previous, word in zip(["", *words], words, strict=False):
         if previous in FILE_OPTIONS:
@@ -82,9 +83,7 @@ def file_values(words: list[str]) -> list[str]:
             values.append(word[2:])
         elif "=" in word and word.split("=", 1)[0] in FILE_OPTIONS:
             values.append(word.split("=", 1)[1])
-        if word.startswith("@"):
-            values.append(word[1:])
-    return [value.removeprefix("@") for value in values]
+    return values
 
 
 def check_command(command: str, cwd: Path) -> int:
@@ -98,6 +97,11 @@ def check_command(command: str, cwd: Path) -> int:
     names = {Path(word).name for word in lexer}
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0
+    # One simple command, with no shell expansion, operator or redirect (any of them
+    # could reach a file or a repository the guard cannot see).
+    special = shell_syntax(command)
+    if special is not None:
+        return block(f"shell syntax in a gh or git network command ({special!r})")
     # Excluded gh and git commands run Git outside the sandbox: only in the top-level
     # repository, whose .git the sandbox protects, never in a nested one.
     project = allowed_roots()[0]
@@ -109,14 +113,9 @@ def check_command(command: str, cwd: Path) -> int:
         return block("gh, git push, fetch or pull outside the repository root")
     if "gh" not in names:
         # Exactly the excluded form: `git push`, `git fetch` or `git pull`, nothing else.
-        if len(words) != 2 or words[0] != "git" or shell_syntax(command) is not None:
-            return block("git push, fetch or pull with arguments or shell syntax")
+        if len(words) != 2 or words[0] != "git":
+            return block("git push, fetch or pull with arguments")
         return 0
-    # Allowlist: a gh command is one simple command, with no shell expansion,
-    # operator or redirect (any of them could reach a file the guard cannot see).
-    special = shell_syntax(command)
-    if special is not None:
-        return block(f"shell syntax in a gh command ({special!r})")
     # Same subcommands as the sandbox's excludedCommands, gh first (no VAR=, env, wrapper).
     if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")

@@ -106,6 +106,7 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
     "command",
     [
         "gh pr view 54 --json state -q .state",
+        "gh pr comment 54 --body 'Thanks @someone'",
         "gh pr create --title 'feat: x' --body 'Uses `code`, a & b; done'",
         "gh pr create --title 'feat: x' --body 'Closes #12'",
         "gh pr create --body-file docs/README.md",

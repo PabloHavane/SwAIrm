@@ -104,4 +104,11 @@ What it does and does not do:
 - Claude Code's documentation states that the sandbox is not a security boundary on its own: it reduces risk, it does not remove it.
 - While a command runs, the sandbox puts empty placeholder files (`.bashrc`, `.mcp.json`, `.claude/settings.json`…) in the repository. Never commit them: stage files by name, not with `git add -A`.
 
+Before pushing a branch the `developer` agent worked on, check that:
+
+- `git status` shows only the expected files;
+- `.git/hooks` holds no new file other than the `*.sample` ones, and `git config --local -l` is unchanged;
+- no nested `.git` nor `.git/modules` exists, and `.gitmodules` is unchanged;
+- the diff does not touch `.claude/`, `.github/` or `CLAUDE.md` unless the brief asked for it.
+
 Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

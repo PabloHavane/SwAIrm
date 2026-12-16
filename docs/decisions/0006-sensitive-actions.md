@@ -38,7 +38,7 @@ A deliverable is sensitive when it:
 | **S5** | Binary or non-diffable files, symlinks, executable-bit changes | Cannot be reviewed, or point outside the repository. |
 | **S6** | Path patterns declared by the project | Keeps the core domain-agnostic: S1 to S5 and S8 to S9 are defaults for software projects, and each project adds its own (for SwAIrm itself: security code, daemon, migrations, `docs/decisions/`). Only Owners and Maintainers manage the patterns; they can add, not remove defaults. |
 | **S7** | A deliverable that cannot be analysed (error, timeout, unexpected format) | Fail closed. |
-| **S8** | Quality-check configuration (test and lint config, pre-commit hooks, `.gitattributes`, `.gitmodules`, `CODEOWNERS`) | An agent could weaken the checks first, then land a bad change unnoticed. |
+| **S8** | Quality-check configuration (test and lint config, pre-commit hooks, `.gitattributes`, `.gitmodules`, `CODEOWNERS`), and any file a CI workflow executes or loads (scripts, `Makefile`, task-runner config), resolved from the workflow files; a reference that cannot be resolved falls under S7 | An agent could weaken the checks first, then land a bad change unnoticed; changing what CI runs is changing CI without touching S1 paths. |
 | **S9** | Build and deployment files (`Dockerfile`, `docker-compose.yml`, install scripts) | Change the privileges and surface of the deployed instance. |
 
 Matching resists simple bypasses: a renamed file is checked under its old and new path, and paths are compared case-insensitively after Unicode normalization (so `.GitHub/` matches S1).

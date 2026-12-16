@@ -121,6 +121,8 @@ The owner may run Claude Code in auto mode, with no permission prompt to approve
 
 The `reviewer`, `security-reviewer` and `product-owner` agents also carry a read-only hook (`.claude/hooks/reviewer_guard.py`): their Bash calls may only chain read programs (`gh pr view/diff/checks/list`, `gh issue view/list`, `gh run view/list`, `git diff/log/show/status…`, `grep`, `cat`, `head`…; not `sort` nor `uniq`, which can write files) with `;`, `&&`, `||` or `|`, on one line, with no redirect, `#` or backslash outside quotes and no expansion outside single quotes (`grep 'token$'` is fine, `grep "$HOME"` is not).
 
+A multi-line Bash call containing `#`, `<<` or `$'` is refused for every session, since those forms can hide a line from the guard: write such scripts to a file with the Write tool and run the file.
+
 Limits: both guards read the command text and can be fooled by forms they do not foresee; the push check looks at the branch name only, not at its upstream (a feature branch set to track `main` would still push there; the `main` ruleset still requires a pull request); a hook that fails to launch at all lets the call through. The real fix is a separate GitHub identity for Claude, with Write access only, while the `main` ruleset requires a review from the owner, the only bypass actor.
 
 Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

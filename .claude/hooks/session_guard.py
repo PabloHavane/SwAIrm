@@ -26,6 +26,7 @@ from pathlib import Path
 # `#` too: bash may read `#'` as a comment where a scan sees an opening quote.
 UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n#")
 RAW_WORD = re.compile(r"[\w./-]+")
+MULTI_LINE_HIDERS = ("#", "<<", "$'")
 FILE_OPTIONS = {"-F", "--body-file", "--template"}
 # Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
 GH_SUBCOMMANDS = {
@@ -206,12 +207,15 @@ def check_command(command: str, cwd: Path) -> int:
     lexer.whitespace_split = True
     lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
     names = {Path(word).name for word in lexer}
-    # A multi-line command can hide a line from the lexer behind a comment (`ls #'` then a
-    # newline): if gh or a git network command appears anywhere in it, even quoted, check it.
+    # In a multi-line command, a comment (`ls #'`), a heredoc or ANSI-C quoting (`$'\''`)
+    # can make the lexer see one quoted word where bash runs further lines, whatever words
+    # they hold (`g\h` is gh). Refuse those forms outright: write scripts with the Write tool.
+    multi_line = "\n" in command or "\r" in command
+    if multi_line and any(marker in command for marker in MULTI_LINE_HIDERS):
+        return block("multi-line command with #, << or $' (write scripts to a file instead)")
+    # Also check a multi-line command whose words name gh or a git network command anywhere.
     raw = {Path(word).name for word in RAW_WORD.findall(command)}
-    if ("\n" in command or "\r" in command) and (
-        "gh" in raw or ("git" in raw and raw & GIT_NETWORK)
-    ):
+    if multi_line and ("gh" in raw or ("git" in raw and raw & GIT_NETWORK)):
         names |= raw
     if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
         return 0

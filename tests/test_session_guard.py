@@ -89,6 +89,9 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh issue view 17 #x",
         "ls #'\ngit push origin HEAD:main\n#'",
         "ls #'\ngh pr merge 60 --admin\n#'",
+        "ls #'\ng\\h pr merge 60 --admin\n#'",
+        "cat <<EOF\n'\nEOF\ngh pr merge 60\n'",
+        "ls $'\\''\ngh pr merge 60\n'",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
@@ -118,7 +121,7 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
     "command",
     [
         "gh pr view 54 --json state -q .state",
-        "gh pr comment 54 --body 'line one\nline two, see #12'",
+        "gh pr comment 54 --body 'line one\nline two'",
         "gh pr comment 54 --body 'Thanks @someone'",
         "gh pr create --base develop --title 'feat: x' --body 'Uses `code`, a & b; done'",
         "gh pr create --base develop --title 'feat: x' --body 'Closes #12'",

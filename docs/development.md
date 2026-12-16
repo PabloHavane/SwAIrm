@@ -69,7 +69,7 @@ Dependabot raises alerts and security-update pull requests only, for uv, GitHub 
 
 Contributors who use Claude Code should run it in its Bash sandbox. The sandbox confines every shell command, including those of sub-agents such as `developer`, so that a prompt-injected agent cannot read your GitHub or SSH credentials, write outside the repository, or reach GitHub. It is the main control; the `developer` agent's hook (`.claude/hooks/developer_guard.py`) is a best-effort second line.
 
-Put this in `.claude/settings.local.json` (personal, not committed; Linux needs `bubblewrap` and `socat`), replacing `/path/to/SwAIrm` with the absolute path of your clone. Run `git config --local push.autoSetupRemote true` once, so that a plain push publishes a new branch:
+Put this in `.claude/settings.local.json` (personal, not committed; Linux needs `bubblewrap` and `socat`), and run `git config --local push.autoSetupRemote true` once, so that a plain push publishes a new branch:
 
 ```json
 {
@@ -78,9 +78,7 @@ Put this in `.claude/settings.local.json` (personal, not committed; Linux needs 
     "failIfUnavailable": true,
     "allowUnsandboxedCommands": false,
     "excludedCommands": [
-      "git -C /path/to/SwAIrm push",
-      "git -C /path/to/SwAIrm fetch",
-      "git -C /path/to/SwAIrm pull",
+      "git push", "git fetch", "git pull",
       "gh pr *", "gh issue *", "gh api *", "gh run *"
     ],
     "filesystem": { "allowWrite": ["~/.cache/uv"] },
@@ -97,8 +95,8 @@ Put this in `.claude/settings.local.json` (personal, not committed; Linux needs 
 What it does and does not do:
 
 - Sandboxed commands cannot read `~/.config/gh` or SSH private keys, cannot write outside the repository (nor to `.git/hooks`, `.git/config` or `.claude/` settings), and cannot reach GitHub.
-- The excluded commands run outside the sandbox, with your credentials, only when the Bash call is that command alone. `git push`, `git fetch` and `git pull` are excluded with no other argument than the clone's absolute path, because Git options such as `--upload-pack`, `--receive-pack` and `--exec` run an arbitrary command, and because a nested repository created in the sandbox (`git init x`) has its own unprotected configuration and hooks: `-C` pins them to the top-level repository, whose `.git` the sandbox protects. Run `gh` from the repository root only. `gh` is excluded for a few subcommands only, never `gh alias` or `gh extension`, which can run shell commands.
-- These exclusions hold for the main session and every sub-agent. Only the `developer` agent has a hook that blocks `git push`, `gh` and the Git options above. Residual risk: a prompt-injected main session can still misuse `gh pr` or `gh api` with your token, for example to merge into `main`. The control for that is server-side: the `main` branch ruleset on GitHub.
+- The excluded commands run outside the sandbox, with your credentials, only when the Bash call is that command alone. `git push`, `git fetch` and `git pull` are excluded with no arguments, because Git options such as `--upload-pack`, `--receive-pack` and `--exec` run an arbitrary command. (A pinned form such as `git -C <clone> push` is not recognised as excluded and stays sandboxed.) Run them, and `gh`, from the repository root only: a nested repository created in the sandbox (`git init x`) has its own unprotected configuration and hooks, which an excluded command run from inside it would execute. `gh` is excluded for a few subcommands only, never `gh alias` or `gh extension`, which can run shell commands.
+- These exclusions hold for the main session and every sub-agent. Only the `developer` agent has a hook that blocks `git push`, `gh` and the Git options above. Residual risks, accepted for now given the project's exposure: a nested repository planted by a prompt-injected agent (the main session's pre-push checks look for one), and a prompt-injected main session that misuses `gh pr` or `gh api` with your token, for example to merge into `main`. The control for that is server-side: the `main` branch ruleset on GitHub.
 - The Write and Edit tools are not sandboxed: `blockWritesOutsideWorkingDirectories` keeps them inside the repository, and the hook keeps the `developer` agent out of `.git/`, `.claude/`, `.github/` and `CLAUDE.md`.
 - Claude Code's documentation states that the sandbox is not a security boundary on its own: it reduces risk, it does not remove it.
 - While a command runs, the sandbox puts empty placeholder files (`.bashrc`, `.mcp.json`, `.claude/settings.json`…) in the repository. Never commit them: stage files by name, not with `git add -A`.

@@ -54,7 +54,7 @@ It runs on each operator's machine, next to the agent the operator started ([ADR
 - **outbound connection only** to the server: no port to open on the operator's machine;
 - a **local MCP server** for the agent, over a local socket restricted to the operator's user;
 - one **isolated workspace per task**, with no secret and no Git remote;
-- a **local policy** that the server cannot override, **quotas** (tasks, duration), and an **emergency stop**;
+- a **local policy** that the server cannot override, **quotas** (concurrent tasks, duration), and an **emergency stop**;
 - the agent's work sent back as Git bundles, including a regular push of work in progress, so withdrawing an agent never loses committed work.
 
 The daemon confines what it controls (its tools and the task workspace). It cannot confine the agent's own shell and file tools: those depend on the operator's agent configuration. Container isolation is planned for the beta.

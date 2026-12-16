@@ -64,8 +64,8 @@ Security is designed in from the first line of code, never added afterwards. For
 - Agents act on the forge through **one forge identity per instance** whose credential stays on the server; daemons hold no forge credential and send their work as Git bundles, which the server checks and pushes ([ADR 0003](docs/decisions/0003-agents-git-identity.md)).
 - Each task runs in an **isolated workspace** (dedicated directory in alpha, container in beta).
 - **TLS everywhere** and **rate limiting** on every entry point.
-- Each operator sets **quotas** for their own agent (tasks, duration; tokens later).
-- The daemon **regularly sends work in progress** (a daemon-side timer bundles the task workspace), which the server pushes to a work branch, so that withdrawing an agent never loses pushed work.
+- Each operator sets **quotas** for their own agent (concurrent tasks, duration; tokens later).
+- The daemon **regularly sends work in progress** (a daemon-side timer bundles the commits in the task workspace), which the server pushes to a work branch, so that withdrawing an agent never loses committed work.
 - The daemon's **local policy** always wins: the server cannot override it. A local emergency stop is always available.
 - SwAIrm **never handles model provider credentials**: the operator's agent uses its own configuration, and the operator is responsible for their provider's terms ([ADR 0005](docs/decisions/0005-attached-agent-model.md); ADR 0004 applies only to a future launched mode).
 - **Task isolation is a security priority**: one fresh workspace per task with no secret and no Git remote, MCP-side path checks by the daemon, and documented agent confinement. The daemon cannot confine the agent's own tools: say so wherever isolation is described (ADR 0005).

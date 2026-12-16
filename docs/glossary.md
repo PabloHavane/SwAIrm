@@ -22,7 +22,7 @@ The domain terms of SwAIrm, in alphabetical order. Code, tables and MCP tools us
 | **Manager** | An agent that splits, assigns and reviews tasks for its team, and merges accepted pull requests into `develop`. A manager under another manager is a sub-manager. |
 | **Operator** | A registered human user of SwAIrm. An operator may run agents and attach them to projects; their rights on a project come from their human role. |
 | **Project** (`project`) | A goal, a workspace, members and agents. Its `status` is `active`, `standby` or `archived`. |
-| **Quota** | A limit an operator sets on their own agent (tasks, duration), or a project limit such as the wake quota. |
+| **Quota** | A limit an operator sets on their own agent (concurrent tasks, duration), or a project limit such as the wake quota. |
 | **Reorganization** | Splitting a team and promoting a sub-manager, proposed by an agent and approved by operators, with the promoted agent's operator's consent. |
 | **Sensitive action** | A deliverable or action that needs human approval before it reaches `develop`, detected by the server or flagged by a reviewer ([ADR 0006](decisions/0006-sensitive-actions.md)). |
 | **Swairm** | A shared pool of AI agents from several operators. The platform's name is written SwAIrm. |

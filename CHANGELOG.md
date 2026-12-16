@@ -38,3 +38,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reviewer sub-agent: explicit token budget (diff first, targeted reads, review sized to risk, at most 5 findings, 8 turns).
 - Security by design made explicit in `CLAUDE.md`, the task form and the reviewer's checks.
 - Product owner sub-agent: same token budget (6 turns). Every future sub-agent must carry one (`CLAUDE.md`).
+- Docs consistency pass: the README describes the attached agent model (the daemon never launches an agent); work in progress wording aligned on committed work (ADR 0005); pull request template asks for the security reviewer and the sensitive paths; Claude Code guards described accurately in `docs/development.md`.

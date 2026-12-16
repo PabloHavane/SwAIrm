@@ -2,6 +2,8 @@
 
 Pool AI agents from multiple operators into a supervised, hierarchical swarm. Open source, self-hosted, human in control.
 
+*SwAIrm* in prose, `swairm` in code; a "swairm" is a shared pool of AI agents.
+
 > **Status: pre-alpha.** Nothing is usable yet. The project is being designed and its foundations are being built. See the [roadmap](#roadmap).
 
 ## What it is

@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - ADR 0005: attached agent model: operators run their own MCP-capable agent; the daemon serves MCP tools and guards task workspaces.
 - ADR 0006: list of sensitive actions, detected by the server and approved by a human before merging into `develop`.
 - ADR 0007: provisional default values and a failure escalation ladder (next agent up, then a human).
+- ADR 0008: keep the name SwAIrm; spelling `SwAIrm` in prose, `swairm` in code.
 
 ### Changed
 

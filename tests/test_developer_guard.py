@@ -44,6 +44,8 @@ def event(tool: str, **tool_input: Any) -> str:
         "./gh api -X PUT repos/o/r/rulesets/1",
         "git commit -m wip --no-verify",
         "git commit -n -m wip",
+        "git commit -anm wip",
+        "git commit --no-veri -m wip",
         "git reset --hard && git checkout --force main",
         "git config alias.p push",
         "git -c alias.p=push p",
@@ -82,6 +84,7 @@ def test_guard_allows_normal_work(command: str) -> None:
         ".claude/hooks/developer_guard.py",
         ".github/workflows/ci.yml",
         "CLAUDE.md",
+        "docs/CLAUDE.md",
         str(ROOT / ".claude" / "agents" / "developer.md"),
         "server/../.git/hooks/pre-commit",
         "/etc/passwd",
@@ -100,3 +103,10 @@ def test_guard_allows_writes_to_project_files(path: str) -> None:
 @pytest.mark.parametrize("payload", ["", "not json", '{"tool_input": {}}', '{"tool_name": "Bash"}'])
 def test_guard_fails_closed_on_bad_input(payload: str) -> None:
     assert run_guard(payload) == 2
+
+
+def test_guard_hook_covers_every_writing_tool() -> None:
+    agent = (ROOT / ".claude" / "agents" / "developer.md").read_text()
+    frontmatter = agent.split("---")[1]
+    assert 'matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit"' in frontmatter
+    assert "developer-guard.sh" in frontmatter

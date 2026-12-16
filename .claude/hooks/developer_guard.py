@@ -41,7 +41,7 @@ def check_path(raw_path: str) -> int:
         return block(f"writing outside the project ({raw_path})")
     if relative.parts and relative.parts[0] in PROTECTED_DIRS:
         return block(f"writing to {relative.parts[0]}/")
-    if str(relative) in PROTECTED_FILES:
+    if relative.name in PROTECTED_FILES:
         return block(f"writing to {relative}")
     return 0
 
@@ -62,7 +62,16 @@ def check_command(command: str) -> int:
         return block("Git aliases or hooks path")
     if words.intersection(FORBIDDEN_FLAGS):
         return block("--no-verify or --force")
-    if "git" in words and "commit" in words and "-n" in words:
+    if any(token.startswith("--no-v") for token in tokens):
+        return block("--no-verify (or an abbreviation)")
+    if (
+        "git" in words
+        and "commit" in words
+        and any(
+            token.startswith("-") and not token.startswith("--") and "n" in token
+            for token in tokens
+        )
+    ):
         return block("git commit -n (skips hooks)")
     if any(marker in flat for marker in PROTECTED_MARKERS):
         return block("touching .git/, .claude/, .github/ or CLAUDE.md from Bash")

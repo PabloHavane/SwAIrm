@@ -38,7 +38,7 @@ GH_FORBIDDEN_OPTIONS = {"--web", "-w", "--editor", "-e", "--", "--repo"}
 GH_FORBIDDEN_SHORT = set("weR")  # --web, --editor, --repo
 # Short gh flags that always take a value (body, base, title, file, head, jq, label…).
 # Not m, r, s: `gh pr merge -m/-r/-s` are booleans, so a scan must not stop there.
-GH_VALUE_SHORT = set("bBtFHqlapTLAS")
+GH_VALUE_SHORT = set("bBtFHqlpTLAS")
 GIT_NETWORK = {"push", "fetch", "pull"}
 INTEGRATION_BRANCH = "develop"
 LONG_LIVED_BRANCHES = {"main", "develop"}

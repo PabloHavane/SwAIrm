@@ -123,6 +123,6 @@ The `reviewer`, `security-reviewer` and `product-owner` agents also carry a read
 
 Scope: the guards are aimed at Claude's own mistakes and at crude prompt injection, and must not get in the way of normal work. Determined attacks against them are out of scope while the project has low exposure and no unknown contributors. Revisit with issue #57 and a separate GitHub identity for Claude once unknown contributors appear.
 
-Limits: both guards read the command text, so they are best effort and do not replace the sandbox or GitHub's own rules. The real fix is a separate GitHub identity for Claude, with Write access only, while the `main` ruleset requires a review from the owner, the only bypass actor.
+Limits: both guards read the command text, so they are best effort and do not replace the sandbox or GitHub's own rules. A separate GitHub identity for Claude, with reduced rights, is planned.
 
 Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

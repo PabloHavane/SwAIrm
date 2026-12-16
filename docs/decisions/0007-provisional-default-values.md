@@ -51,6 +51,6 @@ These are safe defaults the operator may raise. They live in the daemon's local 
 ## Consequences
 
 - Humans see a failing task only after two agent levels have tried, which keeps large projects manageable; the dashboard flag keeps them informed earlier.
-- The scoping document's mandatory escalation on cumulative failures now goes through one agent level first. The scoping document (the owner's working document, outside the repository) was updated in step on 2026-12-16; the public docs (#13 to #15) follow this ADR.
+- The scoping document's mandatory escalation on cumulative failures now goes through one agent level first. The scoping document (the owner's working document, outside the repository) was updated in step with this ADR on 2026-12-16; the public docs (#13 to #15) follow this ADR.
 - All values are guesses to be tuned by observing the alpha; changing a default is itself a "Do not decide alone" item.
 - The data model gains `max_failures_human`, `wake_grouping_window`, `fallback_wake_interval`, `large_diff_lines` and `large_diff_deleted_files` on `project` (#17); escalations (#29), the daemon local policy (#23) and the dashboard (#33) implement them, with tests for each threshold, the queued wakes, the one-level ladder, the director-owned task escalated at `max_failures`, the human step firing whatever the agents decide, the counter kept on reassignment and inherited on split, and the refusal to raise large-diff thresholds.

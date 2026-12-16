@@ -6,7 +6,7 @@ SwAIrm is an open-source, self-hostable platform where several human operators p
 
 - **Multiple operators.** Every agent belongs to one human, who keeps control of it at all times: pause, withdraw, emergency stop.
 - **Hierarchical organization.** A director, managers by domain (development, QA…) and workers. Humans assign and approve the roles.
-- **Supervision by design.** Key decisions go through human approval, and every action is recorded in an append-only audit log. No agent and no hierarchy of agents can act against a human's will or out of human sight.
+- **Supervision by design.** Key decisions go through human approval, and every action is recorded in an append-only audit log. No agent and no hierarchy of agents can act on the platform against a human's will or out of human sight.
 - **Free software.** Public code, AGPL-3.0, no commercial goal.
 - **Step by step.** The project moves in gated phases (alpha, beta, later), each validated on a real use case.
 

@@ -64,3 +64,51 @@ The three jobs are required status checks on `develop` and `main`. The workflow 
 ## Dependencies
 
 Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the server's Docker image (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
+
+## Working with Claude Code
+
+Contributors who use Claude Code should run it in its Bash sandbox. The sandbox confines every shell command, including those of sub-agents such as `developer`, so that a prompt-injected agent cannot read your GitHub or SSH credentials, write outside the repository, or reach GitHub. It is the main control; the session guard and the `developer` agent's hook (`.claude/hooks/developer_guard.py`) are best-effort second lines.
+
+Put this in `.claude/settings.local.json` (personal, not committed; Linux needs `bubblewrap` and `socat`), and run `git config --local push.autoSetupRemote true` once, so that a plain push publishes a new branch:
+
+```json
+{
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "git push", "git fetch", "git pull",
+      "gh pr view *", "gh pr diff *", "gh pr checks *", "gh pr list *",
+      "gh issue view *", "gh issue list *", "gh run view *", "gh run list *", "gh run watch *",
+      "gh pr create *", "gh pr edit *", "gh pr merge *", "gh pr comment *",
+      "gh issue create *", "gh issue edit *", "gh issue comment *"
+    ],
+    "filesystem": { "allowWrite": ["~/.cache/uv"] },
+    "credentials": { "files": [{ "path": "~/.config/gh", "mode": "deny" }] },
+    "network": {
+      "allowedDomains": ["pypi.org", "files.pythonhosted.org"],
+      "deniedDomains": ["github.com", "*.github.com", "*.githubusercontent.com"]
+    }
+  },
+  "permissions": { "blockWritesOutsideWorkingDirectories": true }
+}
+```
+
+What it does and does not do:
+
+- Sandboxed commands cannot read `~/.config/gh` or SSH private keys, cannot write outside the repository (nor to `.git/hooks`, `.git/config` or `.claude/` settings), and cannot reach GitHub.
+- The excluded commands run outside the sandbox, with your credentials, only when the Bash call is that command alone. `git push`, `git fetch` and `git pull` are excluded with no arguments, because Git options such as `--upload-pack`, `--receive-pack` and `--exec` run an arbitrary command. (A pinned form such as `git -C <clone> push` is not recognised as excluded and stays sandboxed.) Run them, and `gh`, from the repository root only (the session guard below enforces it). `gh` is excluded subcommand by subcommand, and any other `gh` command stays sandboxed, without your token: never `gh alias` or `gh extension`, which can run shell commands, nor `gh api`, which would hand any API call, repository administration included, to your token.
+- These exclusions hold for the main session and every sub-agent. Only the `developer` agent has a hook that blocks `git push`, `gh` and the Git options above. Excluded commands run with your credentials and can read any file you can read. The project's session guard (`.claude/hooks/session_guard.py`, wired in the committed `.claude/settings.json` for every session and sub-agent) therefore only lets through a `gh` command that is a single simple command with no shell syntax, whose file options name regular files, and that names no file outside the repository or Claude Code's temporary folder. Write a long PR or issue body to a file in the temporary folder and pass it with `--body-file`.
+- The Write and Edit tools are not sandboxed: `blockWritesOutsideWorkingDirectories` keeps them inside the repository, and the hook keeps the `developer` agent out of `.git/`, `.claude/`, `.github/` and `CLAUDE.md`.
+- Claude Code's documentation states that the sandbox is not a security boundary on its own: it reduces risk, it does not remove it.
+- While a command runs, the sandbox puts empty placeholder files (`.bashrc`, `.mcp.json`, `.claude/settings.json`…) in the repository. Never commit them: stage files by name, not with `git add -A`.
+
+Before pushing a branch the `developer` agent worked on, check that:
+
+- `git status` shows only the expected files;
+- `.git/hooks` holds no new file other than the `*.sample` ones, and `git config --local -l` is unchanged;
+- no nested `.git` nor `.git/modules` exists, and `.gitmodules` is unchanged;
+- the diff does not touch `.claude/`, `.github/` or `CLAUDE.md` unless the brief asked for it.
+
+Reference: [Claude Code sandboxing](https://code.claude.com/docs/en/sandboxing.md) and the [settings reference](https://code.claude.com/docs/en/settings-reference.md).

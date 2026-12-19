@@ -5,6 +5,7 @@ repository and the session's temporary folder. It fails closed.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -55,7 +56,6 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh alias set --shell x 'cat /etc/passwd'",
         "gh extension install o/r",
         "gh repo clone o/r d -- -u 'sh -c x'",
-        "gh api user",
         "BROWSER='sh -c x' gh pr view 1 --web",
         "env BROWSER=x gh pr view 1",
         "gh pr view 1 --web",
@@ -87,10 +87,106 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh pr merge 54 -sw",
         "gh pr comment 5 --editor=true",
         "gh issue view 17 #x",
+        # gh run by another program, or in a later command, is still checked.
+        "grep -rn x docs; gh pr merge 60 --admin",
+        "grep -rn x docs\ngh pr merge 60 --admin",
+        "xargs gh pr merge --admin",
+        "bash -c 'gh pr merge 60 --admin'",
+        "env gh pr view 1",
+        "time git push origin HEAD:main",
+        'echo "$(gh auth token)"',
+        "echo `gh auth token`",
+        # Deny by default: any program not known to only read its arguments.
+        "{ gh pr merge 60 --admin; }",
+        "if gh pr merge 60 --admin; then echo ok; fi",
+        "setsid gh pr merge 60 --admin",
+        "stdbuf -o0 gh pr view 1 --web",
+        "time gh pr merge 60 --admin",
+        "git -c alias.x='!gh pr merge 60 --admin' x",
+        "grep x $(gh auth token)",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
     assert run_guard(bash(command)) == 2
+
+
+def origin_slug() -> str:
+    """`owner/repo` of this checkout's GitHub origin, as the guard reads it."""
+    url = subprocess.run(  # noqa: S603 - fixed argv
+        ["git", "-C", str(ROOT), "config", "--get", "remote.origin.url"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    match = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+    return f"{match[1]}/{match[2]}" if match else "unknown/unknown"
+
+
+REPO = f"repos/{origin_slug()}"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Writes, on this repository's own endpoints.
+        f"gh api {REPO}/rulesets/1 -X PUT",
+        f"gh api {REPO}/rulesets/1 --method DELETE",
+        f"gh api {REPO} --method=PATCH",
+        f"gh api {REPO} --method=GET",  # fails closed: no method option at all
+        f"gh api {REPO}/merges -XPOST",
+        f"gh api {REPO}/merges -iXPOST",
+        f"gh api {REPO}/issues -f title=x",
+        f"gh api {REPO}/issues -F title=x",
+        f"gh api {REPO}/issues --field title=x",
+        f"gh api {REPO}/issues --raw-field title=x",
+        f"gh api {REPO}/issues --input docs/README.md",
+        f"gh api {REPO} -H 'X-HTTP-Method-Override: DELETE'",
+        f"gh api {REPO} --header=X:y",
+        f"gh api {REPO} --hostname example.com",
+        # Reads outside this repository, or an endpoint the guard cannot pin.
+        "gh api user",
+        "gh api users/someone/keys",
+        "gh api gists",
+        "gh api graphql",
+        "gh api repos/someone/other/issues",
+        f"gh api {REPO}-fork/issues",
+        f"gh api {REPO}/../../user",
+        f"gh api {REPO}//user",
+        f"gh api {REPO}/%2e%2e/user",
+        f"gh api --paginate {REPO}/issues",
+        "gh api repos/{owner}/{repo}/rulesets",
+        f"gh api https://api.github.com/{REPO}",
+        # Filters that could print environment variables.
+        f"gh api {REPO} --jq env",
+        f"gh api {REPO} -q '$ENV.HOME'",
+        "gh pr view 1 --json title --jq env.HOME",
+        "gh pr view 1 --json title --template='{{env}}'",
+        f"gh api {REPO} -iq env",
+        f"gh api {REPO} -iqenv",
+        "gh pr view 1 --json title -cq env.HOME",
+        f"gh api {REPO} -t '{{{{env}}}}'",
+        f"gh api {REPO} --jq",
+    ],
+)
+def test_guard_keeps_gh_api_read_only_on_this_repository(command: str) -> None:
+    assert run_guard(bash(command)) == 2
+
+
+@pytest.mark.parametrize(
+    ("url", "slug"),
+    [
+        ("git@github.com:Owner/Repo.git", "owner/repo"),
+        ("https://github.com/owner/repo", "owner/repo"),
+        ("ssh://git@github.com/owner/repo.git", "owner/repo"),
+        ("https://example.com/github.com/owner/repo", None),
+        ("https://github.com.example.com/owner/repo", None),
+    ],
+)
+def test_guard_reads_only_a_github_origin(tmp_path: Path, url: str, slug: str | None) -> None:
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603 - fixed argv, test input
+    subprocess.run([*git, "remote", "add", "origin", url], check=True)  # noqa: S603
+    assert load_guard().repository_slug(tmp_path) == slug
 
 
 def test_guard_blocks_symlink_to_outside_file(tmp_path: Path) -> None:
@@ -125,6 +221,18 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
         "ls ~/.config",
         "uv run pytest",
         "cat > notes.md <<EOF\nthe owner's note\nEOF",
+        # gh or git as a word, not as a command.
+        "grep -rn gh docs",
+        "grep -rn 'gh pr merge' docs | head -5",
+        "rg -n 'git push' docs && echo done",
+        "git log --oneline -5",
+        "echo push; git status",
+        "git log --oneline --grep gh",
+        # gh api reads.
+        f"gh api {REPO}",
+        f"gh api {REPO}/rulesets",
+        f"gh api {REPO}/milestones --jq '.[].title'",
+        f"gh api {REPO}/issues --paginate -q '.[].number'",
     ],
 )
 def test_guard_allows_normal_work(command: str) -> None:

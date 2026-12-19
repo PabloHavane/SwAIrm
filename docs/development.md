@@ -108,6 +108,14 @@ Before pushing a branch the `developer` agent worked on, check that:
 - no nested `.git` nor `.git/modules` exists, and `.gitmodules` is unchanged;
 - the diff does not touch `.claude/`, `.github/` or `CLAUDE.md` unless the brief asked for it.
 
+### Branches and squash merges
+
+Pull requests into `develop` are squash-merged: each one lands as a single new commit, and the branch's own commits never reach `develop`. Hence:
+
+- start every branch from an up-to-date `develop`, never from another open branch: once the first one is squash-merged, the second one carries its old commits and conflicts with their squashed copy;
+- when two open pull requests touch the same lines (often the top of `CHANGELOG.md`), the second one conflicts after the first is merged: merge `develop` into it and keep both changes;
+- a branch is done once merged: create a new one from `develop` for follow-up work.
+
 ### Cloud sessions
 
 Claude Code can also run in an Anthropic-hosted cloud session (claude.ai/code, or the Code tab of the mobile app), on a fresh clone of the repository in an isolated VM. What applies there depends on how the session is started ([settings in cloud sessions](https://code.claude.com/docs/en/settings)):

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Development guide: how to use Claude Code cloud sessions, which settings apply in each kind of session, and what protects `main` there.
 - Session guard: `gh api` is allowed read-only on this repository's endpoints (any method, field, input, header, host or GraphQL option is refused), `gh` filters mentioning `env` are refused, and a `gh` word given as text to a read-only program (`grep -rn gh docs`) is no longer refused.
 - Claude Code sandbox settings are committed in `.claude/settings.json` for every contributor, with GitHub CLI and SSH credentials hidden from commands and file tools.
 - Session guard: pull requests can only be created for, moved to or merged into `develop`, `gh pr merge --admin` is refused, and `git push` is refused from `main` or `develop`, so auto mode needs no prompt to keep `main` human-only.

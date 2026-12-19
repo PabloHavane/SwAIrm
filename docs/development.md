@@ -108,6 +108,29 @@ Before pushing a branch the `developer` agent worked on, check that:
 - no nested `.git` nor `.git/modules` exists, and `.gitmodules` is unchanged;
 - the diff does not touch `.claude/`, `.github/` or `CLAUDE.md` unless the brief asked for it.
 
+### Cloud sessions
+
+Claude Code can also run in an Anthropic-hosted cloud session (claude.ai/code, or the Code tab of the mobile app), on a fresh clone of the repository in an isolated VM. What applies there depends on how the session is started ([settings in cloud sessions](https://code.claude.com/docs/en/settings)):
+
+| Session | `.claude/settings.json` (hooks, permission rules, `env`) |
+|---|---|
+| One repository, outside a project | read: the session guard runs |
+| A thread in a project | not applied, however many repositories the project has |
+| Several repositories, outside a project | only plugin keys are read |
+
+`.claude/settings.local.json`, `CLAUDE.local.md` and your user settings are never in the cloud. The documentation does not say whether the `sandbox` keys take effect in the VM: the VM is the isolation there.
+
+How to work there:
+
+- Start a session on this repository alone, outside a project, so that the session guard runs.
+- Connect GitHub through the Claude GitHub App restricted to this repository, rather than by sending your local `gh` token. GitHub credentials stay on Anthropic's side and a proxy attaches them; the proxy does not limit which branches a push updates.
+- The proxy blocks GitHub's GraphQL API, so `gh pr` and `gh issue` fail; `gh api` works but the session guard allows only reads of this repository. Push the branch, then create the pull request from the session in claude.ai/code or the app.
+- The default network level ("Limited") includes the Python package index; no secret is needed.
+
+Where the guard does not run (project threads), and for anything the proxy lets through, `main` and `develop` rely on GitHub's rulesets only. A separate GitHub identity for Claude (#55) is what makes merging into `main` impossible for an agent; until then, keep Claude's work in project threads to tasks that do not need GitHub write access.
+
+Reference: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), [cloud environments](https://code.claude.com/docs/en/cloud-environments).
+
 ### Keeping `main` human-only, without prompts
 
 The owner may run Claude Code in auto mode, with no permission prompt to approve. The session guard therefore keeps every session and sub-agent away from `main` on its own:

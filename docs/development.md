@@ -69,38 +69,35 @@ Dependabot raises alerts and security-update pull requests only, for uv, GitHub 
 
 Contributors who use Claude Code should run it in its Bash sandbox. The sandbox confines every shell command, including those of sub-agents such as `developer`, so that a prompt-injected agent cannot read your GitHub or SSH credentials, write outside the repository, or reach GitHub. It is the main control for every sandboxed command. The commands excluded from the sandbox (below) run with your credentials, and the session guard is their only control; the `developer` agent's hook (`.claude/hooks/developer_guard.py`) adds a second line for that agent. Both guards are best effort.
 
-Put this in `.claude/settings.local.json` (personal, not committed; Linux needs `bubblewrap` and `socat`), and run `git config --local push.autoSetupRemote true` once, so that a plain push publishes a new branch:
+The sandbox is turned on for everyone by the committed [`.claude/settings.json`](../.claude/settings.json), and `tests/test_claude_settings.py` checks that it stays on. You need:
 
-```json
-{
-  "sandbox": {
-    "enabled": true,
-    "failIfUnavailable": true,
-    "allowUnsandboxedCommands": false,
-    "excludedCommands": [
-      "git push", "git fetch", "git pull",
-      "gh pr view *", "gh pr diff *", "gh pr checks *", "gh pr list *",
-      "gh issue view *", "gh issue list *", "gh run view *", "gh run list *", "gh run watch *",
-      "gh pr create *", "gh pr edit *", "gh pr merge *", "gh pr comment *",
-      "gh issue create *", "gh issue edit *", "gh issue comment *"
-    ],
-    "filesystem": { "allowWrite": ["~/.cache/uv"] },
-    "credentials": { "files": [{ "path": "~/.config/gh", "mode": "deny" }] },
-    "network": {
-      "allowedDomains": ["pypi.org", "files.pythonhosted.org"],
-      "deniedDomains": ["github.com", "*.github.com", "*.githubusercontent.com"]
-    }
-  },
-  "permissions": { "blockWritesOutsideWorkingDirectories": true }
-}
-```
+- Claude Code 2.1.341 or later (credentials hidden by default; the write block below needs 2.1.314);
+- on Linux and WSL2, `bubblewrap` and `socat`; macOS uses its built-in sandbox. With `failIfUnavailable`, Claude Code refuses to run commands when the sandbox cannot start, instead of running them unconfined;
+- `git config --local push.autoSetupRemote true`, run once, so that a plain `git push` publishes a new branch.
+
+The committed settings hold:
+
+- the sandbox: on, with no unsandboxed fallback (`allowUnsandboxedCommands: false`), write access to the uv cache (`~/.cache/uv`), a network allowlist limited to the Python package index, and GitHub denied;
+- the excluded commands described below;
+- hidden credentials: `~/.config/gh` (not hidden by Claude Code by default) and the `GH_TOKEN` and `GITHUB_TOKEN` variables, on top of the SSH, cloud and Claude Code credentials Claude Code hides by default;
+- for the Read, Grep, Glob, Write and Edit tools, which the Bash sandbox does not confine: `blockWritesOutsideWorkingDirectories`, and `Read(~/.config/gh/**)` and `Read(~/.ssh/**)` deny rules (Claude Code applies them to Grep and Glob on a best-effort basis);
+- the session guard hook.
+
+The committed settings are a secure default, not a lock: your local or user settings take precedence and can change them, and only managed settings could enforce them. Keep personal additions in `.claude/settings.local.json` (not committed): array settings such as `excludedCommands` and `permissions.deny` add up across files. These settings can only be set in your user settings (`~/.claude/settings.json`) and are recommended:
+
+- `"sandbox": { "network": { "strictAllowlist": true } }`: hosts outside the allowlist are refused instead of being left to auto mode's classifier. A command that needs a new host fails until the host is added to the committed allowlist.
+- `"permissions": { "disableBypassPermissionsMode": "disable" }`: the mode that skips every permission check cannot be turned on by mistake.
+
+`blockReadsOutsideWorkingDirectories` is not committed. It also hides the home directory from sandboxed commands, so tools installed there (uv in `~/.local/bin`, its cache in `~/.cache/uv`) disappear, and while it is on, Claude Code ignores the `allowRead` and `allowWrite` entries of repository settings: no committed setting can repair it. To use it, set it in your user settings together with `sandbox.filesystem.allowRead` and `allowWrite` entries for your own toolchain paths, and check that `uv sync` and `uv run pytest` still work.
+
+References: [settings reference](https://code.claude.com/docs/en/settings-reference) (scopes and minimum versions of each key), [sandbox reference](https://code.claude.com/docs/en/sandbox-reference) (credentials hidden by default), [permission rules](https://code.claude.com/docs/en/permissions).
 
 What it does and does not do:
 
 - Sandboxed commands cannot read `~/.config/gh` or SSH private keys, cannot write outside the repository (nor to `.git/hooks`, `.git/config` or `.claude/` settings), and cannot reach GitHub.
 - The excluded commands run outside the sandbox, with your credentials, only when the Bash call is that command alone. `git push`, `git fetch` and `git pull` are excluded with no arguments, because Git options such as `--upload-pack`, `--receive-pack` and `--exec` run an arbitrary command. (A pinned form such as `git -C <clone> push` is not recognised as excluded and stays sandboxed.) Run them, and `gh`, from the repository root only (the session guard below enforces it). `gh` is excluded subcommand by subcommand, and any other `gh` command stays sandboxed, without your token: never `gh alias` or `gh extension`, which can run shell commands, nor `gh api`, which would hand any API call, repository administration included, to your token.
 - These exclusions hold for the main session and every sub-agent. The `developer` agent's hook blocks `git push`, every `gh` command and the Git options above for that agent; other sessions and sub-agents go through the session guard only. Excluded commands run with your credentials and can read any file you can read. The project's session guard (`.claude/hooks/session_guard.py`, wired in the committed `.claude/settings.json` for every session and sub-agent) therefore only lets through a `gh` command that is a single simple command with no shell syntax, whose file options name regular files, and that names no file outside the repository or Claude Code's temporary folder. Write a long PR or issue body to a file in the temporary folder and pass it with `--body-file`. Create that file with the Write tool, not a shell heredoc: a Bash call that mentions `gh` is checked as a `gh` command, and one with shell syntax or an unbalanced quote is refused.
-- The Write and Edit tools are not sandboxed: `blockWritesOutsideWorkingDirectories` keeps them inside the repository, and the hook keeps the `developer` agent out of `.git/`, `.claude/`, `.github/` and `CLAUDE.md`.
+- The Read, Grep, Glob, Write and Edit tools are not sandboxed: the write block keeps Write and Edit inside the working directories, the deny rules keep the file tools out of GitHub CLI and SSH credentials, and the hook keeps the `developer` agent out of `.git/`, `.claude/`, `.github/` and `CLAUDE.md`.
 - Claude Code's documentation states that the sandbox is not a security boundary on its own: it reduces risk, it does not remove it.
 - While a command runs, the sandbox puts empty placeholder files (`.bashrc`, `.mcp.json`, `.claude/settings.json`…) in the repository. Never commit them: stage files by name, not with `git add -A`.
 

@@ -1,4 +1,32 @@
 {
+  "permissions": {
+    "blockWritesOutsideWorkingDirectories": true,
+    "deny": ["Read(~/.config/gh/**)", "Read(~/.ssh/**)"]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "git push", "git fetch", "git pull",
+      "gh pr view *", "gh pr diff *", "gh pr checks *", "gh pr list *",
+      "gh issue view *", "gh issue list *", "gh run view *", "gh run list *", "gh run watch *",
+      "gh pr create *", "gh pr edit *", "gh pr merge *", "gh pr comment *",
+      "gh issue create *", "gh issue edit *", "gh issue comment *"
+    ],
+    "filesystem": { "allowWrite": ["~/.cache/uv"] },
+    "credentials": {
+      "files": [{ "path": "~/.config/gh", "mode": "deny" }],
+      "envVars": [
+        { "name": "GH_TOKEN", "mode": "deny" },
+        { "name": "GITHUB_TOKEN", "mode": "deny" }
+      ]
+    },
+    "network": {
+      "allowedDomains": ["pypi.org", "files.pythonhosted.org"],
+      "deniedDomains": ["github.com", "*.github.com", "*.githubusercontent.com"]
+    }
+  },
   "hooks": {
     "PreToolUse": [
       {

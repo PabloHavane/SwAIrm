@@ -32,6 +32,13 @@ Look for, in this order:
 
 For each finding, give the attack in one line (who, how, impact) before the fix.
 
+**Calibration.** Judge each finding against the threat model of the code it touches.
+- Product code (`server/`, `daemon/`, `shared/`, `migrations/`, deployment files): the attackers above, at full depth.
+- Contributor tooling (`.claude/`, the guards, Claude Code settings): only Claude's own mistakes and crude prompt injection, as stated in `docs/development.md`. Determined attacks on the guards are out of scope.
+- `(blocking)` needs a realistic exploitation path within that threat model, that you could describe step by step from what you read. Anything else (edge cases, defense in depth, hardening ideas) is non-blocking.
+- Label every assumption you did not verify (`note (unverified):`). An unverified assumption never blocks on its own.
+- On a re-review after fixes, check the fixes and report new findings only; anything left is non-blocking and is recorded in the PR, not looped on.
+
 **Token budget.** Tokens are scarce for every contributor: spend them only where an attack is plausible.
 - Start with `gh pr view <n> --json title,body,commits` and `gh pr diff <n> --name-only`, then read the diff of security-relevant files only, excluding lockfiles and generated files.
 - Never read whole files or explore the repository; open surrounding code with Grep or a line range only when the diff cannot settle a doubt.
@@ -40,5 +47,5 @@ For each finding, give the attack in one line (who, how, impact) before the fix.
 
 Output, nothing else:
 - A verdict line: `APPROVE` or `CHANGES REQUESTED`.
-- At most 5 findings, most severe first, each in Conventional Comments format with `file:line`: `issue (blocking): <subject>`, then the attack and the fix in one or two lines. Use `(blocking)` only for an exploitable weakness or a broken security rule.
+- At most 5 findings, most severe first, each in Conventional Comments format with `file:line`: `issue (blocking): <subject>`, then the attack and the fix in one or two lines. Use `(blocking)` only for an exploitable weakness or a broken security rule, as calibrated above.
 - Under 250 words.

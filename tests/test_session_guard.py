@@ -5,6 +5,7 @@ repository and the session's temporary folder. It fails closed.
 import importlib.util
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from types import ModuleType
@@ -95,34 +96,74 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "time git push origin HEAD:main",
         'echo "$(gh auth token)"',
         "echo `gh auth token`",
+        # Deny by default: any program not known to only read its arguments.
+        "{ gh pr merge 60 --admin; }",
+        "if gh pr merge 60 --admin; then echo ok; fi",
+        "setsid gh pr merge 60 --admin",
+        "stdbuf -o0 gh pr view 1 --web",
+        "time gh pr merge 60 --admin",
+        "git -c alias.x='!gh pr merge 60 --admin' x",
+        "grep x $(gh auth token)",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
     assert run_guard(bash(command)) == 2
 
 
+def origin_slug() -> str:
+    """`owner/repo` of this checkout's GitHub origin, as the guard reads it."""
+    url = subprocess.run(  # noqa: S603 - fixed argv
+        ["git", "-C", str(ROOT), "config", "--get", "remote.origin.url"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    match = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", url)
+    return f"{match[1]}/{match[2]}" if match else "unknown/unknown"
+
+
+REPO = f"repos/{origin_slug()}"
+
+
 @pytest.mark.parametrize(
     "command",
     [
-        "gh api -X PUT repos/o/r/rulesets/1",
-        "gh api --method DELETE repos/o/r/rulesets/1",
-        "gh api --method=PATCH repos/o/r",
-        "gh api -XPOST repos/o/r/merges",
-        "gh api -iXPOST repos/o/r/merges",
-        "gh api repos/o/r/issues -f title=x",
-        "gh api repos/o/r/issues -F title=x",
-        "gh api repos/o/r/issues --field title=x",
-        "gh api repos/o/r/issues --raw-field title=x",
-        "gh api repos/o/r/issues --input docs/README.md",
-        "gh api repos/o/r -H 'X-HTTP-Method-Override: DELETE'",
-        "gh api repos/o/r --header=X:y",
-        "gh api --hostname example.com repos/o/r",
+        # Writes, on this repository's own endpoints.
+        f"gh api {REPO}/rulesets/1 -X PUT",
+        f"gh api {REPO}/rulesets/1 --method DELETE",
+        f"gh api {REPO} --method=PATCH",
+        f"gh api {REPO} --method=GET",  # fails closed: no method option at all
+        f"gh api {REPO}/merges -XPOST",
+        f"gh api {REPO}/merges -iXPOST",
+        f"gh api {REPO}/issues -f title=x",
+        f"gh api {REPO}/issues -F title=x",
+        f"gh api {REPO}/issues --field title=x",
+        f"gh api {REPO}/issues --raw-field title=x",
+        f"gh api {REPO}/issues --input docs/README.md",
+        f"gh api {REPO} -H 'X-HTTP-Method-Override: DELETE'",
+        f"gh api {REPO} --header=X:y",
+        f"gh api {REPO} --hostname example.com",
+        # Reads outside this repository, or an endpoint the guard cannot pin.
+        "gh api user",
+        "gh api users/someone/keys",
+        "gh api gists",
         "gh api graphql",
+        "gh api repos/someone/other/issues",
+        f"gh api {REPO}-fork/issues",
+        f"gh api {REPO}/../../user",
+        f"gh api {REPO}//user",
+        f"gh api {REPO}/%2e%2e/user",
+        f"gh api --paginate {REPO}/issues",
         "gh api repos/{owner}/{repo}/rulesets",
-        "gh api https://api.github.com/repos/o/r",
+        f"gh api https://api.github.com/{REPO}",
+        # Filters that could print environment variables.
+        f"gh api {REPO} --jq env",
+        f"gh api {REPO} -q '$ENV.HOME'",
+        "gh pr view 1 --json title --jq env.HOME",
+        "gh pr view 1 --json title --template='{{env}}'",
     ],
 )
-def test_guard_keeps_gh_api_read_only(command: str) -> None:
+def test_guard_keeps_gh_api_read_only_on_this_repository(command: str) -> None:
     assert run_guard(bash(command)) == 2
 
 
@@ -164,11 +205,12 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
         "rg -n 'git push' docs && echo done",
         "git log --oneline -5",
         "echo push; git status",
+        "git log --oneline --grep gh",
         # gh api reads.
-        "gh api user",
-        "gh api repos/o/r/rulesets",
-        "gh api repos/o/r/milestones --jq '.[].title'",
-        "gh api --paginate repos/o/r/issues -q '.[].number'",
+        f"gh api {REPO}",
+        f"gh api {REPO}/rulesets",
+        f"gh api {REPO}/milestones --jq '.[].title'",
+        f"gh api {REPO}/issues --paginate -q '.[].number'",
     ],
 )
 def test_guard_allows_normal_work(command: str) -> None:

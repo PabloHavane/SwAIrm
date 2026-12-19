@@ -5,8 +5,9 @@ the user's credentials, so they can read any file the user can read. This guard 
 lets through a `gh` command that is one simple command with no shell syntax (expansion,
 operator, redirect), whose file options name existing regular files that are not links,
 and that names no file outside the repository or the session's temporary folder. `gh api`
-is allowed read-only. Only `gh` in command position counts: `grep -rn gh docs` is not
-checked, but `env gh …`, `xargs gh …` or `bash -c "gh …"` are, and are refused.
+is allowed read-only, on this repository's endpoints only. A `gh` word is ignored only as
+text given to a program that reads or prints it (`grep -rn gh docs`); anywhere else
+(`env gh …`, `{ gh …; }`) it is checked.
 
 It also keeps Claude away from `main` without asking anyone (the owner runs it in auto
 mode): a pull request may only be created for, moved to, or merged into `develop`, a
@@ -46,11 +47,14 @@ GH_VALUE_SHORT = set("bBtFHqlpTLAS")
 GH_API_WRITE_LONG = ("--method", "--field", "--raw-field", "--input", "--header", "--hostname")
 GH_API_WRITE_SHORT = set("XfFH")  # -X method, -f/-F fields, -H header, clustered or not
 GIT_NETWORK = {"push", "fetch", "pull"}
-# Programs that run their arguments as a command (`env gh …`, `xargs gh …`, `bash -c "gh …"`).
-COMMAND_RUNNERS = {
-    *("env", "command", "builtin", "exec", "eval", "time", "nice", "nohup", "timeout", "!"),
-    *("sudo", "doas", "su", "xargs", "find", "fd", "parallel", "watch", "script"),
-    *("bash", "sh", "dash", "zsh", "ksh", "fish"),
+# github.com:owner/repo(.git) or github.com/owner/repo(.git), SSH or HTTPS.
+GITHUB_REMOTE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+FILTER_OPTIONS = {"--jq", "-q", "--template"}
+# Programs that only read or print their arguments, never run them: a `gh` or `git` word
+# there is text (`grep -rn gh docs`). Any other program mentioning them is checked.
+TEXT_ONLY_HEADS = {
+    *("grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "less", "wc"),
+    *("ls", "tree", "stat", "file", "diff", "echo", "printf"),
 }
 SHELL_OPERATORS = "();<>|&\n"
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
@@ -228,9 +232,9 @@ def simple_commands(command: str) -> list[list[str]]:
 def runs_gh_or_git_network(words: list[str]) -> bool:
     """Whether a simple command runs gh, or git with push, fetch or pull.
 
-    `gh` or `git` counts in command position (after `VAR=value` assignments), or anywhere
-    in a command that runs its arguments (`env`, `xargs`, `bash -c`) or holds a command
-    substitution. A `gh` in an argument (`grep -rn gh docs`) does not count.
+    Deny by default: any mention of `gh` (or of `git` with a network word) counts, except
+    in the arguments of a program that only reads or prints them (TEXT_ONLY_HEADS, with
+    no command substitution), and `gh` in the arguments of a local git command.
     """
     while words and ASSIGNMENT.match(words[0]):
         words = words[1:]
@@ -238,12 +242,69 @@ def runs_gh_or_git_network(words: list[str]) -> bool:
         return False
     head = Path(words[0]).name
     mentioned = {Path(raw).name for word in words for raw in RAW_WORD.findall(word)}
-    if head == "gh":
+    network_git = "git" in mentioned and bool(mentioned & GIT_NETWORK)
+    if "gh" not in mentioned and not network_git:
+        return False
+    if head == "gh" or any("$(" in word or "`" in word for word in words):
         return True
     if head == "git":
-        return bool(mentioned & GIT_NETWORK)
-    if head in COMMAND_RUNNERS or any("$(" in word or "`" in word for word in words):
-        return bool(mentioned & {"gh", "git"})
+        # git runs a command only through configuration given on its command line.
+        sets_config = any(word.startswith(("-c", "--config-env")) for word in words)
+        return network_git or sets_config
+    return head not in TEXT_ONLY_HEADS
+
+
+def repository_slug(project: Path) -> str | None:
+    """`owner/repo` of the repository's GitHub `origin`, lowercased; None when unknown."""
+    try:
+        result = subprocess.run(  # noqa: S603 - fixed argv
+            ["git", "-C", str(project), "config", "--get", "remote.origin.url"],  # noqa: S607
+            capture_output=True,
+            text=True,
+            timeout=PR_VIEW_TIMEOUT,
+            check=False,
+        )
+    except OSError:
+        return None
+    except subprocess.SubprocessError:
+        return None
+    match = GITHUB_REMOTE.search(result.stdout.strip())
+    return f"{match[1]}/{match[2]}".lower() if result.returncode == 0 and match else None
+
+
+def api_problem(args: list[str], project: Path) -> str | None:
+    """Why a `gh api` call could write or read outside this repository, if it could.
+
+    Only `gh api repos/<owner>/<repo>[/…] [options]` for this repository's origin, and
+    only reads: the token may reach the owner's other repositories and account data.
+    """
+    endpoint = args[0] if args else ""
+    slug = repository_slug(project)
+    if slug is None:
+        return "gh api while this repository's GitHub origin cannot be read"
+    prefix = f"repos/{slug}"
+    lowered = endpoint.lower()
+    if lowered != prefix and not lowered.startswith(f"{prefix}/"):
+        return f"gh api outside {prefix}/ (name the endpoint right after `api`)"
+    if ".." in endpoint or "//" in endpoint or "%" in endpoint:
+        return "gh api endpoint with `..`, `//` or `%`"
+    return api_write_problem(args[1:])
+
+
+def filter_reads_environment(words: list[str]) -> bool:
+    """Whether a `--jq`, `-q` or `--template` value mentions the environment (`env`, `$ENV`):
+    gh runs unsandboxed, so its filters could print variables the sandbox hides."""
+    for previous, word in zip(["", *words], words, strict=False):
+        if previous in FILTER_OPTIONS:
+            value = word
+        elif word.startswith(("--jq=", "--template=")):
+            value = word.split("=", 1)[1]
+        elif word.startswith("-q") and len(word) > 2:
+            value = word[2:]
+        else:
+            continue
+        if "env" in value.lower():
+            return True
     return False
 
 
@@ -296,11 +357,13 @@ def check_command(command: str, cwd: Path) -> int:
     if Path(words[0]).name != "gh":
         return block("gh subcommand outside the allowlist")
     if words[1:2] == ["api"]:
-        problem = api_write_problem(words[2:])
+        problem = api_problem(words[2:], project)
         if problem is not None:
             return block(problem)
     elif tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")
+    if filter_reads_environment(words):
+        return block("gh --jq or --template filter reading the environment")
     forbidden_prefixes = ("--web=", "--editor=", "--repo=", "-R")
     if any(
         word in GH_FORBIDDEN_OPTIONS

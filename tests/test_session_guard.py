@@ -161,10 +161,32 @@ REPO = f"repos/{origin_slug()}"
         f"gh api {REPO} -q '$ENV.HOME'",
         "gh pr view 1 --json title --jq env.HOME",
         "gh pr view 1 --json title --template='{{env}}'",
+        f"gh api {REPO} -iq env",
+        f"gh api {REPO} -iqenv",
+        "gh pr view 1 --json title -cq env.HOME",
+        f"gh api {REPO} -t '{{{{env}}}}'",
+        f"gh api {REPO} --jq",
     ],
 )
 def test_guard_keeps_gh_api_read_only_on_this_repository(command: str) -> None:
     assert run_guard(bash(command)) == 2
+
+
+@pytest.mark.parametrize(
+    ("url", "slug"),
+    [
+        ("git@github.com:Owner/Repo.git", "owner/repo"),
+        ("https://github.com/owner/repo", "owner/repo"),
+        ("ssh://git@github.com/owner/repo.git", "owner/repo"),
+        ("https://example.com/github.com/owner/repo", None),
+        ("https://github.com.example.com/owner/repo", None),
+    ],
+)
+def test_guard_reads_only_a_github_origin(tmp_path: Path, url: str, slug: str | None) -> None:
+    git = ["git", "-C", str(tmp_path)]
+    subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603 - fixed argv, test input
+    subprocess.run([*git, "remote", "add", "origin", url], check=True)  # noqa: S603
+    assert load_guard().repository_slug(tmp_path) == slug
 
 
 def test_guard_blocks_symlink_to_outside_file(tmp_path: Path) -> None:

@@ -48,12 +48,15 @@ GH_API_WRITE_LONG = ("--method", "--field", "--raw-field", "--input", "--header"
 GH_API_WRITE_SHORT = set("XfFH")  # -X method, -f/-F fields, -H header, clustered or not
 GIT_NETWORK = {"push", "fetch", "pull"}
 # github.com:owner/repo(.git) or github.com/owner/repo(.git), SSH or HTTPS.
-GITHUB_REMOTE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+GITHUB_REMOTE = re.compile(
+    r"^(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)"
+    r"([\w.-]+)/([\w.-]+?)(?:\.git)?/?$"
+)
 FILTER_OPTIONS = {"--jq", "-q", "--template"}
 # Programs that only read or print their arguments, never run them: a `gh` or `git` word
 # there is text (`grep -rn gh docs`). Any other program mentioning them is checked.
 TEXT_ONLY_HEADS = {
-    *("grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "less", "wc"),
+    *("grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc"),
     *("ls", "tree", "stat", "file", "diff", "echo", "printf"),
 }
 SHELL_OPERATORS = "();<>|&\n"
@@ -258,7 +261,12 @@ def repository_slug(project: Path) -> str | None:
     """`owner/repo` of the repository's GitHub `origin`, lowercased; None when unknown."""
     try:
         result = subprocess.run(  # noqa: S603 - fixed argv
-            ["git", "-C", str(project), "config", "--get", "remote.origin.url"],  # noqa: S607
+            # The repository's own .git/config only (write-protected by the sandbox), no
+            # include files, no user or system configuration.
+            [
+                *("git", "-C", str(project), "config", "--local", "--no-includes"),
+                *("--get", "remote.origin.url"),
+            ],
             capture_output=True,
             text=True,
             timeout=PR_VIEW_TIMEOUT,
@@ -294,18 +302,30 @@ def api_problem(args: list[str], project: Path) -> str | None:
 def filter_reads_environment(words: list[str]) -> bool:
     """Whether a `--jq`, `-q` or `--template` value mentions the environment (`env`, `$ENV`):
     gh runs unsandboxed, so its filters could print variables the sandbox hides."""
-    for previous, word in zip(["", *words], words, strict=False):
-        if previous in FILTER_OPTIONS:
-            value = word
+    # `gh api -t` is --template; elsewhere -t is a title, not a filter.
+    letters = "qt" if words[1:2] == ["api"] else "q"
+    expects_value = False
+    for word in words:
+        if expects_value:
+            value, expects_value = word, False
+        elif word in FILTER_OPTIONS:
+            expects_value = True
+            continue
         elif word.startswith(("--jq=", "--template=")):
             value = word.split("=", 1)[1]
-        elif word.startswith("-q") and len(word) > 2:
-            value = word[2:]
+        elif word.startswith("-") and not word.startswith("--") and set(word[1:]) & set(letters):
+            # A cluster of short flags (`-iq`, `-iqenv`): the filter is the rest of the
+            # word after its letter, or the next word.
+            position = min(word.index(letter) for letter in letters if letter in word)
+            value = word[position + 1 :]
+            if not value:
+                expects_value = True
+                continue
         else:
             continue
         if "env" in value.lower():
             return True
-    return False
+    return expects_value  # a filter option with no value: refuse
 
 
 def api_write_problem(args: list[str]) -> str | None:

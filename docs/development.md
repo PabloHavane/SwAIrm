@@ -83,7 +83,7 @@ The committed settings hold:
 - for the Read, Grep, Glob, Write and Edit tools, which the Bash sandbox does not confine: `blockWritesOutsideWorkingDirectories`, and `Read(~/.config/gh/**)` and `Read(~/.ssh/**)` deny rules (Claude Code applies them to Grep and Glob on a best-effort basis);
 - the session guard hook.
 
-Keep personal additions in `.claude/settings.local.json` (not committed): array settings such as `excludedCommands` add up across files, and a `true` set in any file applies. These settings can only be set in your user settings (`~/.claude/settings.json`) and are recommended:
+The committed settings are a secure default, not a lock: your local or user settings take precedence and can change them, and only managed settings could enforce them. Keep personal additions in `.claude/settings.local.json` (not committed): array settings such as `excludedCommands` and `permissions.deny` add up across files. These settings can only be set in your user settings (`~/.claude/settings.json`) and are recommended:
 
 - `"sandbox": { "network": { "strictAllowlist": true } }`: hosts outside the allowlist are refused instead of being left to auto mode's classifier. A command that needs a new host fails until the host is added to the committed allowlist.
 - `"permissions": { "disableBypassPermissionsMode": "disable" }`: the mode that skips every permission check cannot be turned on by mistake.

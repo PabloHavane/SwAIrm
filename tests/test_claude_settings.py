@@ -21,23 +21,30 @@ def test_sandbox_is_on_and_fails_closed() -> None:
     assert sandbox["allowUnsandboxedCommands"] is False
 
 
-def test_only_known_commands_leave_the_sandbox() -> None:
-    excluded = set(load_settings()["sandbox"]["excludedCommands"])
-    allowed_prefixes = ("gh pr ", "gh issue ", "gh run ")
-    for command in excluded:
-        assert command in {"git push", "git fetch", "git pull"} or command.startswith(
-            allowed_prefixes
-        ), command
-    # These run shell commands or hand any API call to the user's token.
-    assert not any(command.startswith(("gh alias", "gh extension")) for command in excluded)
+# Excluded commands run with the user's credentials: any change must be reviewed here.
+REVIEWED_EXCLUDED_COMMANDS = {
+    "git push",
+    "git fetch",
+    "git pull",
+    *(f"gh pr {sub} *" for sub in ("view", "diff", "checks", "list")),
+    *(f"gh pr {sub} *" for sub in ("create", "edit", "merge", "comment")),
+    *(f"gh issue {sub} *" for sub in ("view", "list", "create", "edit", "comment")),
+    *(f"gh run {sub} *" for sub in ("view", "list", "watch")),
+}
 
 
-def test_github_is_unreachable_from_the_sandbox() -> None:
+def test_only_reviewed_commands_leave_the_sandbox() -> None:
+    excluded = load_settings()["sandbox"]["excludedCommands"]
+    assert set(excluded) == REVIEWED_EXCLUDED_COMMANDS
+    assert len(excluded) == len(REVIEWED_EXCLUDED_COMMANDS)
+
+
+def test_network_is_limited_to_the_package_index() -> None:
     network = load_settings()["sandbox"]["network"]
+    assert network["allowedDomains"] == ["pypi.org", "files.pythonhosted.org"]
     assert {"github.com", "*.github.com", "*.githubusercontent.com"} <= set(
         network["deniedDomains"]
     )
-    assert not any("github" in domain for domain in network["allowedDomains"])
 
 
 def test_credentials_are_hidden() -> None:

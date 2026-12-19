@@ -4,7 +4,9 @@ The `gh` commands listed in the sandbox's excludedCommands run outside the sandb
 the user's credentials, so they can read any file the user can read. This guard only
 lets through a `gh` command that is one simple command with no shell syntax (expansion,
 operator, redirect), whose file options name existing regular files that are not links,
-and that names no file outside the repository or the session's temporary folder.
+and that names no file outside the repository or the session's temporary folder. `gh api`
+is allowed read-only. Only `gh` in command position counts: `grep -rn gh docs` is not
+checked, but `env gh …`, `xargs gh …` or `bash -c "gh …"` are, and are refused.
 
 It also keeps Claude away from `main` without asking anyone (the owner runs it in auto
 mode): a pull request may only be created for, moved to, or merged into `develop`, a
@@ -27,7 +29,7 @@ from pathlib import Path
 UNQUOTED_SPECIALS = set("$`\\{}*?[]~;|&<>()\n#")
 RAW_WORD = re.compile(r"[\w./-]+")
 FILE_OPTIONS = {"-F", "--body-file", "--template"}
-# Adding `gh api` here would mean checking its `--input` and `@file` values as files too.
+# `gh api` is handled apart: read-only, see api_write_problem.
 GH_SUBCOMMANDS = {
     *(("pr", sub) for sub in ("view", "diff", "checks", "list", "create", "edit", "merge")),
     ("pr", "comment"),
@@ -39,7 +41,19 @@ GH_FORBIDDEN_SHORT = set("weR")  # --web, --editor, --repo
 # Short gh flags that always take a value (body, base, title, file, head, jq, label…).
 # Not m, r, s: `gh pr merge -m/-r/-s` are booleans, so a scan must not stop there.
 GH_VALUE_SHORT = set("bBtFHqlpTLAS")
+# `gh api` options that set a method, send fields, a file or headers, or reach another host:
+# any of them could turn a read into a write.
+GH_API_WRITE_LONG = ("--method", "--field", "--raw-field", "--input", "--header", "--hostname")
+GH_API_WRITE_SHORT = set("XfFH")  # -X method, -f/-F fields, -H header, clustered or not
 GIT_NETWORK = {"push", "fetch", "pull"}
+# Programs that run their arguments as a command (`env gh …`, `xargs gh …`, `bash -c "gh …"`).
+COMMAND_RUNNERS = {
+    *("env", "command", "builtin", "exec", "eval", "time", "nice", "nohup", "timeout", "!"),
+    *("sudo", "doas", "su", "xargs", "find", "fd", "parallel", "watch", "script"),
+    *("bash", "sh", "dash", "zsh", "ksh", "fish"),
+}
+SHELL_OPERATORS = "();<>|&\n"
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 INTEGRATION_BRANCH = "develop"
 LONG_LIVED_BRANCHES = {"main", "develop"}
 BASE_OPTIONS = ("--base", "-B")
@@ -196,6 +210,53 @@ def clustered_forbidden_flag(word: str) -> bool:
     return False
 
 
+def simple_commands(command: str) -> list[list[str]]:
+    """The words of each simple command, split at shell operators and newlines."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_OPERATORS)
+    lexer.whitespace = " \t\r"  # a newline separates commands: keep it as an operator
+    lexer.whitespace_split = True
+    lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
+    commands: list[list[str]] = [[]]
+    for token in lexer:
+        if token and set(token) <= set(SHELL_OPERATORS):
+            commands.append([])
+        else:
+            commands[-1].append(token)
+    return [words for words in commands if words]
+
+
+def runs_gh_or_git_network(words: list[str]) -> bool:
+    """Whether a simple command runs gh, or git with push, fetch or pull.
+
+    `gh` or `git` counts in command position (after `VAR=value` assignments), or anywhere
+    in a command that runs its arguments (`env`, `xargs`, `bash -c`) or holds a command
+    substitution. A `gh` in an argument (`grep -rn gh docs`) does not count.
+    """
+    while words and ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return False
+    head = Path(words[0]).name
+    mentioned = {Path(raw).name for word in words for raw in RAW_WORD.findall(word)}
+    if head == "gh":
+        return True
+    if head == "git":
+        return bool(mentioned & GIT_NETWORK)
+    if head in COMMAND_RUNNERS or any("$(" in word or "`" in word for word in words):
+        return bool(mentioned & {"gh", "git"})
+    return False
+
+
+def api_write_problem(args: list[str]) -> str | None:
+    """Why a `gh api` call could write, if it could: only reads are allowed."""
+    for word in args:
+        if word.startswith(GH_API_WRITE_LONG) or word == "graphql":
+            return "gh api with a method, field, input, header, host or GraphQL (read-only)"
+        if word.startswith("-") and not word.startswith("--") and GH_API_WRITE_SHORT & set(word):
+            return "gh api with a method, field or header flag (read-only)"
+    return None
+
+
 def check_command(command: str, cwd: Path) -> int:
     # Words anywhere in the text, quotes ignored: only used to decide whether a command the
     # lexer cannot parse (an apostrophe in a heredoc) may concern gh or git at all.
@@ -203,15 +264,13 @@ def check_command(command: str, cwd: Path) -> int:
     mentions = "gh" in raw or ("git" in raw and bool(raw & GIT_NETWORK))
     try:
         words = shlex.split(command, posix=True)
-        # Detect gh and git with shell operators split off (`git push;cat x` names `push`).
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""  # bash starts a comment only at a word start: `a#; x` runs x
-        names = {Path(word).name for word in lexer}
+        # Simple commands with shell operators split off (`git push;cat x` names `push`).
+        commands = simple_commands(command)
     except ValueError:
         return block("gh or git command that cannot be parsed") if mentions else 0
-    if "gh" not in names and not ("git" in names and names & GIT_NETWORK):
+    if not any(runs_gh_or_git_network(simple) for simple in commands):
         return 0
+    names = {Path(word).name for simple in commands for word in simple}
     # One simple command, with no shell expansion, operator or redirect (any of them
     # could reach a file or a repository the guard cannot see).
     special = shell_syntax(command)
@@ -234,7 +293,13 @@ def check_command(command: str, cwd: Path) -> int:
             return block("git push from main, develop or a detached HEAD")
         return 0
     # Same subcommands as the sandbox's excludedCommands, gh first (no VAR=, env, wrapper).
-    if Path(words[0]).name != "gh" or tuple(words[1:3]) not in GH_SUBCOMMANDS:
+    if Path(words[0]).name != "gh":
+        return block("gh subcommand outside the allowlist")
+    if words[1:2] == ["api"]:
+        problem = api_write_problem(words[2:])
+        if problem is not None:
+            return block(problem)
+    elif tuple(words[1:3]) not in GH_SUBCOMMANDS:
         return block("gh subcommand outside the allowlist")
     forbidden_prefixes = ("--web=", "--editor=", "--repo=", "-R")
     if any(

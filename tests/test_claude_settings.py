@@ -30,6 +30,7 @@ REVIEWED_EXCLUDED_COMMANDS = {
     *(f"gh pr {sub} *" for sub in ("create", "edit", "merge", "comment")),
     *(f"gh issue {sub} *" for sub in ("view", "list", "create", "edit", "comment")),
     *(f"gh run {sub} *" for sub in ("view", "list", "watch")),
+    "gh api *",  # read-only, enforced by the session guard
 }
 
 

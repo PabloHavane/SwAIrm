@@ -11,6 +11,7 @@
       "git push", "git fetch", "git pull",
       "gh pr view *", "gh pr diff *", "gh pr checks *", "gh pr list *",
       "gh issue view *", "gh issue list *", "gh run view *", "gh run list *", "gh run watch *",
+      "gh api *",
       "gh pr create *", "gh pr edit *", "gh pr merge *", "gh pr comment *",
       "gh issue create *", "gh issue edit *", "gh issue comment *"
     ],

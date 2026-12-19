@@ -55,7 +55,6 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh alias set --shell x 'cat /etc/passwd'",
         "gh extension install o/r",
         "gh repo clone o/r d -- -u 'sh -c x'",
-        "gh api user",
         "BROWSER='sh -c x' gh pr view 1 --web",
         "env BROWSER=x gh pr view 1",
         "gh pr view 1 --web",
@@ -87,9 +86,43 @@ def bash(command: str, cwd: Path = ROOT) -> str:
         "gh pr merge 54 -sw",
         "gh pr comment 5 --editor=true",
         "gh issue view 17 #x",
+        # gh run by another program, or in a later command, is still checked.
+        "grep -rn x docs; gh pr merge 60 --admin",
+        "grep -rn x docs\ngh pr merge 60 --admin",
+        "xargs gh pr merge --admin",
+        "bash -c 'gh pr merge 60 --admin'",
+        "env gh pr view 1",
+        "time git push origin HEAD:main",
+        'echo "$(gh auth token)"',
+        "echo `gh auth token`",
     ],
 )
 def test_guard_blocks_gh_reading_outside_files(command: str) -> None:
+    assert run_guard(bash(command)) == 2
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh api -X PUT repos/o/r/rulesets/1",
+        "gh api --method DELETE repos/o/r/rulesets/1",
+        "gh api --method=PATCH repos/o/r",
+        "gh api -XPOST repos/o/r/merges",
+        "gh api -iXPOST repos/o/r/merges",
+        "gh api repos/o/r/issues -f title=x",
+        "gh api repos/o/r/issues -F title=x",
+        "gh api repos/o/r/issues --field title=x",
+        "gh api repos/o/r/issues --raw-field title=x",
+        "gh api repos/o/r/issues --input docs/README.md",
+        "gh api repos/o/r -H 'X-HTTP-Method-Override: DELETE'",
+        "gh api repos/o/r --header=X:y",
+        "gh api --hostname example.com repos/o/r",
+        "gh api graphql",
+        "gh api repos/{owner}/{repo}/rulesets",
+        "gh api https://api.github.com/repos/o/r",
+    ],
+)
+def test_guard_keeps_gh_api_read_only(command: str) -> None:
     assert run_guard(bash(command)) == 2
 
 
@@ -125,6 +158,17 @@ def test_guard_allows_body_file_in_temporary_folder() -> None:
         "ls ~/.config",
         "uv run pytest",
         "cat > notes.md <<EOF\nthe owner's note\nEOF",
+        # gh or git as a word, not as a command.
+        "grep -rn gh docs",
+        "grep -rn 'gh pr merge' docs | head -5",
+        "rg -n 'git push' docs && echo done",
+        "git log --oneline -5",
+        "echo push; git status",
+        # gh api reads.
+        "gh api user",
+        "gh api repos/o/r/rulesets",
+        "gh api repos/o/r/milestones --jq '.[].title'",
+        "gh api --paginate repos/o/r/issues -q '.[].number'",
     ],
 )
 def test_guard_allows_normal_work(command: str) -> None:

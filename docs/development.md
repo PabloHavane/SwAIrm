@@ -127,7 +127,7 @@ How to work there:
 - The proxy blocks GitHub's GraphQL API, so `gh pr` and `gh issue` fail; `gh api` works but the session guard allows only reads of this repository. Push the branch, then create the pull request from the session in claude.ai/code or the app.
 - The default network level ("Limited") includes the Python package index; no secret is needed.
 
-Where the guard does not run (project threads), and for anything the proxy lets through, `main` and `develop` rely on GitHub's rulesets only. A separate GitHub identity for Claude (#55) is what makes merging into `main` impossible for an agent; until then, keep Claude's work in project threads to tasks that do not need GitHub write access.
+Where the guard does not run (project threads), and for anything the proxy lets through, `main` and `develop` rely on GitHub's rulesets only. A separate GitHub identity for Claude (#55) is what makes merging into `main` impossible for an agent; until then, prefer single-repository sessions, where the guard runs, and use project threads, where it does not, only for tasks that need no GitHub write access.
 
 Reference: [Claude Code on the web](https://code.claude.com/docs/en/claude-code-on-the-web), [cloud environments](https://code.claude.com/docs/en/cloud-environments).
 

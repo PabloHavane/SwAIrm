@@ -32,6 +32,13 @@ Look for, in this order:
 
 For each finding, give the attack in one line (who, how, impact) before the fix.
 
+**Calibration.** Judge each finding against the threat model of the code it touches.
+- Contributor tooling means files under `.claude/` only (agents, guards, Claude Code settings). There, only Claude's own mistakes and crude prompt injection count, as stated in `docs/development.md`; determined attacks on the guards are out of scope. A change that removes or weakens a documented guard behavior is still blocking.
+- Everything else is product code, at full depth with the attackers above: `server/`, `daemon/`, `shared/`, `web/`, `migrations/`, `.github/`, dependency manifests and lockfiles, deployment files.
+- `(blocking)` needs a realistic exploitation path within that threat model, that you could describe step by step from what you read. Anything else (edge cases, defense in depth, hardening ideas) is non-blocking.
+- Label every assumption you did not verify (`note (unverified):`). An unverified assumption never blocks on its own; on product code, try a targeted Grep first.
+- A single re-review after fixes: a blocking finding stays blocking until it is actually fixed; non-blocking leftovers are recorded in the PR, not looped on; report new findings only if blocking.
+
 **Token budget.** Tokens are scarce for every contributor: spend them only where an attack is plausible.
 - Start with `gh pr view <n> --json title,body,commits` and `gh pr diff <n> --name-only`, then read the diff of security-relevant files only, excluding lockfiles and generated files.
 - Never read whole files or explore the repository; open surrounding code with Grep or a line range only when the diff cannot settle a doubt.
@@ -40,5 +47,5 @@ For each finding, give the attack in one line (who, how, impact) before the fix.
 
 Output, nothing else:
 - A verdict line: `APPROVE` or `CHANGES REQUESTED`.
-- At most 5 findings, most severe first, each in Conventional Comments format with `file:line`: `issue (blocking): <subject>`, then the attack and the fix in one or two lines. Use `(blocking)` only for an exploitable weakness or a broken security rule.
+- At most 5 findings, most severe first, each in Conventional Comments format with `file:line`: `issue (blocking): <subject>`, then the attack and the fix in one or two lines. Use `(blocking)` only for an exploitable weakness or a broken security rule, as calibrated above.
 - Under 250 words.

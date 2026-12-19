@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Security reviewer agent: findings on contributor tooling block only on a realistic exploitation path within the guards' documented scope; unverified assumptions never block; one re-review after fixes.
 - Session guard: `gh api` is allowed read-only on this repository's endpoints (any method, field, input, header, host or GraphQL option is refused), `gh` filters mentioning `env` are refused, and a `gh` word given as text to a read-only program (`grep -rn gh docs`) is no longer refused.
 - Claude Code sandbox settings are committed in `.claude/settings.json` for every contributor, with GitHub CLI and SSH credentials hidden from commands and file tools.
 - Session guard: pull requests can only be created for, moved to or merged into `develop`, `gh pr merge --admin` is refused, and `git push` is refused from `main` or `develop`, so auto mode needs no prompt to keep `main` human-only.

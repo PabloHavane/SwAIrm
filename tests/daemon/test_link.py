@@ -17,9 +17,10 @@ from websockets.http11 import Response
 import swairm_daemon
 from swairm_daemon import link
 from swairm_daemon.config import Settings
+from swairm_daemon.control import Outbox
 from swairm_daemon.link import Channel, Stopped, backoff, run, session
 from swairm_shared import protocol
-from swairm_shared.protocol import Pong, ProtocolError, Welcome
+from swairm_shared.protocol import Pong, ProtocolError, Report, Welcome
 
 pytestmark = pytest.mark.anyio
 TOKEN = "swd_x"  # noqa: S105 (not a real token)
@@ -80,6 +81,37 @@ async def test_a_session_says_hello_then_pings_every_heartbeat() -> None:
     ]
     assert len(welcomed) == 1
     assert delays == [20, 20]
+
+
+async def test_pending_reports_are_sent_before_each_ping() -> None:
+    outbox = Outbox()
+    outbox.put(Report(event="emergency_stop"))
+    channel = Script(WELCOME, PONG)
+
+    with pytest.raises(Done):
+        await session(channel, sleep=_stop_after(1, []), outbox=outbox)
+
+    assert [protocol.parse_daemon_message(m).type for m in channel.sent] == [
+        "hello",
+        "report",
+        "ping",
+    ]
+    assert len(outbox) == 0
+
+
+async def test_unsent_reports_wait_for_the_next_connection() -> None:
+    class Broken(Script):
+        async def send(self, message: str) -> None:
+            if '"report"' in message:
+                raise OSError("connection lost")
+            await super().send(message)
+
+    outbox = Outbox()
+    outbox.put(Report(event="paused"))
+
+    with pytest.raises(OSError):
+        await session(Broken(WELCOME), outbox=outbox)
+    assert [report.event for report in outbox.take()] == ["paused"]
 
 
 @pytest.mark.parametrize(

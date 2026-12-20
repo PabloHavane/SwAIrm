@@ -20,6 +20,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
 
 from swairm_daemon.config import Settings
+from swairm_daemon.control import Outbox
 from swairm_shared import protocol
 from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, Welcome
 
@@ -90,8 +91,13 @@ async def session(
     channel: Channel,
     on_welcome: Callable[[Welcome], None] = lambda _: None,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    outbox: Outbox | None = None,
 ) -> None:
-    """Run one connection until it breaks; raises on any protocol violation."""
+    """Run one connection until it breaks; raises on any protocol violation.
+
+    Pending local policy reports are sent before each ping; a new report cuts the
+    wait short, so that an emergency stop reaches the server at once.
+    """
     await channel.send(
         protocol.encode(Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION))
     )
@@ -101,10 +107,27 @@ async def session(
     on_welcome(welcome)
     heartbeat = max(MIN_HEARTBEAT_SECONDS, welcome.heartbeat_seconds)
     while True:
+        if outbox is not None:
+            await _send_reports(channel, outbox)
         await channel.send(protocol.encode(Ping()))
         if not isinstance(await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS), Pong):
             raise ProtocolError("Expected a pong.")
-        await sleep(heartbeat)
+        if outbox is not None and sleep is anyio.sleep:
+            await outbox.wait(heartbeat)
+        else:
+            await sleep(heartbeat)
+
+
+async def _send_reports(channel: Channel, outbox: Outbox) -> None:
+    reports = outbox.take()
+    for index, report in enumerate(reports):
+        try:
+            await channel.send(protocol.encode(report))
+        except BaseException:
+            # Not lost: sent on the next connection.
+            for unsent in reports[index:]:
+                outbox.put(unsent)
+            raise
 
 
 async def run(
@@ -112,6 +135,7 @@ async def run(
     connector: Connector = open_channel,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     rng: Callable[[], float] = random.random,
+    outbox: Outbox | None = None,
 ) -> None:
     """Stay connected to the server; returns only by raising ``Stopped``."""
     attempt = 0
@@ -123,7 +147,7 @@ async def run(
         started = time.monotonic()
         try:
             async with connector(settings.url, settings.token) as channel:
-                await session(channel, welcomed, sleep)
+                await session(channel, welcomed, sleep, outbox)
         except InvalidStatus as error:
             status = error.response.status_code
             if status in (401, 403):

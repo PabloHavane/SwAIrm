@@ -165,7 +165,11 @@ def install_protections(app: FastAPI, limiters: Limiters) -> None:
             site = request.headers.get("Sec-Fetch-Site")
             if site is not None and site not in ("same-origin", "none"):
                 return JSONResponse({"detail": "Cross-site request refused."}, status_code=403)
-        return await call_next(request)
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            # API answers may hold secrets (a daemon token, a CSRF token): never cache.
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.exception_handler(HashingBusy)
     async def busy(request: Request, error: HashingBusy) -> JSONResponse:

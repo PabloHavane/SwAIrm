@@ -14,8 +14,10 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, make_url, pool
+from sqlalchemy import Engine, create_engine, make_url, pool, text
 from sqlalchemy.orm import Session
+
+from swairm_server.db.setup import SERVER_ROLE, setup_database
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -62,3 +64,18 @@ def session(engine: Engine, migrated: None) -> Iterator[Session]:
     with Session(engine) as session:
         yield session
         session.rollback()
+
+
+SERVER_PASSWORD = "server-test-only-password-0123456789"  # noqa: S105 (test database only)
+
+
+@pytest.fixture
+def server_url(database_url: str, engine: Engine, alembic_config: Config) -> Iterator[str]:
+    """A migrated database with the server's role; returns the role's URL."""
+    setup_database(database_url, SERVER_PASSWORD)
+    url = make_url(database_url).set(username=SERVER_ROLE, password=SERVER_PASSWORD)
+    yield url.render_as_string(hide_password=False)
+    with engine.begin() as connection:
+        connection.execute(text(f"DROP OWNED BY {SERVER_ROLE}"))
+        connection.execute(text(f"DROP ROLE {SERVER_ROLE}"))
+    command.downgrade(alembic_config, "base")

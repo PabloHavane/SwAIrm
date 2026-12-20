@@ -136,7 +136,10 @@ class Daemon(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    __table_args__ = (UniqueConstraint("id", "operator_id"),)
+    __table_args__ = (
+        UniqueConstraint("id", "operator_id"),
+        CheckConstraint(f"token_hash ~ '{SHA256_HEX}'", name="token_hash_format"),
+    )
 
 
 class Agent(Base):

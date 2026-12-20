@@ -8,10 +8,9 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from alembic import command
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine, make_url, pool, select, text
+from sqlalchemy import Engine, create_engine, pool, select, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
@@ -19,25 +18,12 @@ from swairm_server import operators, passwords
 from swairm_server.app import create_app
 from swairm_server.auth import CSRF_HEADER, SESSION_COOKIE, AuthSettings, create_operator
 from swairm_server.db.models import AuditEvent, Operator, OperatorSession
-from swairm_server.db.setup import SERVER_ROLE, alembic_config, setup_database
 from swairm_server.passwords import needs_rehash
 
 pytestmark = pytest.mark.db
 
-SERVER_PASSWORD = "server-test-only-password-0123456789"  # noqa: S105 (test database only)
 GOOD = "correct horse battery staple"
 EMAIL = "ada@example.org"
-
-
-@pytest.fixture
-def server_url(database_url: str, engine: Engine) -> Iterator[str]:
-    setup_database(database_url, SERVER_PASSWORD)
-    url = make_url(database_url).set(username=SERVER_ROLE, password=SERVER_PASSWORD)
-    yield url.render_as_string(hide_password=False)
-    with engine.begin() as connection:
-        connection.execute(text(f"DROP OWNED BY {SERVER_ROLE}"))
-        connection.execute(text(f"DROP ROLE {SERVER_ROLE}"))
-    command.downgrade(alembic_config(database_url), "base")
 
 
 def _client(server_url: str, **settings: object) -> TestClient:

@@ -160,3 +160,9 @@ def test_an_untrusted_proxy_is_reported_once(
         client.get("/health", headers={"X-Forwarded-For": "198.51.100.4"})
 
     assert len([r for r in caplog.records if "FORWARDED_ALLOW_IPS" in r.getMessage()]) == 1
+
+
+def test_api_answers_are_never_cached() -> None:
+    client = TestClient(create_app(settings=AuthSettings()))
+
+    assert client.get("/api/unknown").headers["Cache-Control"] == "no-store"

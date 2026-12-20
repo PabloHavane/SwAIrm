@@ -10,6 +10,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Data model](data-model.md): tables, relations and values.
 - [Governance](governance.md): human and agent roles, approvals, the director.
 - [Security model](security.md): threats, operator control, isolation, sensitive actions, audit log.
+- [Audit log](audit-log.md): how events are written, hashed, protected and verified (`swairm-audit verify`).
 - [Roadmap](roadmap.md): phases, gate 1 criteria, beta and later scope.
 - [Development](development.md): setup, checks, local instance, CI, working with Claude Code.
 - [Decisions](decisions/README.md): architecture decision records (ADRs), one file per decision.

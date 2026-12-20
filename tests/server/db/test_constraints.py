@@ -424,6 +424,7 @@ def test_audit_event_actor_rules(session: Session, world: World) -> None:
             actor_id=world.operator.id if with_id else None,
             actor_name="n",
             action="a",
+            hash="0" * 64,
         )
 
     assert not rejected(session, lambda: session.add(event("system", False)))

@@ -2,6 +2,8 @@
 # Images are pinned by digest. Both containers run as non-root users, with no
 # added capabilities. The server listens on localhost only: put a TLS reverse
 # proxy in front of it before exposing it (see docs/development.md).
+# Only the one-shot migrate service gets the database owner's credentials; the
+# server connects as swairm_server, a least-privilege role (docs/database-roles.md).
 
 services:
   db:
@@ -29,13 +31,38 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
 
+  migrate:
+    # Applies the migrations as the owner, then sets the swairm_server role; exits.
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    command: ["swairm-db", "setup"]
+    environment:
+      SWAIRM_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-swairm}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-swairm}
+      SWAIRM_SERVER_DB_PASSWORD: ${SWAIRM_SERVER_DB_PASSWORD:?Set SWAIRM_SERVER_DB_PASSWORD in .env (see .env.example)}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
   server:
     build:
       context: .
       dockerfile: server/Dockerfile
+    environment:
+      SWAIRM_DATABASE_URL: postgresql+psycopg://swairm_server:${SWAIRM_SERVER_DB_PASSWORD:?Set SWAIRM_SERVER_DB_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-swairm}
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:8000:8000"
     networks:

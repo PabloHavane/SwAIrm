@@ -67,7 +67,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Create a throwaway .env
-        run: sed "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env.example > .env
+        run: >-
+          sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/"
+          -e "s/^SWAIRM_SERVER_DB_PASSWORD=.*/SWAIRM_SERVER_DB_PASSWORD=$(openssl rand -hex 24)/"
+          .env.example > .env
       - name: Pull images anonymously
         # Drop any registry credentials preconfigured on the runner: public images need none.
         run: docker logout || true

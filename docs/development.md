@@ -55,6 +55,8 @@ docker compose -f compose.test.yml down --volumes
 SWAIRM_DATABASE_URL=postgresql+psycopg://user:password@host:5432/swairm uv run alembic upgrade head
 ```
 
+On an instance, `swairm-db setup` applies them and also sets the server's login role ([Database roles](database-roles.md)).
+
 Migrations live in `migrations/versions/`, one file per revision named `NNNN_slug.py`, and are hand-reviewed. A new table or column goes in a new revision with its `downgrade()`, mirrored in `server/src/swairm_server/db/models.py`; the database tests fail if the two differ. Conventions: [ADR 0009](decisions/0009-data-access-and-schema-conventions.md).
 
 To add a dependency: `uv add --package swairm-server <name>` (or `--dev` for a tool), then commit `uv.lock`.
@@ -62,14 +64,15 @@ To add a dependency: `uv add --package swairm-server <name>` (or `--dev` for a t
 ## Local instance
 
 ```sh
-cp .env.example .env      # then set POSTGRES_PASSWORD to a long random value
+cp .env.example .env      # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASSWORD
 docker compose up --build --wait
 curl http://127.0.0.1:8000/health
 docker compose down       # add --volumes to delete the database
 ```
 
-- Compose refuses to start without `POSTGRES_PASSWORD`. Never commit `.env`.
-- Both containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the server's filesystem is read-only.
+- Compose refuses to start without `POSTGRES_PASSWORD` and `SWAIRM_SERVER_DB_PASSWORD`. Never commit `.env`.
+- The one-shot `migrate` service applies the migrations as the owner and sets the server's `swairm_server` role, then exits; the server starts after it and never gets the owner's password ([Database roles](database-roles.md)).
+- All containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the filesystems of the server and the migrate service are read-only.
 - PostgreSQL is reachable only on the internal Compose network. The server listens on `127.0.0.1:8000` only.
 - **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it; the installation guide will describe it.
 

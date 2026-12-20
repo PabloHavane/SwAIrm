@@ -75,3 +75,62 @@ def test_ci_token_is_read_only_and_actions_are_pinned() -> None:
     assert all("permissions" not in job for job in workflow["jobs"].values())
     assert actions and all(re.search(r"@[0-9a-f]{40}$", action) for action in actions)
     assert "persist-credentials: false" in text
+
+
+TEST_COMPOSE: dict[str, Any] = yaml.safe_load(
+    (ROOT / "compose.test.yml").read_text(encoding="utf-8")
+)
+TEST_SERVICES: dict[str, dict[str, Any]] = TEST_COMPOSE["services"]
+
+
+@pytest.mark.parametrize("name", sorted(TEST_SERVICES))
+def test_test_stack_services_are_locked_down(name: str) -> None:
+    service = TEST_SERVICES[name]
+
+    assert service.get("cap_drop") == ["ALL"]
+    assert "cap_add" not in service
+    assert "no-new-privileges:true" in service.get("security_opt", [])
+    assert not service.get("privileged", False)
+    assert "network_mode" not in service
+    assert "ports" not in service
+    assert service["networks"] == ["test"]
+
+
+def test_test_stack_network_has_no_internet_access() -> None:
+    assert TEST_COMPOSE["networks"]["test"]["internal"] is True
+
+
+def test_test_stack_mounts_only_sources_read_only() -> None:
+    """No .env, .git or .claude reaches the container, and nothing is writable."""
+    allowed = {
+        "./pyproject.toml",
+        "./alembic.ini",
+        "./server",
+        "./shared",
+        "./daemon",
+        "./migrations",
+        "./tests",
+    }
+    assert "volumes" not in TEST_SERVICES["db"]
+    for volume in TEST_SERVICES["test"]["volumes"]:
+        source, _, mode = volume.split(":")
+        assert source in allowed
+        assert mode == "ro"
+    assert TEST_SERVICES["test"]["read_only"] is True
+
+
+def test_test_stack_requires_its_database_and_a_test_database_name() -> None:
+    environment = TEST_SERVICES["test"]["environment"]
+
+    assert environment["SWAIRM_REQUIRE_DB"] == "1"
+    assert environment["SWAIRM_TEST_DATABASE_URL"].endswith("_test")
+    assert DIGEST.search(TEST_SERVICES["db"]["image"])
+
+
+def test_test_runner_image_runs_as_non_root_with_pinned_bases() -> None:
+    dockerfile = (ROOT / "tests" / "Dockerfile").read_text(encoding="utf-8")
+    users = re.findall(r"^USER\s+(\S+)", dockerfile, flags=re.MULTILINE)
+    images = re.findall(r"^(?:FROM|COPY --from=)\s*(\S+)", dockerfile, flags=re.MULTILINE)
+
+    assert users and users[-1].split(":")[0] not in ("root", "0")
+    assert images and all(DIGEST.search(image) for image in images)

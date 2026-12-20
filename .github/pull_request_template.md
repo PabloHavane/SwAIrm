@@ -15,7 +15,6 @@ Closes #
 - [ ] Tests added or updated; security rules touched have explicit tests
 - [ ] Documentation added or updated in `docs/`, indexed in `docs/README.md`
 - [ ] `CHANGELOG.md` updated (user-facing changes)
-- [ ] `reviewer` verdict: no open `(blocking)` finding
+- [ ] `reviewer` verdict (code and acceptance criteria): no open `(blocking)` finding
 - [ ] `security-reviewer` verdict: no open `(blocking)` finding, or not required (no `security` label, no S1–S9 path)
-- [ ] `product-owner` verdict: accepted
 - [ ] No "Do not decide alone" item settled without the user

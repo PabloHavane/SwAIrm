@@ -130,14 +130,13 @@ Autonomy comes with self-control. A PR is merged only when all of these hold:
 1. CI is green (lint, tests). Never skip, disable or weaken a check to make it pass.
 2. Every change comes with tests; every security rule touched has an explicit test.
 3. Documentation is added or updated (see above).
-4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and no `(blocking)` finding remains open.
+4. The `reviewer` sub-agent (`.claude/agents/reviewer.md`) has reviewed the diff (correctness, security rules above, conformance to this file) and checked the PR against the issue's acceptance criteria, the phase scope and the documentation in `docs/`, and no `(blocking)` finding remains open.
 5. The `security-reviewer` sub-agent (`.claude/agents/security-reviewer.md`) has reviewed the diff with an attacker's eye, and no `(blocking)` finding remains open. Required when the issue is labelled `security` or the diff touches a file covered by the sensitive-action rules S1 to S9 (`docs/security.md`); skipped otherwise. The PR description lists the matching paths, or states that none match.
-6. The `product-owner` sub-agent (`.claude/agents/product-owner.md`) has checked the PR against the issue's acceptance criteria and the documentation in `docs/`.
-7. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
+6. Anything that hits a "Do not decide alone" item is escalated to the user instead of merged.
 
-Gate sub-agents are briefed with the PR number, the issue and the relevant rules; they read further code only when needed and return a short verdict.
+Gate sub-agents are briefed with the PR number, the issue, the list of changed files and the relevant rules; they read further code only when needed and return a short verdict. The `reviewer` and, when required, the `security-reviewer` run in parallel. After a review, a small fix commit gets a re-review of the new commits only, by the agent whose finding it addresses.
 
-**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so, and the `product-owner` checks the PR against the user's explicit request and the documentation in `docs/`.
+**Bootstrap exception**: until CI exists, step 1 is replaced by running lint and tests locally (when there are any). Foundation PRs explicitly requested by the user may have no issue and no issue number in the branch name; the PR description says so, and the `reviewer` checks the PR against the user's explicit request and the documentation in `docs/`.
 
 ## Domain glossary (from the data model)
 

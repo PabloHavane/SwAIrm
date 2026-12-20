@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -342,7 +342,10 @@ def test_task_counters_and_timestamps(session: Session, world: World) -> None:
         lambda: session.execute(update(Task).where(Task.id == task.id).values(failure_count=-1)),
     )
     assert rejected(
-        session, lambda: session.add(TaskDependency(task_id=task.id, depends_on_task_id=task.id))
+        session,
+        lambda: session.add(
+            TaskDependency(project_id=world.project.id, task_id=task.id, depends_on_task_id=task.id)
+        ),
     )
 
 
@@ -428,3 +431,38 @@ def test_audit_event_actor_rules(session: Session, world: World) -> None:
     assert rejected(session, lambda: session.add(event("system", True)))
     assert rejected(session, lambda: session.add(event("operator", False)))
     assert rejected(session, lambda: session.add(event("robot", True)))
+
+
+def test_task_dependency_stays_inside_one_project(session: Session, world: World) -> None:
+    other_project = add_project(session, world.operator, "beta")
+    here = Task(project_id=world.project.id, title="a", description="d")
+    there = Task(project_id=other_project.id, title="b", description="d")
+    session.add_all([here, there])
+    session.flush()
+
+    def dependency(on: Task) -> TaskDependency:
+        return TaskDependency(
+            project_id=world.project.id, task_id=here.id, depends_on_task_id=on.id
+        )
+
+    sibling = Task(project_id=world.project.id, title="c", description="d")
+    session.add(sibling)
+    session.flush()
+    assert not rejected(session, lambda: session.add(dependency(sibling)))
+    assert rejected(session, lambda: session.add(dependency(there)))
+
+
+def test_approval_is_decided_by_a_member_of_the_project(session: Session, world: World) -> None:
+    outsider, _ = add_operator(session, "mallory")
+
+    def decided_by(operator: Operator) -> Approval:
+        return approval(
+            world,
+            decision="approved",
+            decided_at=datetime.now(UTC),
+            decided_by_operator_id=operator.id,
+            decided_by_name=operator.display_name,
+        )
+
+    assert not rejected(session, lambda: session.add(decided_by(world.operator)))
+    assert rejected(session, lambda: session.add(decided_by(outsider)))

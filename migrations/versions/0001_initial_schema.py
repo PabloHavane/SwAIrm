@@ -455,9 +455,9 @@ def upgrade() -> None:
             name=op.f("ck_approval_matched_rules_known"),
         ),
         sa.ForeignKeyConstraint(
-            ["decided_by_operator_id"],
-            ["operator.id"],
-            name=op.f("fk_approval_decided_by_operator_id_operator"),
+            ["project_id", "decided_by_operator_id"],
+            ["membership.project_id", "membership.operator_id"],
+            name="fk_approval_decided_by_membership",
         ),
         sa.ForeignKeyConstraint(
             ["project_id"], ["project.id"], name=op.f("fk_approval_project_id_project")
@@ -479,18 +479,24 @@ def upgrade() -> None:
     )
     op.create_table(
         "task_dependency",
+        sa.Column("project_id", sa.UUID(), nullable=False),
         sa.Column("task_id", sa.UUID(), nullable=False),
         sa.Column("depends_on_task_id", sa.UUID(), nullable=False),
         sa.CheckConstraint(
             "task_id <> depends_on_task_id", name=op.f("ck_task_dependency_not_self")
         ),
         sa.ForeignKeyConstraint(
-            ["depends_on_task_id"],
-            ["task.id"],
-            name=op.f("fk_task_dependency_depends_on_task_id_task"),
+            ["depends_on_task_id", "project_id"],
+            ["task.id", "task.project_id"],
+            name="fk_task_dependency_depends_on_task_id_task",
         ),
         sa.ForeignKeyConstraint(
-            ["task_id"], ["task.id"], name=op.f("fk_task_dependency_task_id_task")
+            ["project_id"], ["project.id"], name=op.f("fk_task_dependency_project_id_project")
+        ),
+        sa.ForeignKeyConstraint(
+            ["task_id", "project_id"],
+            ["task.id", "task.project_id"],
+            name="fk_task_dependency_task_id_task",
         ),
         sa.PrimaryKeyConstraint("task_id", "depends_on_task_id", name=op.f("pk_task_dependency")),
     )

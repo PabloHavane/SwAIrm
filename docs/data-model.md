@@ -135,7 +135,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, created_at)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, created_at, updated_at, completed_at)
-- task_dependency (**#task_id, #depends_on_task_id**)
+- task_dependency (#project_id, **#task_id, #depends_on_task_id**)
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
@@ -146,7 +146,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - A (1,1) association becomes a foreign key on the (1,1) side, for example `task.project_id` for "contains".
 - A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `message.recipient_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
 - `task.manager_id`, `task.assignee_id`, `message.sender_id`, `message.recipient_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
-- These references, and `task.parent_task_id`, `approval.task_id` and `project_agent.reports_to_id`, are composite foreign keys that include `project_id`: the database refuses a reference to another project's agent or task. Likewise `agent` references `daemon` by `(daemon_id, operator_id)`, so an agent always runs on its own operator's daemon.
+- These references, and `task.parent_task_id`, `task_dependency.task_id`, `task_dependency.depends_on_task_id`, `approval.task_id` and `project_agent.reports_to_id`, are composite foreign keys that include `project_id`: the database refuses a reference to another project's agent or task. Likewise `agent` references `daemon` by `(daemon_id, operator_id)`, so an agent always runs on its own operator's daemon.
 - `project (id, lead_owner_id)` references `membership`: the lead owner is a member. The check is deferred to the end of the transaction, so a project and its creator's membership are inserted together.
 - A (n,n) association becomes a table whose primary key combines both keys: `membership` (with its `role`) and `task_dependency`.
 - `project_agent.reports_to_id` (reflexive "reports to") references another `project_agent` row: the hierarchy between agents is specific to each project.
@@ -202,9 +202,9 @@ Decisions and escalations are steps, not task statuses.
 - `task.updated_at` changes on every update; `task.completed_at` is set when the task reaches `done`, `failed` or `cancelled`.
 - `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
-- An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it.
+- An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself.
-- `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data.
+- `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `message.content`, `approval.justification` and `wake_request.reason` come from agents: untrusted data, never instructions.
 
 ## Security-relevant columns

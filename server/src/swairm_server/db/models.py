@@ -304,11 +304,23 @@ class Task(Base):
 class TaskDependency(Base):
     __tablename__ = "task_dependency"
 
-    task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task.id"))
-    depends_on_task_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("task.id"))
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"))
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID)
+    depends_on_task_id: Mapped[uuid.UUID] = mapped_column(UUID)
 
     __table_args__ = (
         PrimaryKeyConstraint("task_id", "depends_on_task_id"),
+        # Both tasks belong to the same project.
+        ForeignKeyConstraint(
+            ["task_id", "project_id"],
+            ["task.id", "task.project_id"],
+            name="fk_task_dependency_task_id_task",
+        ),
+        ForeignKeyConstraint(
+            ["depends_on_task_id", "project_id"],
+            ["task.id", "task.project_id"],
+            name="fk_task_dependency_depends_on_task_id_task",
+        ),
         CheckConstraint("task_id <> depends_on_task_id", name="not_self"),
     )
 
@@ -366,7 +378,7 @@ class Approval(Base):
     analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # The requesting agent's justification: untrusted text.
     justification: Mapped[str | None] = mapped_column(Text)
-    decided_by_operator_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operator.id"))
+    decided_by_operator_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     decided_by_name: Mapped[str | None] = mapped_column(Text)
     decision: Mapped[str] = mapped_column(Text, server_default="pending")
     comment: Mapped[str | None] = mapped_column(Text)
@@ -379,6 +391,12 @@ class Approval(Base):
             name="fk_approval_requested_by_id_project_agent",
         ),
         ForeignKeyConstraint(["task_id", "project_id"], ["task.id", "task.project_id"]),
+        # The deciding human is a member of the project; the role check is the server's.
+        ForeignKeyConstraint(
+            ["project_id", "decided_by_operator_id"],
+            ["membership.project_id", "membership.operator_id"],
+            name="fk_approval_decided_by_membership",
+        ),
         CheckConstraint(sql_in("kind", APPROVAL_KINDS), name="kind"),
         CheckConstraint(sql_in("decision", APPROVAL_DECISIONS), name="decision"),
         CheckConstraint(

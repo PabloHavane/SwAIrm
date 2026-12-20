@@ -35,7 +35,7 @@ flowchart LR
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
     APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>justification<br/>decision<br/>comment<br/>decided_at"]
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
-    AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash"]
+    AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash<br/>hash"]
 
     runs([runs])
     owns([owns])
@@ -139,7 +139,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
-- audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash)
+- audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash, hash)
 
 ### From MCD to MLD
 
@@ -210,7 +210,7 @@ Decisions and escalations are steps, not task statuses.
 ## Security-relevant columns
 
 - `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is unique. `revoked_at` revokes it.
-- `audit_event.previous_hash`: each row holds the hash of the previous one; the table accepts inserts only. See [Security model](security.md#audit-log-integrity). The protection against updates and deletes, and the hash computation, come with the audit log (#18).
+- `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).
 - `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).
 - Composite foreign keys keep every reference inside one project (see above): a defense in depth behind the server's own checks.
 

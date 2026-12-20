@@ -105,6 +105,8 @@ Renamed files are checked under both paths, and paths are compared case-insensit
 | Beta | Witnesses: each daemon keeps the head hash regularly published by the server | A full rewrite by the administrator is detected by operators |
 | Later | Merkle tree with inclusion proofs, if the need is confirmed | Anyone can verify an entry without trusting the server |
 
+In the alpha, the database refuses updates, deletes and truncation of `audit_event`, the application role may only read and insert, and `swairm-audit verify` checks the chain. Details, hash format and limits: [Audit log](audit-log.md).
+
 ## See also
 
 - [Governance](governance.md)

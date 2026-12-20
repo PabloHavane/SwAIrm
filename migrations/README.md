@@ -1,6 +1,6 @@
 # Migrations
 
-Alembic migrations for the server database, one file per revision in `versions/`. The database URL comes from `SWAIRM_DATABASE_URL`, never from `alembic.ini`.
+Alembic migrations for the server database, one file per revision in `versions/`. The database URL comes from `SWAIRM_DATABASE_URL`, never from `alembic.ini`. On an instance, `swairm-db setup` runs them as the owner ([docs/database-roles.md](../docs/database-roles.md)).
 
 - How to run and test them: [docs/development.md](../docs/development.md#migrations).
 - What they build: [docs/data-model.md](../docs/data-model.md).

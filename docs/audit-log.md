@@ -57,7 +57,7 @@ Example input, for an operator creating a project:
 Migration `0002` adds several layers:
 
 - **Triggers** refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_event`, whoever runs them, the table owner included. The trigger functions use a fixed `search_path` and qualified table names.
-- **Least privilege**: the `swairm_app` group role may only read audit events and insert them, on every column but `id`: the sequence alone numbers entries. The server's login role must be a member of `swairm_app` and must not own the tables. The owner role runs the migrations only.
+- **Least privilege**: the `swairm_app` group role may only read audit events and insert them, on every column but `id`: the sequence alone numbers entries. The server connects as `swairm_server`, a member of `swairm_app` only, and checks it at startup. The owner role runs the migrations only ([Database roles](database-roles.md)).
 - **Chain constraints**: `hash` and `previous_hash` must be SHA-256 hex. A trigger refuses an entry that does not come after the latest one or does not link to it. A `previous_hash` appears at most once, so the chain cannot fork, and only one entry may have none.
 
 Every new table needs its grants to `swairm_app` in its own migration (see [migrations/README.md](../migrations/README.md)).
@@ -82,7 +82,6 @@ The alpha detects **an isolated change**. Some threats remain, and later phases 
 
 - The **instance administrator** controls the database: they can disable the triggers, rewrite entries and recompute every hash after them. Verification cannot detect a consistent rewrite. In the beta, witnesses address this: each daemon keeps the head hash that the server publishes regularly.
 - **Removing the latest entries** leaves a valid, shorter chain. Witnesses address this too.
-- Until the server connects with a login role that belongs to `swairm_app` rather than the owner role, the server process itself could disable the triggers. Connecting as a `swairm_app` member is part of the first issue in which the server opens a database connection.
 
 ## See also
 

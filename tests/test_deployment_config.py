@@ -41,6 +41,28 @@ def test_database_password_is_required() -> None:
     assert password.startswith("${POSTGRES_PASSWORD:?")
 
 
+def test_only_the_migrate_service_gets_the_owner_credentials() -> None:
+    holders = {
+        name
+        for name, service in SERVICES.items()
+        if "POSTGRES_PASSWORD" in yaml.safe_dump(service.get("environment", {}))
+    }
+
+    assert holders == {"db", "migrate"}
+    assert SERVICES["server"]["environment"]["SWAIRM_DATABASE_URL"].startswith(
+        "postgresql+psycopg://swairm_server:${SWAIRM_SERVER_DB_PASSWORD:?"
+    )
+
+
+def test_server_starts_after_a_successful_migration() -> None:
+    assert SERVICES["migrate"]["command"] == ["swairm-db", "setup"]
+    assert SERVICES["migrate"]["restart"] == "no"
+    assert SERVICES["migrate"]["read_only"] is True
+    assert SERVICES["server"]["depends_on"] == {
+        "migrate": {"condition": "service_completed_successfully"}
+    }
+
+
 def test_server_listens_on_localhost_only_with_read_only_filesystem() -> None:
     server = SERVICES["server"]
 
@@ -64,6 +86,7 @@ def test_env_example_holds_no_secret() -> None:
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
     assert values["POSTGRES_PASSWORD"] == ""
+    assert values["SWAIRM_SERVER_DB_PASSWORD"] == ""
 
 
 def test_ci_token_is_read_only_and_actions_are_pinned() -> None:

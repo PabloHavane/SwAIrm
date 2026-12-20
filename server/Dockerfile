@@ -27,6 +27,10 @@ RUN groupadd --system --gid 10001 swairm \
     && useradd --system --uid 10001 --gid swairm --no-create-home --shell /usr/sbin/nologin swairm
 # The virtual environment stays owned by root: the server cannot modify its own code.
 COPY --from=builder /app/.venv /app/.venv
+# Migrations, for swairm-db setup and the server's startup check of the schema revision.
+COPY --from=builder /app/alembic.ini /app/alembic.ini
+COPY --from=builder /app/migrations /app/migrations
+WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1

@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from swairm_server import daemons, projects
+from swairm_server import daemon_link, daemons, projects
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
 
@@ -47,9 +47,11 @@ def create_app(database_url: str | None = None, settings: AuthSettings | None = 
     auth_settings = settings or AuthSettings.from_env()
     limiters = Limiters.from_settings(auth_settings)
     install_protections(app, limiters)
+    app.state.limiters = limiters
     app.include_router(build_router(auth_settings, limiters))
     app.state.live_connections = daemons.LiveConnections()
     app.include_router(daemons.build_router())
+    app.include_router(daemon_link.build_router())
     app.include_router(projects.build_router())
 
     @app.get("/health")

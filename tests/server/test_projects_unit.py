@@ -7,8 +7,9 @@ from typing import Any
 
 import pytest
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
+from swairm_server import daemon_link
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings, current_session
 from swairm_server.projects import RIGHTS, Permission, allowed
@@ -25,18 +26,22 @@ def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
         yield from _calls(dependency)
 
 
-def _flatten(routes: list[Any]) -> Iterator[APIRoute]:
+def _flatten(routes: list[Any]) -> Iterator[APIRoute | APIWebSocketRoute]:
     for route in routes:
-        if isinstance(route, APIRoute):
+        if isinstance(route, APIRoute | APIWebSocketRoute):
             yield route
         elif hasattr(route, "original_router"):
             # FastAPI keeps included routers as such; their routes carry the prefix.
             yield from _flatten(route.original_router.routes)
 
 
-def _routes() -> list[APIRoute]:
+def _all_routes() -> list[APIRoute | APIWebSocketRoute]:
     app = create_app(settings=AuthSettings(registration="open"))
-    routes = list(_flatten(app.routes))
+    return list(_flatten(app.routes))
+
+
+def _routes() -> list[APIRoute]:
+    routes = [route for route in _all_routes() if isinstance(route, APIRoute)]
     # Guard against a FastAPI change hiding routes from this walk.
     assert {"/api/auth/login", "/api/daemons", "/api/projects"} <= {r.path for r in routes}
     return routes
@@ -64,6 +69,13 @@ def test_every_other_api_route_needs_an_operator_session() -> None:
         if route.path in PUBLIC:
             continue
         assert current_session in list(_calls(route.dependant)), route.path
+
+
+def test_the_only_websocket_route_is_the_daemons_one() -> None:
+    """It authenticates daemons by their token (daemon_link); any new one needs a review."""
+    websockets = [r.path for r in _all_routes() if isinstance(r, APIWebSocketRoute)]
+
+    assert websockets == [daemon_link.PATH]
 
 
 def test_the_rights_matrix_matches_the_documentation() -> None:

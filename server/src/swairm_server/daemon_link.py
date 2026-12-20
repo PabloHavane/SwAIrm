@@ -1,0 +1,176 @@
+"""The daemons' WebSocket endpoint: authentication, heartbeat and connection tracking.
+
+A daemon connects out to ``/api/daemon/connect`` with its token in an
+``Authorization: Bearer`` header. The server refuses, before accepting the
+connection, any request that carries an ``Origin`` header (browsers always send
+one, answered 403), exceeds the rate limit (429), or presents an unknown or revoked
+token (401). It then
+registers the connection, so that a revocation can close it, and checks the token
+again, so that a revocation committed in between is not missed (docs/daemons.md).
+
+Every frame is validated against ``swairm_shared.protocol``; anything else closes
+the connection.
+"""
+
+import time
+import uuid
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Final
+
+import anyio
+import anyio.to_thread
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session, sessionmaker
+
+from swairm_server.auth import Limiters, client_key
+from swairm_server.daemons import MAX_TOKEN_LENGTH, LiveConnections, authenticate_daemon
+from swairm_shared import protocol
+from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping
+
+PATH: Final = "/api/daemon/connect"
+# A daemon sends one ping per heartbeat: far more than that is abuse.
+MAX_MESSAGES_PER_MINUTE: Final = 60
+
+
+def _bearer(websocket: WebSocket) -> str | None:
+    header = websocket.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token) > MAX_TOKEN_LENGTH:
+        return None
+    return token
+
+
+def _check_token(factory: sessionmaker[Session], token: str) -> uuid.UUID | None:
+    """The daemon's id if its token is valid and not revoked, in its own transaction."""
+    with factory() as db, db.begin():
+        daemon = authenticate_daemon(db, token)
+        return daemon.id if daemon is not None else None
+
+
+class _Refused(Exception):
+    def __init__(self, code: ErrorCode | None) -> None:
+        self.code = code
+
+
+def build_router() -> APIRouter:
+    router = APIRouter()
+
+    @router.websocket(PATH)
+    async def connect(websocket: WebSocket) -> None:
+        state = websocket.app.state
+        limiters: Limiters = state.limiters
+        client = client_key(websocket.client.host if websocket.client else "unknown")
+        if "origin" in websocket.headers:
+            await _deny(websocket, 403, "Browsers may not connect here.")
+            return
+        if not limiters.requests.hit(client) or not limiters.auth_attempts.hit(client):
+            await _deny(websocket, 429, "Too many requests. Try again later.")
+            return
+        token = _bearer(websocket)
+        factory: sessionmaker[Session] = state.sessions
+        daemon_id = None
+        if token is not None:
+            daemon_id = await anyio.to_thread.run_sync(_check_token, factory, token)
+        if token is None or daemon_id is None:
+            await _deny(websocket, 401, "Unknown or revoked daemon token.")
+            return
+
+        live: LiveConnections = state.live_connections
+        # One connection per daemon: the newest replaces the others.
+        await live.close_all(daemon_id)
+
+        async def close() -> None:
+            await _close(websocket)
+
+        forget = live.register(daemon_id, close)
+        try:
+            # Checked again once registered: a revocation committed since the first
+            # check either sees this connection and closes it, or is seen here.
+            if await anyio.to_thread.run_sync(_check_token, factory, token) != daemon_id:
+                await _close(websocket)
+                return
+            await websocket.accept()
+            await _serve(websocket, daemon_id, lambda: _check_token(factory, token))
+        finally:
+            forget()
+
+    return router
+
+
+async def _receive(websocket: WebSocket, timeout: float) -> Hello | Ping:
+    with anyio.fail_after(timeout):
+        frame = await websocket.receive()
+    if frame["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(frame.get("code", 1000))
+    text, data = frame.get("text"), frame.get("bytes")
+    try:
+        return protocol.parse_daemon_message(text if text is not None else (data or b""))
+    except protocol.ProtocolError:
+        raise _Refused("malformed_message") from None
+
+
+async def _serve(
+    websocket: WebSocket, daemon_id: uuid.UUID, still_valid: Callable[[], uuid.UUID | None]
+) -> None:
+    try:
+        try:
+            hello = await _receive(websocket, protocol.HELLO_TIMEOUT_SECONDS)
+        except TimeoutError:
+            raise _Refused(None) from None
+        if not isinstance(hello, Hello):
+            raise _Refused("unexpected_message")
+        if hello.protocol != protocol.PROTOCOL_VERSION:
+            raise _Refused("unsupported_protocol")
+        await websocket.send_text(
+            protocol.encode(
+                protocol.Welcome(
+                    protocol=protocol.PROTOCOL_VERSION,
+                    daemon_id=daemon_id,
+                    heartbeat_seconds=protocol.HEARTBEAT_SECONDS,
+                )
+            )
+        )
+        window_start, count = time.monotonic(), 0
+        while True:
+            try:
+                message = await _receive(websocket, protocol.HEARTBEAT_TIMEOUT_SECONDS)
+            except TimeoutError:
+                raise _Refused(None) from None
+            now = time.monotonic()
+            if now - window_start >= 60:
+                window_start, count = now, 0
+            count += 1
+            if count > MAX_MESSAGES_PER_MINUTE or not isinstance(message, Ping):
+                raise _Refused("unexpected_message")
+            # Each heartbeat checks the token again and records the daemon as seen.
+            if await anyio.to_thread.run_sync(still_valid) != daemon_id:
+                raise _Refused(None)
+            await websocket.send_text(protocol.encode(protocol.Pong()))
+    except WebSocketDisconnect:
+        return
+    except _Refused as refused:
+        if refused.code is not None:
+            # The connection may be closed already, by a revocation for example.
+            with suppress(RuntimeError, WebSocketDisconnect):
+                await websocket.send_text(protocol.encode(protocol.Error(code=refused.code)))
+        await _close(websocket)
+
+
+async def _deny(websocket: WebSocket, status: int, detail: str) -> None:
+    """Refuse the handshake with an HTTP status, so that the daemon knows whether to retry."""
+    if "websocket.http.response" in websocket.scope.get("extensions", {}):
+        headers = {"Retry-After": "60"} if status == 429 else None
+        await websocket.send_denial_response(
+            JSONResponse({"detail": detail}, status_code=status, headers=headers)
+        )
+    else:
+        # Closing before accepting answers the handshake with 403.
+        await websocket.close(code=CLOSE_POLICY_VIOLATION)
+
+
+async def _close(websocket: WebSocket) -> None:
+    """Close the connection, if it is not closed already."""
+    with suppress(RuntimeError, WebSocketDisconnect):
+        await websocket.close(code=CLOSE_POLICY_VIOLATION)

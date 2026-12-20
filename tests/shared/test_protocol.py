@@ -1,0 +1,77 @@
+"""Every message is validated; anything outside the schemas is refused."""
+
+import json
+import uuid
+
+import pytest
+
+from swairm_shared import protocol
+from swairm_shared.protocol import (
+    Hello,
+    Ping,
+    Pong,
+    ProtocolError,
+    Welcome,
+    parse_daemon_message,
+    parse_server_message,
+)
+
+
+def test_valid_messages_round_trip() -> None:
+    hello = Hello(protocol=1, daemon_version="0.1.0")
+    welcome = Welcome(protocol=1, daemon_id=uuid.uuid4(), heartbeat_seconds=20)
+
+    assert parse_daemon_message(protocol.encode(hello)) == hello
+    assert parse_daemon_message(protocol.encode(Ping())) == Ping()
+    assert parse_server_message(protocol.encode(welcome)) == welcome
+    assert parse_server_message(protocol.encode(Pong())) == Pong()
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        "",
+        "not json",
+        "[]",
+        "{}",
+        '{"type": "shutdown"}',
+        '{"type": "pong"}',  # a server message, not a daemon one
+        '{"type": "ping", "extra": 1}',
+        '{"type": "hello", "protocol": "1", "daemon_version": "0.1"}',
+        '{"type": "hello", "protocol": 0, "daemon_version": "0.1"}',
+        '{"type": "hello", "protocol": 1, "daemon_version": "0.1\\n; rm"}',
+        '{"type": "hello", "protocol": 1, "daemon_version": ""}',
+        json.dumps({"type": "hello", "protocol": 1, "daemon_version": "1" * 65}),
+        b'{"type": "ping"}',
+    ],
+)
+def test_invalid_daemon_frames_are_refused(frame: str | bytes) -> None:
+    with pytest.raises(ProtocolError):
+        parse_daemon_message(frame)
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        '{"type": "ping"}',
+        '{"type": "welcome", "protocol": 1, "daemon_id": "x", "heartbeat_seconds": 20}',
+        json.dumps(
+            {
+                "type": "welcome",
+                "protocol": 1,
+                "daemon_id": str(uuid.uuid4()),
+                "heartbeat_seconds": 0,
+            }
+        ),
+        '{"type": "error", "code": "please run this"}',
+    ],
+)
+def test_invalid_server_frames_are_refused(frame: str) -> None:
+    with pytest.raises(ProtocolError):
+        parse_server_message(frame)
+
+
+def test_oversized_frames_are_refused_before_parsing() -> None:
+    padding = " " * protocol.MAX_MESSAGE_BYTES
+    with pytest.raises(ProtocolError, match="too large"):
+        parse_daemon_message('{"type": "ping"}' + padding)

@@ -14,6 +14,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [TLS](tls.md): serving an instance over HTTPS behind a reverse proxy.
 - [Projects and members](projects.md): creating projects, adding members, the role rights matrix and the interim director.
 - [Daemon registration](daemons.md): daemon tokens, shown once, stored hashed, revocable.
+- [Daemon local policy](daemon-policy.md): the policy file, the isolation checklist, quotas, pause, withdrawal, emergency stop and reports.
 - [Daemon connection and protocol](daemon-protocol.md): running the daemon, the outbound WebSocket, messages, heartbeat and reconnection.
 - [Database roles](database-roles.md): the server's least-privilege login role, `swairm-db setup` and the startup check.
 - [Audit log](audit-log.md): how events are written, hashed, protected and verified (`swairm-audit verify`).

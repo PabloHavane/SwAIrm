@@ -24,16 +24,20 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
+from swairm_server.audit import record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, LiveConnections, authenticate_daemon
+from swairm_server.db.models import Daemon
 from swairm_shared import protocol
-from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping
+from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping, Report
 
 PATH: Final = "/api/daemon/connect"
 # RFC 6455 close code registered for "try again later".
 CLOSE_TRY_AGAIN_LATER: Final = 1013
 # A daemon sends one ping per heartbeat: far more than that is abuse.
 MAX_MESSAGES_PER_MINUTE: Final = 60
+# Each report adds a row to the append-only audit log: a tighter limit.
+MAX_REPORTS_PER_MINUTE: Final = 20
 
 
 def _bearer(websocket: WebSocket) -> str | None:
@@ -49,6 +53,32 @@ def _check_token(factory: sessionmaker[Session], token: str) -> uuid.UUID | None
     with factory() as db, db.begin():
         daemon = authenticate_daemon(db, token)
         return daemon.id if daemon is not None else None
+
+
+def _record_report(factory: sessionmaker[Session], daemon_id: uuid.UUID, report: Report) -> None:
+    """Audit a local policy report, on behalf of the daemon's operator."""
+    with factory() as db, db.begin():
+        daemon = db.get(Daemon, daemon_id)
+        if daemon is None:
+            return
+        details = {
+            key: str(value)
+            for key, value in (
+                ("reason", report.reason),
+                ("task_id", report.task_id),
+                ("tool", report.tool),
+            )
+            if value is not None
+        }
+        record_event(
+            db,
+            actor_type="operator",
+            actor_id=daemon.operator_id,
+            actor_name=daemon.operator_name,
+            action=f"daemon.{report.event}",
+            target=f"daemon:{daemon_id}",
+            details=details,
+        )
 
 
 class _Refused(Exception):
@@ -98,14 +128,19 @@ def build_router() -> APIRouter:
                 await _close(websocket)
                 return
             await websocket.accept()
-            await _serve(websocket, daemon_id, lambda: _check_token(factory, token))
+            await _serve(
+                websocket,
+                daemon_id,
+                lambda: _check_token(factory, token),
+                lambda report: _record_report(factory, daemon_id, report),
+            )
         finally:
             forget()
 
     return router
 
 
-async def _receive(websocket: WebSocket, timeout: float) -> Hello | Ping:
+async def _receive(websocket: WebSocket, timeout: float) -> Hello | Ping | Report:
     with anyio.fail_after(timeout):
         frame = await websocket.receive()
     if frame["type"] == "websocket.disconnect":
@@ -118,7 +153,10 @@ async def _receive(websocket: WebSocket, timeout: float) -> Hello | Ping:
 
 
 async def _serve(
-    websocket: WebSocket, daemon_id: uuid.UUID, still_valid: Callable[[], uuid.UUID | None]
+    websocket: WebSocket,
+    daemon_id: uuid.UUID,
+    still_valid: Callable[[], uuid.UUID | None],
+    record: Callable[[Report], None],
 ) -> None:
     try:
         try:
@@ -138,7 +176,7 @@ async def _serve(
                 )
             )
         )
-        window_start, count = time.monotonic(), 0
+        window_start, count, reports = time.monotonic(), 0, 0
         while True:
             try:
                 message = await _receive(websocket, protocol.HEARTBEAT_TIMEOUT_SECONDS)
@@ -146,10 +184,17 @@ async def _serve(
                 raise _Refused(None) from None
             now = time.monotonic()
             if now - window_start >= 60:
-                window_start, count = now, 0
+                window_start, count, reports = now, 0, 0
             count += 1
-            if count > MAX_MESSAGES_PER_MINUTE or not isinstance(message, Ping):
+            if count > MAX_MESSAGES_PER_MINUTE or isinstance(message, Hello):
                 raise _Refused("unexpected_message")
+            if isinstance(message, Report):
+                reports += 1
+                if reports > MAX_REPORTS_PER_MINUTE:
+                    raise _Refused("unexpected_message")
+                # Recorded only: a report never makes the server act for the daemon.
+                await anyio.to_thread.run_sync(record, message)
+                continue
             # Each heartbeat checks the token again and records the daemon as seen.
             if await anyio.to_thread.run_sync(still_valid) != daemon_id:
                 raise _Refused(None)

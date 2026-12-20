@@ -15,7 +15,7 @@ from swairm_server import daemon_link
 from swairm_server.app import create_app
 from swairm_server.auth import CSRF_HEADER, AuthSettings
 from swairm_server.daemons import LiveConnections
-from swairm_server.db.models import Daemon
+from swairm_server.db.models import AuditEvent, Daemon
 from swairm_shared import protocol
 
 pytestmark = pytest.mark.db
@@ -275,3 +275,66 @@ def test_a_revocation_between_the_checks_is_not_missed(
     assert calls == 2
     live: LiveConnections = client.app.state.live_connections  # type: ignore[attr-defined]
     assert live.count(uuid.UUID(daemon["id"])) == 0
+
+
+def test_local_policy_reports_are_audited_for_the_operator(
+    client: TestClient, engine: Engine
+) -> None:
+    _, daemon = _daemon(client)
+    task = str(uuid.uuid4())
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        ws.send_json(
+            {"type": "report", "event": "task_abandoned", "reason": "stopped", "task_id": task}
+        )
+        ws.send_json({"type": "report", "event": "emergency_stop"})
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json() == {"type": "pong"}
+
+    with Session(engine) as db:
+        events = db.execute(
+            select(AuditEvent.action, AuditEvent.actor_type, AuditEvent.target, AuditEvent.details)
+            .where(AuditEvent.action.like("daemon.%"))
+            .order_by(AuditEvent.id)
+        ).all()
+    target = f"daemon:{daemon['id']}"
+    assert [tuple(event) for event in events][-2:] == [
+        ("daemon.task_abandoned", "operator", target, {"reason": "stopped", "task_id": task}),
+        ("daemon.emergency_stop", "operator", target, {}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {"type": "report", "event": "agent_promoted"},
+        {"type": "report", "event": "paused", "reason": "free text from the daemon"},
+        {"type": "report", "event": "tool_refused", "tool": "rm -rf /"},
+    ],
+)
+def test_invalid_reports_close_the_connection(
+    client: TestClient, report: dict[str, object]
+) -> None:
+    _, daemon = _daemon(client)
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        ws.send_json(report)
+        assert ws.receive_json() == {"type": "error", "code": "malformed_message"}
+
+
+def test_a_report_flood_closes_the_connection(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(daemon_link, "MAX_REPORTS_PER_MINUTE", 2)
+    _, daemon = _daemon(client)
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        for _ in range(3):
+            ws.send_json({"type": "report", "event": "paused"})
+        assert ws.receive_json() == {"type": "error", "code": "unexpected_message"}

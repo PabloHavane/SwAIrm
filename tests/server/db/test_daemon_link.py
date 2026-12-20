@@ -130,6 +130,16 @@ def test_connection_attempts_are_rate_limited(server_url: str) -> None:
     assert refused.value.headers["Retry-After"] == "60"
 
 
+def test_valid_reconnections_do_not_use_up_authentication_attempts(server_url: str) -> None:
+    """Operators' logins share these attempts: only refused tokens count."""
+    with _client(server_url, auth_attempts_per_minute=3) as client:
+        _, daemon = _daemon(client)
+        for _ in range(5):
+            with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+                ws.send_json(HELLO)
+                assert ws.receive_json()["type"] == "welcome"
+
+
 @pytest.mark.parametrize(
     ("first", "code"),
     [

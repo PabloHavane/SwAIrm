@@ -38,20 +38,22 @@ The daemon uses the system's trusted certificate authorities to check the server
 
 ## Connecting
 
-The daemon opens `wss://<server>/api/daemon/connect` with the header `Authorization: Bearer <token>`. The token never appears in the address, so it does not end up in access logs.
+The daemon opens `wss://<server>/api/daemon/connect` with the header `Authorization: Bearer <token>`. The token never appears in the address, so it does not end up in access logs. The daemon follows no redirect: its token goes to the configured server only.
 
 Before accepting the connection, the server refuses it with an HTTP status in these cases:
 
 | Status | When | The daemon |
 |---|---|---|
 | 403 | The request carries an `Origin` header. Browsers always send one, so a web page cannot connect even with a stolen token. | Stops |
-| 429 | The client exceeded the request or authentication-attempt rate limit ([Authentication](authentication.md)); `Retry-After: 60` | Retries with backoff |
+| 429 | The client exceeded the request or authentication-attempt rate limit ([Authentication](authentication.md)); `Retry-After: 60`. Only refused tokens count as authentication attempts, so daemons that reconnect never use up the attempts that logins share. | Retries with backoff |
 | 401 | The token is missing, unknown or revoked | Stops: register the daemon again |
+
+An ASGI server without the WebSocket denial response extension cannot send these statuses: it answers 403 to every refusal. On such a server, a rate-limited connection is accepted and closed at once with code 1013 (try again later) instead, so that the daemon retries. Uvicorn, as started by the Docker image, supports the extension.
 
 Once the token is accepted, the server:
 
-1. closes any other connection of the same daemon, so the newest connection wins;
-2. registers the connection, so that a revocation can close it;
+1. registers the connection, so that a revocation can close it;
+2. closes any other connection of the same daemon, so the newest connection wins;
 3. checks the token again, in a new transaction, so that a revocation committed in between is not missed;
 4. accepts the connection.
 
@@ -83,7 +85,7 @@ Unknown types, unknown or missing fields, wrong types, binary frames and frames 
 - when the daemon sends nothing for 60 s;
 - when the daemon sends more than 60 messages in a minute.
 
-Uvicorn also drops frames over 64 KiB (`--ws-max-size 65536`).
+The server checks the size of a frame once it is received. Uvicorn refuses larger frames before receiving them in full, with `--ws-max-size 65536` as set in the Docker image: start the server with that option if you run it another way.
 
 A daemon speaking another protocol version gets `unsupported_protocol` and stops: update it.
 

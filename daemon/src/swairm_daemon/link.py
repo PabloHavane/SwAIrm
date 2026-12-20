@@ -17,7 +17,7 @@ from typing import Final, Protocol
 
 import anyio
 from websockets.asyncio.client import connect
-from websockets.exceptions import InvalidStatus, WebSocketException
+from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
 
 from swairm_daemon.config import Settings
 from swairm_shared import protocol
@@ -49,9 +49,18 @@ class Stopped(Exception):
     """An error that retrying cannot fix: the daemon stops."""
 
 
+class _connect_without_redirects(connect):
+    """The daemon sends its token to the configured server only: redirects are refused."""
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        if isinstance(exc, InvalidStatus) and 300 <= exc.response.status_code < 400:
+            return SecurityError("The server answered with a redirect, which the daemon refuses.")
+        return exc
+
+
 def open_channel(url: str, token: str) -> AbstractAsyncContextManager[Channel]:
     """A WebSocket connection to the server, authenticated by the daemon token."""
-    return connect(
+    return _connect_without_redirects(
         url,
         additional_headers={"Authorization": f"Bearer {token}"},
         user_agent_header=f"swairm-daemon/{VERSION}",

@@ -68,15 +68,27 @@ class LiveConnections:
         with self._lock:
             return len(self._closers.get(daemon_id, {}))
 
+    async def close_others(self, daemon_id: uuid.UUID, keep: Closer) -> None:
+        """Close the daemon's connections other than ``keep``, and forget them."""
+        with self._lock:
+            closers = self._closers.get(daemon_id, {})
+            others = [handle for handle, close in closers.items() if close is not keep]
+            to_close = [closers.pop(handle) for handle in others]
+        await _close_each(daemon_id, to_close)
+
     async def close_all(self, daemon_id: uuid.UUID) -> None:
         with self._lock:
             closers = list(self._closers.pop(daemon_id, {}).values())
-        for close in closers:
-            try:
-                await close()
-            except Exception:
-                # One failing connection must not keep the others open.
-                _log.exception("Closing a connection of revoked daemon %s failed", daemon_id)
+        await _close_each(daemon_id, closers)
+
+
+async def _close_each(daemon_id: uuid.UUID, closers: list[Closer]) -> None:
+    for close in closers:
+        try:
+            await close()
+        except Exception:
+            # One failing connection must not keep the others open.
+            _log.exception("Closing a connection of daemon %s failed", daemon_id)
 
 
 def authenticate_daemon(db: Session, token: str) -> Daemon | None:

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from websockets.datastructures import Headers
-from websockets.exceptions import InvalidStatus
+from websockets.exceptions import InvalidStatus, SecurityError
 from websockets.http11 import Response
 
 import swairm_daemon
@@ -169,6 +169,24 @@ async def test_a_session_error_reconnects() -> None:
     with pytest.raises(Done):
         await run(SETTINGS, connect, _stop_after(2, delays), rng=lambda: 1.0)
     assert delays == [1, 2]
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirects_are_refused(status: int) -> None:
+    """The token goes to the configured server only, never where a redirect points."""
+    channel = link.open_channel(SETTINGS.url, SETTINGS.token)
+    redirect = InvalidStatus(Response(status, "", Headers({"Location": "wss://elsewhere/"})))
+
+    refused = channel.process_redirect(redirect)  # type: ignore[attr-defined]
+
+    assert isinstance(refused, SecurityError)
+
+
+def test_other_handshake_errors_are_kept() -> None:
+    channel = link.open_channel(SETTINGS.url, SETTINGS.token)
+    error = _refused(503)
+
+    assert channel.process_redirect(error) is error  # type: ignore[attr-defined]
 
 
 # --- The daemon opens no listening port ------------------------------------------------

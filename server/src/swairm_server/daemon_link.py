@@ -30,6 +30,8 @@ from swairm_shared import protocol
 from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping
 
 PATH: Final = "/api/daemon/connect"
+# RFC 6455 close code registered for "try again later".
+CLOSE_TRY_AGAIN_LATER: Final = 1013
 # A daemon sends one ping per heartbeat: far more than that is abuse.
 MAX_MESSAGES_PER_MINUTE: Final = 60
 
@@ -65,7 +67,9 @@ def build_router() -> APIRouter:
         if "origin" in websocket.headers:
             await _deny(websocket, 403, "Browsers may not connect here.")
             return
-        if not limiters.requests.hit(client) or not limiters.auth_attempts.hit(client):
+        # Only refused tokens count as authentication attempts: valid daemons that
+        # reconnect never use up the attempts that operators' logins share.
+        if not limiters.requests.hit(client) or limiters.auth_attempts.blocked(client):
             await _deny(websocket, 429, "Too many requests. Try again later.")
             return
         token = _bearer(websocket)
@@ -74,18 +78,20 @@ def build_router() -> APIRouter:
         if token is not None:
             daemon_id = await anyio.to_thread.run_sync(_check_token, factory, token)
         if token is None or daemon_id is None:
+            limiters.auth_attempts.hit(client)
             await _deny(websocket, 401, "Unknown or revoked daemon token.")
             return
 
         live: LiveConnections = state.live_connections
-        # One connection per daemon: the newest replaces the others.
-        await live.close_all(daemon_id)
 
         async def close() -> None:
             await _close(websocket)
 
         forget = live.register(daemon_id, close)
         try:
+            # One connection per daemon: the newest replaces the others. Registered
+            # first, so that of two simultaneous connections none outlives the other.
+            await live.close_others(daemon_id, close)
             # Checked again once registered: a revocation committed since the first
             # check either sees this connection and closes it, or is seen here.
             if await anyio.to_thread.run_sync(_check_token, factory, token) != daemon_id:
@@ -165,6 +171,11 @@ async def _deny(websocket: WebSocket, status: int, detail: str) -> None:
         await websocket.send_denial_response(
             JSONResponse({"detail": detail}, status_code=status, headers=headers)
         )
+    elif status == 429:
+        # Without the extension, a refusal before accepting is always a 403, which
+        # stops the daemon: accept, then close with "try again later" instead.
+        await websocket.accept()
+        await websocket.close(code=CLOSE_TRY_AGAIN_LATER)
     else:
         # Closing before accepting answers the handshake with 403.
         await websocket.close(code=CLOSE_POLICY_VIOLATION)

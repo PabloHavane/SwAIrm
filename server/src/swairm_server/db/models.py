@@ -91,10 +91,36 @@ class Operator(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     display_name: Mapped[str] = mapped_column(Text)
     email: Mapped[str] = mapped_column(Text)
+    # Argon2id hash of the password (docs/authentication.md); never the password itself.
+    password_hash: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        CheckConstraint("password_hash LIKE '$argon2id$%'", name="password_hash_argon2id"),
+    )
 
 
 Index("uq_operator_email_lower", func.lower(Operator.email), unique=True)
+
+
+class OperatorSession(Base):
+    """A signed-in browser or API client; only the hash of its token is stored."""
+
+    __tablename__ = "operator_session"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    operator_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operator.id"))
+    operator_name: Mapped[str] = mapped_column(Text)
+    token_hash: Mapped[str] = mapped_column(Text, unique=True)
+    created_at: Mapped[datetime] = _created_at()
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint(f"token_hash ~ '{SHA256_HEX}'", name="token_hash_format"),
+        CheckConstraint("expires_at > created_at", name="expires_after_creation"),
+    )
 
 
 class Daemon(Base):

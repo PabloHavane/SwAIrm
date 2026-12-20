@@ -76,3 +76,13 @@ def test_migration_history_is_linear() -> None:
 
     assert len(script.get_heads()) == 1
     assert script.get_base() == "0001"
+
+
+def test_session_token_and_password_are_kept_as_hashes_only() -> None:
+    sessions = Base.metadata.tables["operator_session"]
+    operator = Base.metadata.tables["operator"]
+
+    assert "token" not in sessions.columns
+    assert sessions.columns["token_hash"].unique
+    assert "password" not in operator.columns
+    assert not operator.columns["password_hash"].nullable

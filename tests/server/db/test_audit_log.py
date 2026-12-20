@@ -159,9 +159,11 @@ def test_application_role_privileges(session: Session) -> None:
             )
         }
         # audit_event: INSERT is granted on columns (all but id), not on the table.
-        expected = (
-            {"SELECT"} if table == "audit_event" else {"SELECT", "INSERT", "UPDATE", "DELETE"}
-        )
+        # operator_session: UPDATE is granted on last_seen_at and revoked_at only.
+        expected = {
+            "audit_event": {"SELECT"},
+            "operator_session": {"SELECT", "INSERT"},
+        }.get(table, {"SELECT", "INSERT", "UPDATE", "DELETE"})
         assert rights == expected, table
 
 

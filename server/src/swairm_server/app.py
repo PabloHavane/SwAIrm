@@ -8,15 +8,17 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+def create_app(database_url: str | None = None, settings: AuthSettings | None = None) -> FastAPI:
     """Build the server application.
 
     At startup the server connects with ``database_url``, else SWAIRM_DATABASE_URL,
     and refuses to start without one, or if its database role has more rights than
-    it needs (docs/database-roles.md).
+    it needs (docs/database-roles.md). Authentication settings come from ``settings``,
+    else from the environment (docs/authentication.md); an invalid value stops the server.
 
     The interactive API docs and the OpenAPI schema are disabled: they are not needed
     to run the server, and every exposed route widens the attack surface.
@@ -40,6 +42,11 @@ def create_app(database_url: str | None = None) -> FastAPI:
     app = FastAPI(
         title="SwAIrm", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
+
+    auth_settings = settings or AuthSettings.from_env()
+    limiters = Limiters.from_settings(auth_settings)
+    install_protections(app, limiters)
+    app.include_router(build_router(auth_settings, limiters))
 
     @app.get("/health")
     def health() -> dict[str, str]:

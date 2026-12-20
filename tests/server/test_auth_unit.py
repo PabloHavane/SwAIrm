@@ -1,13 +1,18 @@
 """Authentication building blocks that need no database."""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 from fastapi.testclient import TestClient
 
+from swairm_server import passwords
 from swairm_server.app import create_app
-from swairm_server.auth import AuthSettings, csrf_token, normalize_email, token_hash
+from swairm_server.auth import AuthSettings, client_key, csrf_token, normalize_email, token_hash
 from swairm_server.passwords import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
+    HashingBusy,
     hash_password,
     needs_rehash,
     verify_password,
@@ -109,3 +114,49 @@ def test_closed_registration_route_does_not_exist() -> None:
     )
 
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("host", "key"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:aaaa::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2:bbbb::9", "2001:db8:1:2::/64"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+        ("testclient", "testclient"),
+    ],
+)
+def test_ipv6_clients_are_limited_per_64_block(host: str, key: str) -> None:
+    assert client_key(host) == key
+
+
+def test_limiter_is_safe_under_concurrent_hits() -> None:
+    limiter = SlidingWindowLimiter(limit=50, window_seconds=60)
+
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        allowed = sum(pool.map(lambda _: limiter.hit("account"), range(500)))
+
+    assert allowed == 50
+
+
+def test_hashing_is_refused_when_every_slot_is_busy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("swairm_server.passwords._SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr("swairm_server.passwords.HASH_WAIT_SECONDS", 0.01)
+    passwords._SLOTS.acquire()
+
+    with pytest.raises(HashingBusy):
+        hash_password(GOOD)
+    with pytest.raises(HashingBusy):
+        verify_password(None, GOOD)
+
+
+def test_an_untrusted_proxy_is_reported_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("swairm_server.auth._warned_untrusted_proxy", False)
+    client = TestClient(create_app(settings=AuthSettings()))
+
+    for _ in range(2):
+        client.get("/health", headers={"X-Forwarded-For": "198.51.100.4"})
+
+    assert len([r for r in caplog.records if "FORWARDED_ALLOW_IPS" in r.getMessage()]) == 1

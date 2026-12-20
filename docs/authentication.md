@@ -37,6 +37,7 @@ Rules:
 - After a successful sign-in, a hash made with older parameters is replaced.
 - The database refuses an `operator.password_hash` that is not an Argon2id hash. A password stored in plain text by mistake is therefore impossible.
 - A sign-in with an unknown email still verifies the password against a dummy hash. Both cases take the same time.
+- Each hash takes 64 MiB, so at most 4 hashes run at once, whatever the number of clients. A request that waits more than 2 seconds for a free slot gets 503 with `Retry-After: 5`. This bounds memory even against clients that dodge the address-based limits.
 
 ## Sessions
 
@@ -69,11 +70,14 @@ Two independent controls:
 |---|---|---|
 | Every request | 300 per minute | Client address |
 | Sign-in and registration attempts | 10 per minute | Client address |
-| Failed sign-ins | 10 per 15 minutes, then sign-in is refused, even with the right password | Account email |
+| Sign-in attempts without success | 10 per 15 minutes, then sign-in is refused, even with the right password | Account email |
 
-Over a limit, the answer is 429 with a generic message. The counters live in the server process: the alpha runs a single worker. Memory stays bounded, because each limiter tracks at most 100,000 keys and drops the least recently used.
+- Over a limit, the answer is 429 with a generic message.
+- An IPv6 client is counted by its /64 block, the block a single host usually gets. An IPv4 client is counted by its address.
+- A sign-in attempt is counted before the password is checked, so simultaneous guesses cannot go past the limit. A successful sign-in clears the account's count.
+- The counters live in the server process, since the alpha runs a single worker. They are thread-safe. Memory stays bounded: each limiter tracks at most 100,000 keys and drops the least recently used.
 
-Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. See [TLS](tls.md).
+Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. The server then logs a warning once. See [TLS](tls.md).
 
 ## Errors and enumeration
 
@@ -99,3 +103,5 @@ Failed sign-ins for unknown emails are not recorded. The audit log is append-onl
 - No multi-factor authentication and no password reset in alpha. An administrator can create a new account.
 - The per-account limit lets someone who knows an email block its sign-in for 15 minutes. This is the price of slowing password guessing.
 - An invitation-only registration mode is not available yet.
+- Open registration does not verify email addresses: someone can register an address that is not theirs. Email verification must come before anything is sent to, or granted by, an email address (such as invitations).
+- Many clients spread over many addresses can still use up the hashing slots and slow sign-ins for everyone, but cannot exhaust memory.

@@ -13,6 +13,8 @@ See docs/authentication.md. In short:
 
 import hashlib
 import hmac
+import ipaddress
+import logging
 import os
 import secrets
 import uuid
@@ -25,12 +27,14 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from swairm_server.audit import record_event
 from swairm_server.db.models import Operator, OperatorSession
 from swairm_server.passwords import (
     MAX_PASSWORD_LENGTH,
+    HashingBusy,
     hash_password,
     needs_rehash,
     verify_password,
@@ -98,10 +102,48 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+_log = logging.getLogger(__name__)
+
+
+def client_key(host: str) -> str:
+    """The rate-limit key of a client address: IPv6 by /64, the block a host gets."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
 def _client(request: Request) -> str:
     # Behind a reverse proxy, uvicorn sets this from X-Forwarded-For when the proxy
     # is listed in FORWARDED_ALLOW_IPS (docs/tls.md).
-    return request.client.host if request.client else "unknown"
+    return client_key(request.client.host if request.client else "unknown")
+
+
+_warned_untrusted_proxy = False
+
+
+def _warn_if_proxy_untrusted(request: Request) -> None:
+    """Warn once when forwarded headers come from a proxy the server does not trust.
+
+    A trusted proxy's client address is taken from X-Forwarded-For, so it appears
+    in it; if it does not, every client shares the proxy's address and limits.
+    """
+    global _warned_untrusted_proxy
+    forwarded = request.headers.get("X-Forwarded-For")
+    if _warned_untrusted_proxy or not forwarded or request.client is None:
+        return
+    if request.client.host not in (part.strip() for part in forwarded.split(",")):
+        _warned_untrusted_proxy = True
+        _log.warning(
+            "Forwarded headers from %s, which FORWARDED_ALLOW_IPS does not trust: every"
+            " client shares its rate limits (docs/tls.md).",
+            request.client.host,
+        )
 
 
 def _too_many() -> JSONResponse:
@@ -115,6 +157,7 @@ def install_protections(app: FastAPI, limiters: Limiters) -> None:
     async def protect(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
+        _warn_if_proxy_untrusted(request)
         if not limiters.requests.hit(_client(request)):
             return _too_many()
         if request.method not in SAFE_METHODS:
@@ -123,6 +166,14 @@ def install_protections(app: FastAPI, limiters: Limiters) -> None:
             if site is not None and site not in ("same-origin", "none"):
                 return JSONResponse({"detail": "Cross-site request refused."}, status_code=403)
         return await call_next(request)
+
+    @app.exception_handler(HashingBusy)
+    async def busy(request: Request, error: HashingBusy) -> JSONResponse:
+        return JSONResponse(
+            {"detail": "The server is busy. Try again later."},
+            status_code=503,
+            headers={"Retry-After": "5"},
+        )
 
 
 # --- Database and session dependencies -------------------------------------------
@@ -230,8 +281,12 @@ def create_operator(db: Session, email: str, display_name: str, password: str) -
     if taken is not None:
         return None
     operator = Operator(email=email, display_name=display_name.strip(), password_hash=password_hash)
-    db.add(operator)
-    db.flush()
+    try:
+        # A savepoint: a concurrent registration of the same email loses cleanly.
+        with db.begin_nested():
+            db.add(operator)
+    except IntegrityError:
+        return None
     return operator
 
 
@@ -268,13 +323,14 @@ def build_router(settings: AuthSettings, limiters: Limiters) -> APIRouter:
     ) -> SessionInfo | JSONResponse:
         _check_auth_rate(request, limiters)
         email = normalize_email(body.email)
-        if limiters.failed_logins.blocked(email):
+        # Counted before verifying, atomically: concurrent guesses cannot exceed the
+        # limit. A successful sign-in clears the count.
+        if not limiters.failed_logins.hit(email):
             raise HTTPException(status_code=429, detail="Too many requests. Try again later.")
         operator = db.scalar(select(Operator).where(func.lower(Operator.email) == email))
         # Verified even for an unknown email: both cases take the same time.
         valid = verify_password(operator.password_hash if operator else None, body.password)
         if operator is None or not valid:
-            limiters.failed_logins.hit(email)
             if operator is not None:
                 record_event(
                     db,

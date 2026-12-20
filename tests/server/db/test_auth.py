@@ -1,21 +1,26 @@
 """Operator accounts and sessions, end to end against the development database."""
 
 import io
+import threading
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from alembic import command
+from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, make_url, pool, select, text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from swairm_server import operators
+from swairm_server import operators, passwords
 from swairm_server.app import create_app
-from swairm_server.auth import CSRF_HEADER, SESSION_COOKIE, AuthSettings
+from swairm_server.auth import CSRF_HEADER, SESSION_COOKIE, AuthSettings, create_operator
 from swairm_server.db.models import AuditEvent, Operator, OperatorSession
 from swairm_server.db.setup import SERVER_ROLE, alembic_config, setup_database
+from swairm_server.passwords import needs_rehash
 
 pytestmark = pytest.mark.db
 
@@ -256,3 +261,52 @@ def test_session_timestamps_are_consistent(client: TestClient, engine: Engine) -
 
     assert row.expires_at - row.created_at == timedelta(hours=12)
     assert row.last_seen_at <= datetime.now(UTC)
+
+
+def test_an_outdated_hash_is_upgraded_at_sign_in(client: TestClient, engine: Engine) -> None:
+    _register(client)
+    weak = PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1).hash(GOOD)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE operator SET password_hash = :h"), {"h": weak})
+
+    assert _login(client) == 200
+    with Session(engine) as db:
+        upgraded = db.scalars(select(Operator.password_hash)).one()
+    assert upgraded != weak
+    assert not needs_rehash(upgraded)
+
+
+def test_a_concurrent_registration_of_the_same_email_loses_cleanly(
+    server_url: str, engine: Engine
+) -> None:
+    """The first transaction holds the email; the second must not fail with an error."""
+    app_engine = create_engine(server_url, poolclass=pool.NullPool)
+    try:
+        with Session(app_engine) as first, first.begin():
+            assert create_operator(first, EMAIL, "Ada", GOOD) is not None
+            with ThreadPoolExecutor(max_workers=1) as executor:
+
+                def second() -> object:
+                    with Session(app_engine) as db, db.begin():
+                        return create_operator(db, EMAIL, "Ada", GOOD)
+
+                # Blocks on the unique index until the first transaction commits.
+                outcome = executor.submit(second)
+                time.sleep(0.5)
+                first.commit()
+                assert outcome.result(timeout=30) is None
+    finally:
+        app_engine.dispose()
+    with Session(engine) as db:
+        assert len(db.scalars(select(Operator)).all()) == 1
+
+
+def test_busy_hashing_answers_503(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("swairm_server.passwords._SLOTS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr("swairm_server.passwords.HASH_WAIT_SECONDS", 0.01)
+    passwords._SLOTS.acquire()
+
+    response = client.post("/api/auth/login", json={"email": EMAIL, "password": GOOD})
+
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"

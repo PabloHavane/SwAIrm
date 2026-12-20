@@ -42,6 +42,7 @@ services:
       SWAIRM_REQUIRE_DB: "1"
     volumes:
       - ./pyproject.toml:/app/pyproject.toml:ro
+      - ./alembic.ini:/app/alembic.ini:ro
       - ./server:/app/server:ro
       - ./shared:/app/shared:ro
       - ./daemon:/app/daemon:ro

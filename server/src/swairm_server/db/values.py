@@ -1,0 +1,48 @@
+"""Allowed values of the enumerated columns (docs/data-model.md, Values).
+
+Stored as text with a CHECK constraint (ADR 0009). Keep these tuples, the
+migrations and docs/data-model.md in step: a test compares them.
+"""
+
+from typing import Final
+
+MEMBERSHIP_ROLES: Final = ("owner", "maintainer", "developer", "observer")
+AGENT_ROLES: Final = ("director", "manager", "worker")
+AGENT_STATUSES: Final = ("online", "offline", "paused", "stopped")
+PROJECT_STATUSES: Final = ("active", "standby", "archived")
+WORKSPACE_TYPES: Final = ("git",)
+TASK_STATUSES: Final = (
+    "created",
+    "ready",
+    "assigned",
+    "in_progress",
+    "in_review",
+    "awaiting_approval",
+    "done",
+    "failed",
+    "cancelled",
+)
+MESSAGE_CHANNELS: Final = ("logbook", "team", "direct")
+APPROVAL_KINDS: Final = ("plan", "reorganization", "merge_main", "sensitive_action")
+APPROVAL_DECISIONS: Final = ("pending", "approved", "rejected")
+# Sensitive-action rules a deliverable can match (docs/security.md, ADR 0006).
+SENSITIVE_RULES: Final = (
+    "S1",
+    "S2",
+    "S3",
+    "S4",
+    "S5",
+    "S6",
+    "S7",
+    "S8",
+    "S9",
+    "large_diff",
+    "flag",
+)
+AUDIT_ACTOR_TYPES: Final = ("operator", "agent", "system")
+
+
+def sql_in(column: str, values: tuple[str, ...]) -> str:
+    """CHECK clause restricting ``column`` to ``values`` (fixed literals only)."""
+    quoted = ", ".join(f"'{value}'" for value in values)
+    return f"{column} IN ({quoted})"

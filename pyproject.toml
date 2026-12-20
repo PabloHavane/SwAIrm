@@ -32,7 +32,7 @@ select = [
 python_version = "3.14"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["server/src", "daemon/src", "shared/src", "tests"]
+files = ["server/src", "daemon/src", "shared/src", "migrations", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

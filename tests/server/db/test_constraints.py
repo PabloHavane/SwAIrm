@@ -1,5 +1,6 @@
 """Integrity rules the database enforces behind the server (docs/data-model.md)."""
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,7 +49,10 @@ def add_operator(session: Session, name: str) -> tuple[Operator, Daemon]:
     session.add(operator)
     session.flush()
     daemon = Daemon(
-        operator_id=operator.id, operator_name=name, name="laptop", token_hash=f"hash-{name}"
+        operator_id=operator.id,
+        operator_name=name,
+        name="laptop",
+        token_hash=hashlib.sha256(name.encode()).hexdigest(),
     )
     session.add(daemon)
     session.flush()

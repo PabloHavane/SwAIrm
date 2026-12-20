@@ -70,6 +70,7 @@ DEFAULT_APPROVAL_TIMEOUT = "24 hours"
 # Large-diff thresholds: a project may lower them, never raise them in the alpha.
 MAX_LARGE_DIFF_LINES = 1000
 MAX_LARGE_DIFF_DELETED_FILES = 20
+SHA256_HEX = "^[0-9a-f]{64}$"
 
 
 class Base(DeclarativeBase):
@@ -463,7 +464,11 @@ class WakeRequest(Base):
 
 
 class AuditEvent(Base):
-    """The audit log. Append-only enforcement and hash chaining come with #18."""
+    """The audit log: append-only and hash-chained (docs/audit-log.md).
+
+    Write it only through ``swairm_server.audit.record_event``. The database refuses
+    updates, deletes and truncation (migration 0002).
+    """
 
     __tablename__ = "audit_event"
 
@@ -478,9 +483,23 @@ class AuditEvent(Base):
     target: Mapped[str | None] = mapped_column(Text)
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created_at()
+    # Hash of the previous entry; empty for the first entry only.
     previous_hash: Mapped[str | None] = mapped_column(Text)
+    # SHA-256 of this entry's canonical serialization, previous_hash included.
+    hash: Mapped[str] = mapped_column(Text)
 
     __table_args__ = (
         CheckConstraint(sql_in("actor_type", AUDIT_ACTOR_TYPES), name="actor_type"),
         CheckConstraint("(actor_type = 'system') = (actor_id IS NULL)", name="actor_id_set"),
+        CheckConstraint(f"hash ~ '{SHA256_HEX}'", name="hash_format"),
+        CheckConstraint(f"previous_hash ~ '{SHA256_HEX}'", name="previous_hash_format"),
+        # The chain cannot fork: each entry has at most one successor.
+        UniqueConstraint("previous_hash"),
+        # Only one first entry.
+        Index(
+            "uq_audit_event_one_first_entry",
+            text("(previous_hash IS NULL)"),
+            unique=True,
+            postgresql_where=text("previous_hash IS NULL"),
+        ),
     )

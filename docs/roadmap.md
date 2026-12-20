@@ -45,6 +45,7 @@ Starts only after gate 1. Planned scope:
 - Audit log witnesses: each daemon keeps the head hash regularly published by the server, so a full rewrite by the instance administrator is detected ([Security model](security.md#audit-log-integrity)).
 - Scope rules (`scope_rule`): authorized targets, time windows, attached authorization, enforced locally by the daemon.
 - A mediator role to settle conflicts between owners.
+- Invitation-only registration, with email verification ([ADR 0010](decisions/0010-operator-authentication.md)).
 - Several server workers with a shared message bus.
 - Clarify agent providers' terms for subscription use.
 - Re-evaluate Rust for the daemon only (a single binary is simpler to install), not for the server.

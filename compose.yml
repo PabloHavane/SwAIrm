@@ -59,6 +59,10 @@ services:
       context: .
       dockerfile: server/Dockerfile
     environment:
+      # closed (default): accounts are created with swairm-operator; open: anyone may register.
+      SWAIRM_REGISTRATION: ${SWAIRM_REGISTRATION:-closed}
+      # Addresses whose X-Forwarded-For is trusted: your TLS reverse proxy (docs/tls.md).
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
       SWAIRM_DATABASE_URL: postgresql+psycopg://swairm_server:${SWAIRM_SERVER_DB_PASSWORD:?Set SWAIRM_SERVER_DB_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-swairm}
     depends_on:
       migrate:

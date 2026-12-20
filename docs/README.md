@@ -10,6 +10,8 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Data model](data-model.md): tables, relations and values.
 - [Governance](governance.md): human and agent roles, approvals, the director.
 - [Security model](security.md): threats, operator control, isolation, sensitive actions, audit log.
+- [Authentication](authentication.md): operator accounts, sessions, CSRF protection, rate limiting (`swairm-operator create`).
+- [TLS](tls.md): serving an instance over HTTPS behind a reverse proxy.
 - [Database roles](database-roles.md): the server's least-privilege login role, `swairm-db setup` and the startup check.
 - [Audit log](audit-log.md): how events are written, hashed, protected and verified (`swairm-audit verify`).
 - [Roadmap](roadmap.md): phases, gate 1 criteria, beta and later scope.

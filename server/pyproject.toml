@@ -6,6 +6,7 @@ requires-python = ">=3.14"
 license = "AGPL-3.0-only"
 dependencies = [
     "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
     "fastapi>=0.168.1",
     "psycopg[binary]>=3.3.10",
     "sqlalchemy>=2.1.10",
@@ -15,6 +16,7 @@ dependencies = [
 [project.scripts]
 swairm-audit = "swairm_server.audit:main"
 swairm-db = "swairm_server.db.setup:main"
+swairm-operator = "swairm_server.operators:main"
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14"]

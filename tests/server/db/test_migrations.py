@@ -13,6 +13,7 @@ pytestmark = pytest.mark.db
 
 TABLES = {
     "operator",
+    "operator_session",
     "daemon",
     "agent",
     "project",

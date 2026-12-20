@@ -1,0 +1,75 @@
+"""``swairm-operator create``: create an operator account from the command line.
+
+With registration closed (the default), this is how the instance administrator
+creates accounts (docs/authentication.md). The password is read from the
+terminal, or from the first line of standard input, never from the command line,
+where other users of the machine could see it.
+"""
+
+import argparse
+import getpass
+import os
+import sys
+from collections.abc import Sequence
+
+from sqlalchemy import create_engine, pool
+from sqlalchemy.orm import Session
+
+from swairm_server.audit import record_event
+from swairm_server.auth import MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, create_operator
+
+
+def _read_password() -> str:
+    if sys.stdin.isatty():
+        password = getpass.getpass("Password: ")
+        if getpass.getpass("Password again: ") != password:
+            raise ValueError("The passwords differ.")
+        return password
+    return sys.stdin.readline().rstrip("\n")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="swairm-operator")
+    commands = parser.add_subparsers(dest="command", required=True)
+    create = commands.add_parser("create", help="create an operator account")
+    create.add_argument("--email", required=True)
+    create.add_argument("--name", required=True, help="display name")
+    args = parser.parse_args(argv)
+
+    url = os.environ.get("SWAIRM_DATABASE_URL")
+    if not url:
+        print("Set SWAIRM_DATABASE_URL.", file=sys.stderr)
+        return 2
+    email, name = args.email.strip(), args.name.strip()
+    if "@" not in email or len(email) > MAX_EMAIL_LENGTH or not 0 < len(name) <= MAX_NAME_LENGTH:
+        print("Invalid email or display name.", file=sys.stderr)
+        return 2
+    try:
+        password = _read_password()
+        engine = create_engine(url, poolclass=pool.NullPool)
+        try:
+            with Session(engine) as db, db.begin():
+                operator = create_operator(db, email, name, password)
+                if operator is None:
+                    print("An operator with this email already exists.", file=sys.stderr)
+                    return 1
+                created = operator.display_name
+                record_event(
+                    db,
+                    actor_type="system",
+                    actor_id=None,
+                    actor_name="swairm-operator",
+                    action="operator.created",
+                    target=f"operator:{operator.id}",
+                )
+        finally:
+            engine.dispose()
+    except ValueError as error:
+        print(error, file=sys.stderr)
+        return 2
+    print(f"Operator {created} created.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -89,7 +89,7 @@ Renamed files are checked under both paths, and paths are compared case-insensit
 
 - The daemon opens **outbound connections only**: no port to open on the operator's machine. The agent reaches it through a local socket restricted to the operator's user.
 - Daemon tokens are **revocable** and stored **hashed** on the server, never in plain text.
-- **TLS everywhere** and **rate limiting** on every entry point.
+- **TLS everywhere** and **rate limiting** on every entry point ([TLS](tls.md), [Authentication](authentication.md#rate-limiting)).
 - **No secret travels** between operators or through the server.
 - Every input from an agent, a daemon, the web or a forge is **validated against a schema**.
 - **One forge identity per instance**, whose credential stays on the server, with least privilege (no permission on CI workflows). Daemons hold no forge credential: they send Git bundles, which the server checks and pushes ([ADR 0003](decisions/0003-agents-git-identity.md)).

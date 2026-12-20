@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public roadmap with gate 1 criteria; `docs/` is now the in-repo reference instead of the private scoping document.
 - Repository skeleton: uv workspace (server, daemon, shared), Docker Compose with PostgreSQL and health checks, CI (lint, types, tests, Compose), Dependabot security updates.
 - Alpha data model: tables, values and integrity rules, with the initial Alembic migration and ADR 0009 (SQLAlchemy ORM, psycopg 3, UUIDv7 keys, text enums with CHECK).
+- Operator accounts and authentication: Argon2id password hashes, server-side sessions in a `__Host-` cookie, CSRF token and Fetch Metadata checks, rate limiting per client and per account, generic errors, audit events; registration closed by default (`SWAIRM_REGISTRATION`), accounts created with `swairm-operator create`. TLS deployment guide.
 - Server database connection under `swairm_server`, a least-privilege role set by `swairm-db setup` (the `migrate` Compose service) and checked by the server at startup; new required `SWAIRM_SERVER_DB_PASSWORD` setting.
 - Audit log: append-only `audit_event` (triggers refuse updates, deletes and truncation; `swairm_app` role limited to read and insert), SHA-256 hash chain over a documented canonical serialization, a single writer (`record_event`) and a verification command (`swairm-audit verify`).
 - Disposable test stack (`compose.test.yml`) that runs the database tests against a throwaway PostgreSQL, locally and in CI.

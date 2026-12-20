@@ -39,8 +39,12 @@ class World:
     worker: ProjectAgent
 
 
+# Any Argon2id-shaped value: the database checks the prefix only.
+PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA"  # noqa: S105 (not a real hash)
+
+
 def add_operator(session: Session, name: str) -> tuple[Operator, Daemon]:
-    operator = Operator(display_name=name, email=f"{name}@example.org")
+    operator = Operator(display_name=name, email=f"{name}@example.org", password_hash=PASSWORD_HASH)
     session.add(operator)
     session.flush()
     daemon = Daemon(
@@ -265,7 +269,10 @@ def test_daemon_token_hash_is_unique(session: Session, world: World) -> None:
 
 def test_operator_email_is_unique_ignoring_case(session: Session, world: World) -> None:
     assert rejected(
-        session, lambda: session.add(Operator(display_name="x", email="ADA@example.org"))
+        session,
+        lambda: session.add(
+            Operator(display_name="x", email="ADA@example.org", password_hash=PASSWORD_HASH)
+        ),
     )
 
 

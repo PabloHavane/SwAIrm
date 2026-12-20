@@ -7,6 +7,7 @@ The server stores the project's shared state in PostgreSQL: who takes part, whic
 | Table | Purpose | Phase |
 |---|---|---|
 | `operator` | A registered operator (a human user) | Alpha |
+| `operator_session` | A signed-in session of an operator | Alpha |
 | `daemon` | An operator's connected machine | Alpha |
 | `agent` | An agent attached by an operator | Alpha |
 | `project` | A shared goal and its settings | Alpha |
@@ -26,7 +27,8 @@ Entities (rectangles) carry only their own attributes, identifier underlined; as
 
 ```mermaid
 flowchart LR
-    OPERATOR["<b>OPERATOR</b><br/><u>id</u><br/>display_name<br/>email<br/>created_at"]
+    OPERATOR["<b>OPERATOR</b><br/><u>id</u><br/>display_name<br/>email<br/>password_hash<br/>created_at"]
+    OPERATOR_SESSION["<b>OPERATOR_SESSION</b><br/><u>id</u><br/>token_hash<br/>created_at<br/>last_seen_at<br/>expires_at<br/>revoked_at"]
     DAEMON["<b>DAEMON</b><br/><u>id</u><br/>name<br/>token_hash<br/>created_at<br/>last_seen_at<br/>revoked_at"]
     AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
     PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
@@ -37,6 +39,7 @@ flowchart LR
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
     AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash<br/>hash"]
 
+    signs_in([signs in])
     runs([runs])
     owns([owns])
     serves([serves])
@@ -62,6 +65,7 @@ flowchart LR
     decides([decides])
     records([records])
 
+    OPERATOR ---|"0,n"| signs_in ---|"1,1"| OPERATOR_SESSION
     OPERATOR ---|"0,n"| runs ---|"1,1"| DAEMON
     OPERATOR ---|"0,n"| owns ---|"1,1"| AGENT
     DAEMON ---|"0,n"| serves ---|"1,1"| AGENT
@@ -94,6 +98,7 @@ Associations and their cardinalities:
 
 | Association | Entity A (card.) | Entity B (card.) | Attributes |
 |---|---|---|---|
+| signs in | OPERATOR (0,n) | OPERATOR_SESSION (1,1) | |
 | runs | OPERATOR (0,n) | DAEMON (1,1) | |
 | owns | OPERATOR (0,n) | AGENT (1,1) | |
 | serves | DAEMON (0,n) | AGENT (1,1) | |
@@ -128,7 +133,8 @@ Associations and their cardinalities:
 
 Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` columns are deliberate copies.
 
-- operator (**id**, display_name, email, created_at)
+- operator (**id**, display_name, email, password_hash, created_at)
+- operator_session (**id**, #operator_id, operator_name, token_hash, created_at, last_seen_at, expires_at, revoked_at)
 - daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at)
 - agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
 - project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
@@ -209,6 +215,7 @@ Decisions and escalations are steps, not task statuses.
 
 ## Security-relevant columns
 
+- `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](authentication.md).
 - `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is unique. `revoked_at` revokes it.
 - `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).
 - `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).

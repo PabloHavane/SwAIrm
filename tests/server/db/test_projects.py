@@ -212,9 +212,17 @@ def test_only_the_lead_owner_designates_the_interim(api: Api, engine: Engine) ->
     response = api.call(ada, "PUT", url, {"project_agent_id": maintainer_agent})
     assert response.status_code == 200
     assert response.json()["interim_id"] == maintainer_agent
+    demote = f"/api/projects/{project}/members/{bob.id}"
+    assert api.call(ada, "PATCH", demote, {"role": "developer"}).status_code == 409
+    assert api.call(ada, "PATCH", demote, {"role": "owner"}).status_code == 200
     cleared = api.call(ada, "PUT", url, {"project_agent_id": None})
     assert cleared.json()["interim_id"] is None
-    assert _actions(engine)[-2:] == ["project.interim_set", "project.interim_set"]
+    assert _actions(engine)[-3:] == [
+        "project.interim_set",
+        "member.role_changed",
+        "project.interim_set",
+    ]
+    assert api.call(ada, "PATCH", demote, {"role": "developer"}).status_code == 200
 
 
 def test_the_lead_owner_stays_an_owner_and_a_member(api: Api) -> None:

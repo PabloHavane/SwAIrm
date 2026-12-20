@@ -187,6 +187,21 @@ def _member(db: Session, project_id: uuid.UUID, operator_id: uuid.UUID) -> Membe
     return member
 
 
+def _is_interim_of(db: Session, project: Project, operator_id: uuid.UUID) -> bool:
+    """Whether the project's interim director is an agent of this operator.
+
+    Read by a fresh statement, after the member's row is locked, so that a designation
+    committed meanwhile is seen.
+    """
+    owner = db.scalar(
+        select(Agent.operator_id)
+        .join(ProjectAgent, ProjectAgent.agent_id == Agent.id)
+        .join(Project, Project.interim_id == ProjectAgent.id)
+        .where(Project.id == project.id)
+    )
+    return owner == operator_id
+
+
 # --- Routes --------------------------------------------------------------------------
 
 
@@ -292,11 +307,16 @@ def build_router() -> APIRouter:
         access: CanChangeRoles,
         db: Db,
     ) -> MemberInfo:
-        """The lead owner always stays an owner."""
+        """The lead owner always stays an owner; the interim's operator stays eligible."""
         if operator_id == access.project.lead_owner_id and body.role != "owner":
             raise HTTPException(status_code=409, detail="The lead owner stays an owner.")
         member = _member(db, access.project.id, operator_id)
         previous = member.role
+        if body.role not in INTERIM_ROLES and _is_interim_of(db, access.project, operator_id):
+            # The interim must stay an Owner's or Maintainer's agent (governance).
+            raise HTTPException(
+                status_code=409, detail="This member's agent is the interim: designate another."
+            )
         if previous != body.role:
             member.role = body.role
             _audit(
@@ -363,6 +383,8 @@ def build_router() -> APIRouter:
                     ProjectAgent.id == body.project_agent_id,
                     ProjectAgent.project_id == project.id,
                 )
+                # Locked, so that a concurrent role change waits for this designation.
+                .with_for_update(of=Membership)
             ).first()
             if row is None:
                 raise HTTPException(status_code=404, detail="No such agent in this project.")

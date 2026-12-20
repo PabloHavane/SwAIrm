@@ -41,11 +41,18 @@ X-CSRF-Token: <the session's CSRF token>
   - Unknown email: 404.
   - Already a member: 409.
   - Invitation-only registration, which invites people without an account, is planned for the beta ([Roadmap](roadmap.md)).
-- **Changing a role**: owners only. The lead owner always stays an owner (409 otherwise), so a project always has one.
+- **Changing a role**: owners only. Any owner may change another owner's role, except the lead owner's: the lead owner always stays an owner (409 otherwise), so a project always has one. Settling conflicts between owners is the mediator's role, planned for the beta ([Governance](governance.md)).
+  - A member whose agent is the interim director cannot be demoted below maintainer (409): designate another interim first.
 - **Removing**: owners only. The server refuses (409):
   - to remove the lead owner;
   - to remove a member whose agent takes part in the project (withdraw it first);
   - to remove a member who has records in the project, such as a decided approval.
+
+## Not yet implemented
+
+- Deleting a project: no route deletes anything yet.
+- Editing the goal and the project settings: later alpha issues.
+- `workspace_ref` is stored as given. It must be checked against the forge settings before the server ever uses it.
 
 ## Interim director
 

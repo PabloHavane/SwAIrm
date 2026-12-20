@@ -100,9 +100,17 @@ def test_removed_entry_is_detected() -> None:
     events = chain(5)
     del events[2]
 
-    reasons = {problem.reason for problem in verify_chain(events)}
-    assert "previous_hash does not match" in reasons
-    assert "entries missing after 2" in reasons
+    assert [(p.entry_id, p.reason) for p in verify_chain(events)] == [
+        (4, "previous_hash does not match")
+    ]
+
+
+def test_gaps_in_ids_alone_are_not_problems() -> None:
+    """A rolled-back insert uses up its id: only the links matter."""
+    events = chain(3)
+    events[2].id = 10
+
+    assert verify_chain(events) == []
 
 
 def test_removed_first_entry_is_detected() -> None:

@@ -91,6 +91,25 @@ def entry_hash(event: AuditEvent) -> str:
     ).hexdigest()
 
 
+def _check_json(value: object, depth: int = 0) -> None:
+    """Refuse values whose stored form could differ from what was hashed."""
+    if depth > 32:
+        raise ValueError("details nested too deeply")
+    if value is None or isinstance(value, (str, bool, int)):
+        return
+    if isinstance(value, list):
+        for item in value:
+            _check_json(item, depth + 1)
+        return
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError("details keys must be strings")
+            _check_json(item, depth + 1)
+        return
+    raise ValueError(f"details may not hold {type(value).__name__} values")
+
+
 def record_event(
     session: Session,
     *,
@@ -105,15 +124,16 @@ def record_event(
     """Append one event to the audit log, in the caller's transaction.
 
     Call it in the same transaction as the state change it records, so that both
-    are committed or neither is. ``details`` must hold JSON values only (no floats
-    that are NaN or infinite); agent-supplied text in it stays untrusted data.
+    are committed or neither is. ``details`` holds strings, integers, booleans,
+    null, lists and string-keyed objects only: no floats, whose text form may
+    change in the database and break the hash. Agent-supplied text in it stays
+    untrusted data.
     """
     if actor_type not in AUDIT_ACTOR_TYPES:
         raise ValueError(f"unknown actor_type: {actor_type!r}")
     if (actor_type == "system") != (actor_id is None):
         raise ValueError("actor_id is required, except for the system")
-    # Normalize details as the database will return them, so the hash verifies later.
-    stored_details = None if details is None else json.loads(json.dumps(details, allow_nan=False))
+    _check_json(details)
 
     session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CHAIN_LOCK_KEY})
     previous_hash = session.scalar(select(AuditEvent.hash).order_by(AuditEvent.id.desc()).limit(1))
@@ -126,7 +146,7 @@ def record_event(
         actor_name=actor_name,
         action=action,
         target=target,
-        details=stored_details,
+        details=details,
         created_at=created_at,
         previous_hash=previous_hash,
     )
@@ -140,7 +160,7 @@ def verify_chain(events: Iterable[AuditEvent]) -> list[ChainProblem]:
     """Check entries given in id order; return every problem found (empty: chain intact).
 
     Detects a modified entry (its hash no longer matches), a removed or inserted
-    entry (a broken link or a gap in ids) and a wrong first entry. It cannot detect
+    entry (a broken link) and a removed first entry. It cannot detect
     the removal of the latest entries, nor a full rewrite with recomputed hashes:
     witnesses address those in the beta (docs/audit-log.md).
     """
@@ -153,10 +173,9 @@ def verify_chain(events: Iterable[AuditEvent]) -> list[ChainProblem]:
             if event.previous_hash is not None:
                 problems.append(ChainProblem(event.id, "first entry has a previous hash"))
         else:
+            # Ids may have gaps (a rolled-back insert uses up its id): only links count.
             if event.previous_hash != previous.hash:
                 problems.append(ChainProblem(event.id, "previous_hash does not match"))
-            if event.id != previous.id + 1:
-                problems.append(ChainProblem(event.id, f"entries missing after {previous.id}"))
         previous = event
     return problems
 

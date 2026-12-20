@@ -1,6 +1,7 @@
 """The audit log in the database: append-only, chained, verifiable."""
 
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, text
@@ -23,7 +24,7 @@ def record(session: Session, count: int) -> list[AuditEvent]:
             actor_name="Ada",
             action="test.action",
             target=f"thing/{number}",
-            details={"number": number, "ratio": 0.5, "nested": {"z": [1, "two"], "a": None}},
+            details={"number": number, "big": 10**30, "nested": {"z": [1, "two", True], "a": None}},
         )
         for number in range(count)
     ]
@@ -83,26 +84,84 @@ def test_application_role_can_append(session: Session) -> None:
     assert verify_database(session) == []
 
 
-def test_chain_cannot_fork(session: Session) -> None:
-    first = record(session, 1)[0]
+INSERT = (
+    "INSERT INTO audit_event (actor_type, actor_name, action, previous_hash, hash)"
+    " VALUES ('system', 's', 'raw', :previous, :hash)"
+)
+
+
+@pytest.mark.parametrize("role", [None, "swairm_app"])
+def test_an_entry_must_extend_the_latest_one(session: Session, role: str | None) -> None:
+    first, second = record(session, 2)
+    session.commit()
+    if role:
+        session.execute(text(f"SET LOCAL ROLE {role}"))
+
+    cases: list[tuple[str, dict[str, Any]]] = [
+        (INSERT, {"previous": first.hash, "hash": "1" * 64}),  # fork from an older entry
+        (INSERT, {"previous": None, "hash": "2" * 64}),  # a second first entry
+        (  # an explicit id before the latest entry
+            "INSERT INTO audit_event (id, actor_type, actor_name, action, previous_hash, hash)"
+            " OVERRIDING SYSTEM VALUE VALUES (:id, 'system', 's', 'raw', :previous, :hash)",
+            {"id": first.id, "previous": second.hash, "hash": "3" * 64},
+        ),
+    ]
+    for statement, values in cases:
+        savepoint = session.begin_nested()
+        with pytest.raises(DBAPIError, match=r"extend the latest|no previous hash|duplicate"):
+            session.execute(text(statement), values)
+        savepoint.rollback()
+    session.rollback()
+
+    assert verify_database(session) == []
+
+
+def test_a_rolled_back_event_leaves_the_chain_valid(session: Session) -> None:
+    record(session, 2)
+    session.commit()
+    record(session, 1)
+    session.rollback()  # its id is used up
+    record(session, 1)
     session.commit()
 
-    with pytest.raises(DBAPIError):
-        session.execute(
-            text(
-                "INSERT INTO audit_event (actor_type, actor_name, action, previous_hash, hash)"
-                " VALUES ('system', 's', 'fork', :previous, :hash)"
-            ),
-            {"previous": first.hash, "hash": "1" * 64},
+    assert verify_database(session) == []
+
+
+def test_floats_in_details_are_refused(session: Session) -> None:
+    with pytest.raises(ValueError, match="float"):
+        record_event(
+            session,
+            actor_type="system",
+            actor_id=None,
+            actor_name="server",
+            action="a",
+            details={"ratio": 1e20},
         )
-        session.execute(
-            text(
-                "INSERT INTO audit_event (actor_type, actor_name, action, previous_hash, hash)"
-                " VALUES ('system', 's', 'fork', :previous, :hash)"
-            ),
-            {"previous": first.hash, "hash": "2" * 64},
+
+
+def test_application_role_privileges(session: Session) -> None:
+    """swairm_app reads and appends audit events only; it has normal rights elsewhere."""
+    tables = session.scalars(
+        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+    ).all()
+
+    for table in tables:
+        if table == "alembic_version":
+            continue
+        rights = {
+            right
+            for right in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE")
+            if session.scalar(
+                text("SELECT has_table_privilege('swairm_app', :table, :right)"),
+                {"table": f"public.{table}", "right": right},
+            )
+        }
+        expected = (
+            {"SELECT", "INSERT"}
+            if table == "audit_event"
+            else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
-    session.rollback()
+        assert rights == expected, table
 
 
 def test_tampering_by_the_administrator_is_detected(session: Session) -> None:

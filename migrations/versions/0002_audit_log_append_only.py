@@ -6,7 +6,10 @@ Create Date: 2026-12-20
 
 - audit_event gains `hash`; both hashes must be lowercase SHA-256 hex; the chain
   cannot fork (unique previous_hash) and has a single first entry.
-- Triggers refuse UPDATE, DELETE and TRUNCATE on audit_event, whoever runs them.
+- Triggers refuse UPDATE, DELETE and TRUNCATE on audit_event, whoever runs them,
+  and refuse an INSERT that does not extend the latest entry.
+- `hash` is added NOT NULL without a default: this works because nothing wrote
+  audit events before this revision (record_event comes with it).
 - The `swairm_app` group role is what the server's login role belongs to: it may
   read and insert audit events, never change them. See docs/audit-log.md.
 """
@@ -65,6 +68,35 @@ def upgrade() -> None:
         "CREATE TRIGGER audit_event_no_truncate BEFORE TRUNCATE ON audit_event"
         " FOR EACH STATEMENT EXECUTE FUNCTION audit_event_append_only()"
     )
+    # A new entry must come after the latest one and link to it.
+    op.execute(
+        """
+        CREATE FUNCTION audit_event_extends_chain() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        DECLARE
+            last_id bigint;
+            last_hash text;
+        BEGIN
+            SELECT id, hash INTO last_id, last_hash
+                FROM audit_event ORDER BY id DESC LIMIT 1;
+            IF last_id IS NULL THEN
+                IF NEW.previous_hash IS NOT NULL THEN
+                    RAISE EXCEPTION 'audit_event: the first entry has no previous hash'
+                        USING ERRCODE = 'check_violation';
+                END IF;
+            ELSIF NEW.id <= last_id OR NEW.previous_hash IS DISTINCT FROM last_hash THEN
+                RAISE EXCEPTION 'audit_event: an entry must extend the latest one'
+                    USING ERRCODE = 'check_violation';
+            END IF;
+            RETURN NEW;
+        END
+        $$
+        """
+    )
+    op.execute(
+        "CREATE TRIGGER audit_event_extends_chain BEFORE INSERT ON audit_event"
+        " FOR EACH ROW EXECUTE FUNCTION audit_event_extends_chain()"
+    )
 
     # Least privilege for the server: a group role, granted to its login role at deployment.
     op.execute(
@@ -89,9 +121,27 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {APP_ROLE}")
-    op.execute(f"REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM {APP_ROLE}")
-    op.execute(f"DROP ROLE IF EXISTS {APP_ROLE}")
+    # The role is cluster-wide: revoke what this database granted, and drop the
+    # role only when nothing else in the cluster still depends on it.
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'swairm_app') THEN
+                REVOKE ALL ON ALL TABLES IN SCHEMA public FROM swairm_app;
+                REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM swairm_app;
+                BEGIN
+                    DROP ROLE swairm_app;
+                EXCEPTION WHEN dependent_objects_still_exist THEN
+                    RAISE NOTICE 'role swairm_app kept: still used elsewhere in the cluster';
+                END;
+            END IF;
+        END
+        $$
+        """
+    )
+    op.execute("DROP TRIGGER audit_event_extends_chain ON audit_event")
+    op.execute("DROP FUNCTION audit_event_extends_chain()")
     op.execute("DROP TRIGGER audit_event_no_truncate ON audit_event")
     op.execute("DROP TRIGGER audit_event_no_update_delete ON audit_event")
     op.execute("DROP FUNCTION audit_event_append_only()")

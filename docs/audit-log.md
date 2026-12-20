@@ -11,8 +11,8 @@ from swairm_server.audit import record_event
 
 record_event(
     session,
-    actor_type="operator",          # operator, agent or system
-    actor_id=operator.id,           # empty for the system only
+    actor_type="operator",  # operator, agent or system
+    actor_id=operator.id,  # empty for the system only
     actor_name=operator.display_name,
     action="project.create",
     target=f"project/{project.id}",
@@ -22,7 +22,7 @@ record_event(
 ```
 
 - Call it in the **same transaction** as the change it records: both are committed, or neither is.
-- `details` holds JSON values only (objects, arrays, strings, numbers, booleans, null). Text that comes from an agent stays untrusted data.
+- `details` holds strings, integers, booleans, null, lists and objects with string keys. Floats are refused: their text form may change once stored as JSONB, which would break the hash. Text that comes from an agent stays untrusted data.
 - Writers are serialized with a PostgreSQL advisory lock taken for the transaction, so each entry chains on the latest one.
 
 ## Hash and canonical serialization
@@ -39,12 +39,12 @@ Each entry stores `previous_hash`, the hash of the entry before it (empty for th
 | `actor_name` | text |
 | `actor_type` | `operator`, `agent` or `system` |
 | `created_at` | UTC timestamp, ISO 8601 with microseconds, e.g. `2026-12-20T12:00:00.123456+00:00` |
-| `details` | JSON value, or `null` |
+| `details` | JSON object, array, string, integer, boolean, or `null` |
 | `previous_hash` | hex string, or `null` |
 | `project_id` | lowercase UUID string, or `null` |
 | `target` | text, or `null` |
 
-The database `id` is not hashed: the order of entries comes from the `previous_hash` links. The ids still matter to verification, because a gap shows a missing entry.
+The database `id` is not hashed: the order of entries comes from the `previous_hash` links. Ids may have gaps, because a rolled-back insert uses up its id; verification relies on the links only.
 
 Example input, for an operator creating a project:
 
@@ -58,7 +58,7 @@ Migration `0002` adds several layers:
 
 - **Triggers** refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_event`, whoever runs them, the table owner included.
 - **Least privilege**: the `swairm_app` group role may only `SELECT` and `INSERT` audit events. The server's login role must be a member of `swairm_app` and must not own the tables. The owner role runs the migrations only.
-- **Chain constraints**: `hash` and `previous_hash` must be SHA-256 hex. A `previous_hash` appears at most once, so the chain cannot fork, and only one entry may have none.
+- **Chain constraints**: `hash` and `previous_hash` must be SHA-256 hex. A trigger refuses an entry that does not come after the latest one or does not link to it. A `previous_hash` appears at most once, so the chain cannot fork, and only one entry may have none.
 
 Every new table needs its grants to `swairm_app` in its own migration (see [migrations/README.md](../migrations/README.md)).
 
@@ -71,8 +71,7 @@ SWAIRM_DATABASE_URL=postgresql+psycopg://user:password@host:5432/swairm swairm-a
 `python -m swairm_server.audit verify` does the same. The command reads every entry in id order and reports:
 
 - an entry whose content no longer matches its `hash`;
-- an entry whose `previous_hash` is not the hash of the entry before it;
-- a gap in ids (a removed entry);
+- an entry whose `previous_hash` is not the hash of the entry before it (an entry was removed or inserted);
 - a first entry that has a `previous_hash` (the start of the log was removed).
 
 It prints `Audit log verified: N entries, chain intact.` and exits with status 0, or lists the problems and exits with status 1. A missing `SWAIRM_DATABASE_URL` exits with status 2.

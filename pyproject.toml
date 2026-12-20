@@ -37,6 +37,9 @@ files = ["server/src", "daemon/src", "shared/src", "tests"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]
+markers = [
+    "db: needs a PostgreSQL database (run through compose.test.yml, see docs/development.md)",
+]
 
 [dependency-groups]
 dev = [

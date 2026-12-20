@@ -1,0 +1,63 @@
+# Disposable test stack: a throwaway PostgreSQL and a test runner, nothing else.
+# Run it with exactly:
+#   docker compose -f compose.test.yml run --rm --build test
+#   docker compose -f compose.test.yml down --volumes
+# See docs/development.md (Database tests). The database lives in memory, is never
+# published, and sits on an internal network with no Internet access. Its password
+# is a fixed development value: this stack holds no real data.
+# Keep it locked down: no privileged mode, no host network, no extra mounts.
+# Only the source directories are mounted, read-only (no .env, .git or .claude).
+
+services:
+  db:
+    image: postgres:18.7-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
+    user: postgres
+    environment:
+      POSTGRES_DB: swairm_test
+      POSTGRES_USER: swairm
+      POSTGRES_PASSWORD: swairm-test-only
+    tmpfs:
+      - /var/lib/postgresql
+    networks:
+      - test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swairm -d swairm_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  test:
+    build:
+      context: .
+      dockerfile: tests/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SWAIRM_TEST_DATABASE_URL: postgresql+psycopg://swairm:swairm-test-only@db:5432/swairm_test
+      SWAIRM_REQUIRE_DB: "1"
+    volumes:
+      - ./pyproject.toml:/app/pyproject.toml:ro
+      - ./server:/app/server:ro
+      - ./shared:/app/shared:ro
+      - ./daemon:/app/daemon:ro
+      - ./migrations:/app/migrations:ro
+      - ./tests:/app/tests:ro
+    command: ["python", "-m", "pytest", "-p", "no:cacheprovider", "-m", "db", "tests/server/db"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - test
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  test:
+    internal: true

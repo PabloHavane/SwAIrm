@@ -6,4 +6,4 @@ Alembic migrations for the server database, one file per revision in `versions/`
 - What they build: [docs/data-model.md](../docs/data-model.md).
 - Conventions: [ADR 0009](../docs/decisions/0009-data-access-and-schema-conventions.md).
 
-- Every new table grants its privileges to the `swairm_app` role in the same migration (by default `SELECT, INSERT, UPDATE, DELETE`; less when the table needs less). `audit_event` only gets `SELECT, INSERT` ([docs/audit-log.md](../docs/audit-log.md)).
+- Every new table grants its privileges to the `swairm_app` role in the same migration (by default `SELECT, INSERT, UPDATE, DELETE`; less when the table needs less). `audit_event` only gets `SELECT`, and `INSERT` on every column but `id` ([docs/audit-log.md](../docs/audit-log.md)).

@@ -52,7 +52,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE FUNCTION audit_event_append_only() RETURNS trigger
-        LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+        LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
         BEGIN
             RAISE EXCEPTION 'audit_event is append-only: % refused', TG_OP
                 USING ERRCODE = 'insufficient_privilege';
@@ -72,7 +72,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE FUNCTION audit_event_extends_chain() RETURNS trigger
-        LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+        LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
         DECLARE
             last_id bigint;
             last_hash text;

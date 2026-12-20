@@ -1,6 +1,6 @@
 # Daemon registration and tokens
 
-An operator registers each machine that runs their daemon and gets a token for it. The token is shown once, and the server keeps only its hash. The daemon presents the token when it connects (issue #22). Revoking a daemon is immediate and final: its token stops working, and its live connections are closed.
+An operator registers each machine that runs their daemon and gets a token for it. The token is shown once, and the server keeps only its hash. The daemon presents the token when it connects ([Daemon connection and protocol](daemon-protocol.md)). Revoking a daemon is immediate and final: its token stops working, and its live connections are closed.
 
 ## Registering a daemon
 
@@ -42,7 +42,7 @@ Revocation is final. A database trigger refuses to change `revoked_at` once it i
 
 ## For the connection layer
 
-A connection authenticated just before a revocation must not survive it. The connection layer therefore registers each connection in `LiveConnections` first, then checks again, in a new transaction, that the daemon is not revoked. It also commits the `last_seen_at` update made by `authenticate_daemon`.
+A connection authenticated just before a revocation must not survive it. The connection layer therefore registers each connection in `LiveConnections` first, then checks again, in a new transaction, that the daemon is not revoked. It also commits the `last_seen_at` update made by `authenticate_daemon`. Each heartbeat checks the token again ([Daemon connection and protocol](daemon-protocol.md#connecting)).
 
 ## Database rights
 

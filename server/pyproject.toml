@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.168.1",
     "psycopg[binary]>=3.3.10",
     "sqlalchemy>=2.1.10",
+    "swairm-shared",
     "uvicorn>=0.58.0",
     "websockets>=17.4",
 ]
@@ -23,3 +24,6 @@ swairm-operator = "swairm_server.operators:main"
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14"]
 build-backend = "uv_build"
+
+[tool.uv.sources]
+swairm-shared = { workspace = true }

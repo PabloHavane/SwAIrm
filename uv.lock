@@ -927,6 +927,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "psycopg", extra = ["binary"] },
     { name = "sqlalchemy" },
+    { name = "swairm-shared" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -939,6 +940,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "sqlalchemy", specifier = ">=2.1.10" },
+    { name = "swairm-shared", editable = "shared" },
     { name = "uvicorn", specifier = ">=0.58.0" },
     { name = "websockets", specifier = ">=17.4" },
 ]

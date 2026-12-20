@@ -1,4 +1,4 @@
-"""The read-only guard keeps the reviewer, security-reviewer and product-owner sub-agents
+"""The read-only guard keeps the reviewer and security-reviewer sub-agents
 from running anything but read commands. It fails closed.
 """
 
@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / ".claude" / "hooks" / "reviewer-guard.sh"
-READ_ONLY_AGENTS = ("reviewer", "security-reviewer", "product-owner")
+READ_ONLY_AGENTS = ("reviewer", "security-reviewer")
 
 
 def run_guard(payload: str) -> int:

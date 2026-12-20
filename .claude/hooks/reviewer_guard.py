@@ -1,4 +1,4 @@
-"""PreToolUse guard of the read-only sub-agents: reviewer, security-reviewer, product-owner.
+"""PreToolUse guard of the read-only sub-agents: reviewer and security-reviewer.
 
 Their prompts say they are read-only, but they have Bash, and some `gh` commands run
 outside the sandbox with the owner's token. A prompt-injected diff could make one of them

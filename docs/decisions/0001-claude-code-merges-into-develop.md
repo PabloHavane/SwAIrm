@@ -6,7 +6,7 @@ Until the platform runs, SwAIrm is developed with Claude Code. The scoping docum
 
 ## Decision
 
-Claude Code squash-merges its own pull requests into `develop` once the quality gate in `CLAUDE.md` is passed: CI or local checks, tests, documentation, `reviewer` and `product-owner` sub-agents. Merging `develop` into `main` stays a human action (Owner or Maintainer), through a merge commit.
+Claude Code squash-merges its own pull requests into `develop` once the quality gate in `CLAUDE.md` is passed: CI or local checks, tests, documentation, `reviewer` sub-agent (which also checks the acceptance criteria since #70, replacing the former `product-owner`), and the `security-reviewer` when required. Merging `develop` into `main` stays a human action (Owner or Maintainer), through a merge commit.
 
 ## Consequences
 

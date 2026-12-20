@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# PreToolUse hook of the read-only sub-agents (reviewer, security-reviewer, product-owner):
+# PreToolUse hook of the read-only sub-agents (reviewer, security-reviewer):
 # runs reviewer_guard.py. Fails closed: any error (missing Python, crash) blocks the call
 # with exit code 2, since Claude Code treats other non-zero codes as non-blocking.
 python3 -I "$(dirname "${BASH_SOURCE[0]}")/reviewer_guard.py"

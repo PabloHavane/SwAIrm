@@ -108,7 +108,9 @@ def test_an_entry_must_extend_the_latest_one(session: Session, role: str | None)
     ]
     for statement, values in cases:
         savepoint = session.begin_nested()
-        with pytest.raises(DBAPIError, match=r"extend the latest|no previous hash|duplicate"):
+        with pytest.raises(
+            DBAPIError, match=r"extend the latest|no previous hash|duplicate|permission denied"
+        ):
             session.execute(text(statement), values)
         savepoint.rollback()
     session.rollback()
@@ -156,10 +158,9 @@ def test_application_role_privileges(session: Session) -> None:
                 {"table": f"public.{table}", "right": right},
             )
         }
+        # audit_event: INSERT is granted on columns (all but id), not on the table.
         expected = (
-            {"SELECT", "INSERT"}
-            if table == "audit_event"
-            else {"SELECT", "INSERT", "UPDATE", "DELETE"}
+            {"SELECT"} if table == "audit_event" else {"SELECT", "INSERT", "UPDATE", "DELETE"}
         )
         assert rights == expected, table
 
@@ -224,3 +225,33 @@ def test_verify_command_needs_a_database(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.delenv("SWAIRM_DATABASE_URL", raising=False)
 
     assert audit.main(["verify"]) == 2
+
+
+def test_application_role_cannot_choose_entry_ids(session: Session) -> None:
+    last = record(session, 1)[0]
+    session.commit()
+    session.execute(text("SET LOCAL ROLE swairm_app"))
+
+    with pytest.raises(DBAPIError, match="permission denied"):
+        session.execute(
+            text(
+                "INSERT INTO audit_event (id, actor_type, actor_name, action, previous_hash, hash)"
+                " OVERRIDING SYSTEM VALUE VALUES (:id, 'system', 's', 'raw', :previous, :hash)"
+            ),
+            {"id": last.id + 1000, "previous": last.hash, "hash": "4" * 64},
+        )
+    session.rollback()
+
+
+def test_chain_check_ignores_a_shadowing_temporary_table(session: Session) -> None:
+    record(session, 2)
+    session.commit()
+    session.execute(text("SET LOCAL ROLE swairm_app"))
+    session.execute(text("CREATE TEMPORARY TABLE audit_event (id bigint, hash text)"))
+
+    with pytest.raises(DBAPIError, match="extend the latest"):
+        session.execute(
+            text(INSERT.replace("INTO audit_event", "INTO public.audit_event")),
+            {"previous": None, "hash": "5" * 64},
+        )
+    session.rollback()

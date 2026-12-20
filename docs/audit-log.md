@@ -56,8 +56,8 @@ Example input, for an operator creating a project:
 
 Migration `0002` adds several layers:
 
-- **Triggers** refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_event`, whoever runs them, the table owner included.
-- **Least privilege**: the `swairm_app` group role may only `SELECT` and `INSERT` audit events. The server's login role must be a member of `swairm_app` and must not own the tables. The owner role runs the migrations only.
+- **Triggers** refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_event`, whoever runs them, the table owner included. The trigger functions use a fixed `search_path` and qualified table names.
+- **Least privilege**: the `swairm_app` group role may only read audit events and insert them, on every column but `id`: the sequence alone numbers entries. The server's login role must be a member of `swairm_app` and must not own the tables. The owner role runs the migrations only.
 - **Chain constraints**: `hash` and `previous_hash` must be SHA-256 hex. A trigger refuses an entry that does not come after the latest one or does not link to it. A `previous_hash` appears at most once, so the chain cannot fork, and only one entry may have none.
 
 Every new table needs its grants to `swairm_app` in its own migration (see [migrations/README.md](../migrations/README.md)).

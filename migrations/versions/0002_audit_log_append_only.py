@@ -52,7 +52,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE FUNCTION audit_event_append_only() RETURNS trigger
-        LANGUAGE plpgsql AS $$
+        LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
         BEGIN
             RAISE EXCEPTION 'audit_event is append-only: % refused', TG_OP
                 USING ERRCODE = 'insufficient_privilege';
@@ -72,13 +72,13 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE FUNCTION audit_event_extends_chain() RETURNS trigger
-        LANGUAGE plpgsql AS $$
+        LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
         DECLARE
             last_id bigint;
             last_hash text;
         BEGIN
             SELECT id, hash INTO last_id, last_hash
-                FROM audit_event ORDER BY id DESC LIMIT 1;
+                FROM public.audit_event ORDER BY id DESC LIMIT 1;
             IF last_id IS NULL THEN
                 IF NEW.previous_hash IS NOT NULL THEN
                     RAISE EXCEPTION 'audit_event: the first entry has no previous hash'
@@ -116,7 +116,12 @@ def upgrade() -> None:
         " project_agent, task, task_dependency, message, approval, wake_request"
         f" TO {APP_ROLE}"
     )
-    op.execute(f"GRANT SELECT, INSERT ON audit_event TO {APP_ROLE}")
+    # INSERT on every column but id: the sequence alone numbers the entries.
+    op.execute(
+        "GRANT INSERT (project_id, actor_type, actor_id, actor_name, action, target, details,"
+        f" created_at, previous_hash, hash) ON audit_event TO {APP_ROLE}"
+    )
+    op.execute(f"GRANT SELECT ON audit_event TO {APP_ROLE}")
     op.execute(f"GRANT USAGE ON SEQUENCE audit_event_id_seq TO {APP_ROLE}")
 
 

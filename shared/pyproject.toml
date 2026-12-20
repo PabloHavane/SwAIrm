@@ -4,7 +4,9 @@ version = "0.0.0"
 description = "SwAIrm protocol schemas and messages shared by the server and the daemon."
 requires-python = ">=3.14"
 license = "AGPL-3.0-only"
-dependencies = []
+dependencies = [
+    "pydantic>=2.14.4",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.9,<0.14"]

@@ -1,0 +1,246 @@
+"""The daemon's connection: handshake, heartbeat, validation and reconnection."""
+
+import ast
+import asyncio
+import socket
+import uuid
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import pytest
+from websockets.datastructures import Headers
+from websockets.exceptions import InvalidStatus, SecurityError
+from websockets.http11 import Response
+
+import swairm_daemon
+from swairm_daemon import link
+from swairm_daemon.config import Settings
+from swairm_daemon.link import Channel, Stopped, backoff, run, session
+from swairm_shared import protocol
+from swairm_shared.protocol import Pong, ProtocolError, Welcome
+
+pytestmark = pytest.mark.anyio
+TOKEN = "swd_x"  # noqa: S105 (not a real token)
+SETTINGS = Settings(url="wss://swairm.example.org/api/daemon/connect", token=TOKEN)
+WELCOME = protocol.encode(
+    Welcome(protocol=protocol.PROTOCOL_VERSION, daemon_id=uuid.uuid4(), heartbeat_seconds=20)
+)
+PONG = protocol.encode(Pong())
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+class Script:
+    """A fake connection that answers with scripted frames, then hangs."""
+
+    def __init__(self, *replies: str | bytes) -> None:
+        self.replies = list(replies)
+        self.sent: list[str] = []
+
+    async def send(self, message: str) -> None:
+        self.sent.append(message)
+
+    async def recv(self) -> str | bytes:
+        if self.replies:
+            return self.replies.pop(0)
+        await asyncio.sleep(3600)
+        raise AssertionError("unreachable")
+
+
+class Done(Exception):
+    pass
+
+
+def _stop_after(count: int, delays: list[float]) -> Callable[[float], Any]:
+    async def sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) >= count:
+            raise Done
+
+    return sleep
+
+
+async def test_a_session_says_hello_then_pings_every_heartbeat() -> None:
+    channel = Script(WELCOME, PONG, PONG)
+    delays: list[float] = []
+    welcomed: list[Welcome] = []
+
+    with pytest.raises(Done):
+        await session(channel, welcomed.append, _stop_after(2, delays))
+
+    assert [protocol.parse_daemon_message(m).type for m in channel.sent] == [
+        "hello",
+        "ping",
+        "ping",
+    ]
+    assert len(welcomed) == 1
+    assert delays == [20, 20]
+
+
+@pytest.mark.parametrize(
+    "replies",
+    [
+        ('{"type": "welcome"}',),
+        ('{"type": "run", "command": "x"}',),
+        (b"\x00",),
+        (PONG,),  # a pong before the welcome
+        (WELCOME, WELCOME),  # a welcome instead of a pong
+        (WELCOME, '{"type": "error", "code": "malformed_message"}'),
+    ],
+)
+async def test_unexpected_or_malformed_server_messages_end_the_session(
+    replies: tuple[str | bytes, ...],
+) -> None:
+    with pytest.raises(ProtocolError):
+        await session(Script(*replies), sleep=_stop_after(10, []))
+
+
+async def test_an_unsupported_protocol_stops_the_daemon() -> None:
+    with pytest.raises(Stopped, match="update"):
+        await session(Script('{"type": "error", "code": "unsupported_protocol"}'))
+
+
+async def test_a_silent_server_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(protocol, "HELLO_TIMEOUT_SECONDS", 0.01)
+    with pytest.raises(TimeoutError):
+        await session(Script())
+
+
+async def test_a_hostile_heartbeat_does_not_make_the_daemon_spin() -> None:
+    fast = protocol.encode(
+        Welcome(protocol=protocol.PROTOCOL_VERSION, daemon_id=uuid.uuid4(), heartbeat_seconds=1)
+    )
+    delays: list[float] = []
+    with pytest.raises(Done):
+        await session(Script(fast, PONG), sleep=_stop_after(1, delays))
+    assert delays == [link.MIN_HEARTBEAT_SECONDS]
+
+
+def test_backoff_grows_exponentially_and_is_capped() -> None:
+    assert [backoff(n, lambda: 1.0) for n in range(8)] == [1, 2, 4, 8, 16, 32, 60, 60]
+    assert backoff(100, lambda: 1.0) == 60
+    assert backoff(5, lambda: 0.0) == link.BACKOFF_BASE_SECONDS
+
+
+def _refused(status: int) -> InvalidStatus:
+    return InvalidStatus(Response(status, "", Headers()))
+
+
+def _connector(*failures: BaseException) -> Callable[[str, str], Any]:
+    remaining = list(failures)
+
+    @asynccontextmanager
+    async def connect(url: str, token: str) -> AsyncIterator[Channel]:
+        assert (url, token) == (SETTINGS.url, SETTINGS.token)
+        if remaining:
+            raise remaining.pop(0)
+        yield Script()
+
+    return connect
+
+
+async def test_lost_connections_are_retried_with_backoff() -> None:
+    delays: list[float] = []
+    connector = _connector(OSError(), _refused(503), _refused(429), TimeoutError())
+
+    with pytest.raises(Done):
+        await run(SETTINGS, connector, _stop_after(4, delays), rng=lambda: 1.0)
+
+    assert delays == [1, 2, 4, 8]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+async def test_a_refused_token_stops_the_daemon(status: int) -> None:
+    with pytest.raises(Stopped, match="revoked"):
+        await run(SETTINGS, _connector(_refused(status)), _stop_after(5, []))
+
+
+async def test_a_session_error_reconnects() -> None:
+    @asynccontextmanager
+    async def connect(url: str, token: str) -> AsyncIterator[Channel]:
+        yield Script('{"type": "nonsense"}')
+
+    delays: list[float] = []
+    with pytest.raises(Done):
+        await run(SETTINGS, connect, _stop_after(2, delays), rng=lambda: 1.0)
+    assert delays == [1, 2]
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_redirects_are_refused(status: int) -> None:
+    """The token goes to the configured server only, never where a redirect points."""
+    channel = link.open_channel(SETTINGS.url, SETTINGS.token)
+    redirect = InvalidStatus(Response(status, "", Headers({"Location": "wss://elsewhere/"})))
+
+    refused = channel.process_redirect(redirect)  # type: ignore[attr-defined]
+
+    assert isinstance(refused, SecurityError)
+
+
+def test_other_handshake_errors_are_kept() -> None:
+    channel = link.open_channel(SETTINGS.url, SETTINGS.token)
+    error = _refused(503)
+
+    assert channel.process_redirect(error) is error  # type: ignore[attr-defined]
+
+
+# --- The daemon opens no listening port ------------------------------------------------
+
+
+async def test_the_daemon_only_connects_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the real client against an unreachable server: it connects, never listens."""
+    listened: list[object] = []
+    connected: list[object] = []
+    real_connect = socket.socket.connect
+
+    def listen(self: socket.socket, *args: object) -> None:
+        listened.append(args)
+        raise AssertionError("the daemon must not listen")
+
+    def connect(self: socket.socket, address: Any) -> None:
+        connected.append(address)
+        real_connect(self, address)
+
+    async def create_server(*args: object, **kwargs: object) -> None:
+        listened.append(args)
+        raise AssertionError("the daemon must not serve")
+
+    monkeypatch.setattr(socket.socket, "listen", listen)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(asyncio.BaseEventLoop, "create_server", create_server)
+    settings = Settings(url="wss://127.0.0.1:9/api/daemon/connect", token=TOKEN)
+
+    with pytest.raises(Done):
+        await run(settings, link.open_channel, _stop_after(2, []))
+
+    assert connected
+    assert not listened
+
+
+_SERVING_NAMES = {"listen", "bind", "create_server", "start_server", "serve", "start_unix_server"}
+
+
+def test_the_daemon_code_never_serves() -> None:
+    """A static check, in case a future path is not exercised by the test above."""
+    root = Path(swairm_daemon.__file__).parent
+    found = [
+        f"{path.name}:{getattr(node, 'lineno', 0)} {name}"
+        for path in root.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text()))
+        for name in [
+            node.attr
+            if isinstance(node, ast.Attribute)
+            else node.id
+            if isinstance(node, ast.Name)
+            else node.name
+            if isinstance(node, ast.alias)
+            else None
+        ]
+        if name in _SERVING_NAMES
+    ]
+    assert found == []

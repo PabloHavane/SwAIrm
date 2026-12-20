@@ -1,0 +1,142 @@
+"""The daemon's outbound connection to the server: handshake, heartbeat, reconnection.
+
+The daemon only ever connects out, over ``wss://``; it opens no listening port.
+Each connection says ``hello``, waits for ``welcome``, then sends a ``ping`` every
+heartbeat and expects a ``pong``. A lost or broken connection is retried with
+exponential backoff and jitter; a refused token or an unsupported protocol stops
+the daemon, since retrying cannot fix them (docs/daemon-protocol.md).
+"""
+
+import logging
+import random
+import time
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from importlib.metadata import version
+from typing import Final, Protocol
+
+import anyio
+from websockets.asyncio.client import connect
+from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
+
+from swairm_daemon.config import Settings
+from swairm_shared import protocol
+from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, Welcome
+
+VERSION: Final = version("swairm-daemon")
+BACKOFF_BASE_SECONDS: Final = 1.0
+BACKOFF_MAX_SECONDS: Final = 60.0
+# A connection that lasted this long resets the backoff.
+STABLE_SECONDS: Final = 60.0
+# A hostile or broken server must not make the daemon ping in a tight loop.
+MIN_HEARTBEAT_SECONDS: Final = 5
+
+_log = logging.getLogger(__name__)
+
+
+class Channel(Protocol):
+    """The part of a WebSocket connection the daemon uses."""
+
+    async def send(self, message: str) -> None: ...
+
+    async def recv(self) -> str | bytes: ...
+
+
+Connector = Callable[[str, str], AbstractAsyncContextManager[Channel]]
+
+
+class Stopped(Exception):
+    """An error that retrying cannot fix: the daemon stops."""
+
+
+class _connect_without_redirects(connect):
+    """The daemon sends its token to the configured server only: redirects are refused."""
+
+    def process_redirect(self, exc: Exception) -> Exception | str:
+        if isinstance(exc, InvalidStatus) and 300 <= exc.response.status_code < 400:
+            return SecurityError("The server answered with a redirect, which the daemon refuses.")
+        return exc
+
+
+def open_channel(url: str, token: str) -> AbstractAsyncContextManager[Channel]:
+    """A WebSocket connection to the server, authenticated by the daemon token."""
+    return _connect_without_redirects(
+        url,
+        additional_headers={"Authorization": f"Bearer {token}"},
+        user_agent_header=f"swairm-daemon/{VERSION}",
+        max_size=protocol.MAX_MESSAGE_BYTES,
+        open_timeout=10,
+    )
+
+
+def backoff(attempt: int, rng: Callable[[], float] = random.random) -> float:
+    """Delay before retry number ``attempt``: exponential, capped, with full jitter."""
+    ceiling = min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * 2 ** min(attempt, 16))
+    return max(BACKOFF_BASE_SECONDS, ceiling * rng())
+
+
+async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | Error:
+    with anyio.fail_after(timeout):
+        frame = await channel.recv()
+    message = protocol.parse_server_message(frame)
+    if isinstance(message, Error):
+        if message.code == "unsupported_protocol":
+            raise Stopped("The server does not speak this daemon's protocol: update it.")
+        raise ProtocolError(f"The server refused a message: {message.code}.")
+    return message
+
+
+async def session(
+    channel: Channel,
+    on_welcome: Callable[[Welcome], None] = lambda _: None,
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+) -> None:
+    """Run one connection until it breaks; raises on any protocol violation."""
+    await channel.send(
+        protocol.encode(Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION))
+    )
+    welcome = await _receive(channel, protocol.HELLO_TIMEOUT_SECONDS)
+    if not isinstance(welcome, Welcome) or welcome.protocol != protocol.PROTOCOL_VERSION:
+        raise ProtocolError("Expected a welcome for this protocol version.")
+    on_welcome(welcome)
+    heartbeat = max(MIN_HEARTBEAT_SECONDS, welcome.heartbeat_seconds)
+    while True:
+        await channel.send(protocol.encode(Ping()))
+        if not isinstance(await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS), Pong):
+            raise ProtocolError("Expected a pong.")
+        await sleep(heartbeat)
+
+
+async def run(
+    settings: Settings,
+    connector: Connector = open_channel,
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    rng: Callable[[], float] = random.random,
+) -> None:
+    """Stay connected to the server; returns only by raising ``Stopped``."""
+    attempt = 0
+
+    def welcomed(welcome: Welcome) -> None:
+        _log.info("Connected to the server as daemon %s.", welcome.daemon_id)
+
+    while True:
+        started = time.monotonic()
+        try:
+            async with connector(settings.url, settings.token) as channel:
+                await session(channel, welcomed, sleep)
+        except InvalidStatus as error:
+            status = error.response.status_code
+            if status in (401, 403):
+                raise Stopped(
+                    f"The server refused the connection (HTTP {status}): the token is"
+                    " unknown or revoked. Register the daemon again."
+                ) from None
+            _log.warning("The server refused the connection (HTTP %d); retrying.", status)
+        except (OSError, TimeoutError, WebSocketException, ProtocolError) as error:
+            _log.warning("Connection lost (%s); retrying.", type(error).__name__)
+        if time.monotonic() - started >= STABLE_SECONDS:
+            attempt = 0
+        delay = backoff(attempt, rng)
+        attempt += 1
+        _log.info("Reconnecting in %.1f s.", delay)
+        await sleep(delay)

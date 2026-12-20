@@ -18,7 +18,7 @@ Why: the owner can disable triggers and rewrite any table. A compromised server 
 
 1. applies the migrations (`alembic upgrade head`);
 2. creates `swairm_server`, or updates it if it exists: login, no extra attributes, and the password from `SWAIRM_SERVER_DB_PASSWORD`;
-3. removes any membership other than `swairm_app`, then grants `swairm_app`.
+3. removes any membership other than `swairm_app`, then grants `swairm_app` without the admin option.
 
 ```sh
 SWAIRM_DATABASE_URL=postgresql+psycopg://owner:password@host:5432/swairm \
@@ -39,7 +39,9 @@ In Docker Compose, the `migrate` service runs `swairm-db setup` and exits. The s
 The server reads `SWAIRM_DATABASE_URL` and refuses to start without it. Before serving anything, it refuses to run if its role:
 
 - is a superuser, or may create roles or databases, replicate, or bypass row security;
-- is not a member of `swairm_app`;
+- is not a member of `swairm_app`, belongs to any other role, or may grant `swairm_app` (admin option); `swairm_app` itself must belong to no role;
+- holds privileges of its own on a table, a column or a function, rather than through `swairm_app`;
+- may create schemas in the database;
 - owns the database or the `public` schema, or may create objects in it;
 - owns a table, sequence or function in the `public` schema.
 

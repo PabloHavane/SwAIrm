@@ -93,6 +93,9 @@ def _set_server_role(connection: Connection, password: str) -> None:
         sql.SQL("REVOKE {} FROM {}").format(sql.Identifier(other), role) for other in others
     ]
     statements.append(sql.SQL("GRANT {} TO {}").format(sql.Identifier(APP_GROUP), role))
+    statements.append(
+        sql.SQL("REVOKE ADMIN OPTION FOR {} FROM {}").format(sql.Identifier(APP_GROUP), role)
+    )
     with driver.cursor() as cursor:
         for statement in statements:
             cursor.execute(statement)
@@ -107,6 +110,26 @@ _ROLE_CHECKS = (
     (
         f"is not a member of {APP_GROUP}",
         f"SELECT NOT pg_has_role(current_user, '{APP_GROUP}', 'USAGE')",
+    ),
+    (
+        f"belongs to a role other than {APP_GROUP}, or may grant it",
+        "SELECT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid"
+        " JOIN pg_roles u ON u.oid = m.member"
+        " WHERE (u.rolname = current_user AND (g.rolname <> 'swairm_app' OR m.admin_option))"
+        " OR u.rolname = 'swairm_app')",
+    ),
+    (
+        "holds privileges of its own on a table, a column or a function",
+        "SELECT EXISTS (SELECT 1 FROM pg_class c, aclexplode(c.relacl) a"
+        " WHERE a.grantee = current_user::regrole)"
+        " OR EXISTS (SELECT 1 FROM pg_attribute t, aclexplode(t.attacl) a"
+        " WHERE a.grantee = current_user::regrole)"
+        " OR EXISTS (SELECT 1 FROM pg_proc p, aclexplode(p.proacl) a"
+        " WHERE a.grantee = current_user::regrole)",
+    ),
+    (
+        "may create schemas in the database",
+        "SELECT has_database_privilege(current_database(), 'CREATE')",
     ),
     (
         "owns the database",

@@ -29,7 +29,10 @@ def set_up(database_url: str, engine: Engine) -> Iterator[str]:
     setup_database(database_url, PASSWORD)
     yield _server_url(database_url, PASSWORD)
     with engine.begin() as connection:
-        connection.execute(text(f"DROP ROLE IF EXISTS {SERVER_ROLE}"))
+        # Hand back what a test gave the role, so that it can be dropped.
+        connection.execute(text(f"REASSIGN OWNED BY {SERVER_ROLE} TO CURRENT_USER"))
+        connection.execute(text(f"DROP OWNED BY {SERVER_ROLE}"))
+        connection.execute(text(f"DROP ROLE {SERVER_ROLE}"))
     command.downgrade(alembic_config(database_url), "base")
 
 
@@ -72,6 +75,7 @@ def test_setup_again_resets_password_and_memberships(
 ) -> None:
     with engine.begin() as connection:
         connection.execute(text(f"GRANT pg_read_all_data TO {SERVER_ROLE}"))
+        connection.execute(text(f"GRANT swairm_app TO {SERVER_ROLE} WITH ADMIN OPTION"))
         connection.execute(text(f"ALTER ROLE {SERVER_ROLE} CREATEDB"))
     new_password = PASSWORD + "-rotated"
 
@@ -95,9 +99,21 @@ def test_the_owner_is_refused(set_up: str, database_url: str) -> None:
 @pytest.mark.parametrize(
     ("grant", "reason"),
     [
-        (f"ALTER ROLE {SERVER_ROLE} CREATEROLE", "superuser or may create"),
+        (f"ALTER ROLE {SERVER_ROLE} SUPERUSER", "superuser"),
+        (f"ALTER ROLE {SERVER_ROLE} CREATEROLE", "may create roles"),
+        (f"ALTER ROLE {SERVER_ROLE} CREATEDB", "may create roles, databases"),
+        (f"ALTER ROLE {SERVER_ROLE} REPLICATION", "replicate"),
+        (f"ALTER ROLE {SERVER_ROLE} BYPASSRLS", "superuser or may create"),
         (f"REVOKE swairm_app FROM {SERVER_ROLE}", "not a member of swairm_app"),
+        (f"GRANT pg_write_all_data TO {SERVER_ROLE}", "belongs to a role other"),
+        ("GRANT pg_read_all_data TO swairm_app", "belongs to a role other"),
+        (f"GRANT swairm_app TO {SERVER_ROLE} WITH ADMIN OPTION", "may grant it"),
+        (f"GRANT UPDATE ON audit_event TO {SERVER_ROLE}", "privileges of its own"),
+        (f"GRANT UPDATE (details) ON audit_event TO {SERVER_ROLE}", "privileges of its own"),
+        (f"GRANT CREATE ON DATABASE swairm_test TO {SERVER_ROLE}", "may create schemas"),
         (f"GRANT CREATE ON SCHEMA public TO {SERVER_ROLE}", "may create objects"),
+        (f"ALTER DATABASE swairm_test OWNER TO {SERVER_ROLE}", "owns the database"),
+        (f"ALTER SCHEMA public OWNER TO {SERVER_ROLE}", "owns the public schema"),
         (f"ALTER TABLE operator OWNER TO {SERVER_ROLE}", "owns a table"),
         (f"ALTER FUNCTION audit_event_append_only() OWNER TO {SERVER_ROLE}", "owns a table"),
     ],
@@ -111,10 +127,9 @@ def test_extra_rights_are_refused(
         with pytest.raises(UnsafeDatabaseRole, match=reason):
             _check(set_up, database_url)
     finally:
-        # Hand objects back so the teardown can drop the role.
         with engine.begin() as connection:
-            connection.execute(text(f"REASSIGN OWNED BY {SERVER_ROLE} TO CURRENT_USER"))
-            connection.execute(text(f"REVOKE CREATE ON SCHEMA public FROM {SERVER_ROLE}"))
+            connection.execute(text("REVOKE pg_read_all_data FROM swairm_app"))
+            connection.execute(text("ALTER SCHEMA public OWNER TO pg_database_owner"))
 
 
 def test_a_stale_schema_is_refused(set_up: str, database_url: str, engine: Engine) -> None:

@@ -67,6 +67,7 @@ To add a dependency: `uv add --package swairm-server <name>` (or `--dev` for a t
 cp .env.example .env      # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASSWORD
 docker compose up --build --wait
 curl http://127.0.0.1:8000/health
+docker compose exec server swairm-operator create --email you@example.org --name You
 docker compose down       # add --volumes to delete the database
 ```
 
@@ -74,7 +75,8 @@ docker compose down       # add --volumes to delete the database
 - The one-shot `migrate` service applies the migrations as the owner and sets the server's `swairm_server` role, then exits; the server starts after it and never gets the owner's password ([Database roles](database-roles.md)).
 - All containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the filesystems of the server and the migrate service are read-only.
 - PostgreSQL is reachable only on the internal Compose network. The server listens on `127.0.0.1:8000` only.
-- **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it; the installation guide will describe it.
+- **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it: see [TLS](tls.md).
+- Registration is closed by default: create accounts with `swairm-operator create` ([Authentication](authentication.md)).
 
 ## Continuous integration
 

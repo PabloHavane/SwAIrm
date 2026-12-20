@@ -157,3 +157,10 @@ def test_test_runner_image_runs_as_non_root_with_pinned_bases() -> None:
 
     assert users and users[-1].split(":")[0] not in ("root", "0")
     assert images and all(DIGEST.search(image) for image in images)
+
+
+def test_registration_is_closed_unless_the_operator_opens_it() -> None:
+    server = SERVICES["server"]["environment"]
+
+    assert server["SWAIRM_REGISTRATION"] == "${SWAIRM_REGISTRATION:-closed}"
+    assert server["FORWARDED_ALLOW_IPS"] == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"

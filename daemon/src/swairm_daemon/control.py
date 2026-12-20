@@ -84,27 +84,36 @@ class Outbox:
                 queue = self._urgent if report.event in URGENT_EVENTS else self._reports
                 queue.appendleft(report)
 
-    def take(self, limit: int | None = None) -> list[Report]:
-        """Up to ``limit`` reports, urgent ones first."""
+    def take(self, limit: int | None = None, refusal_limit: int | None = None) -> list[Report]:
+        """Up to ``limit`` reports, urgent ones first, and at most ``refusal_limit`` others."""
         with self._lock:
             taken: list[Report] = []
-            for queue in (self._urgent, self._reports):
-                while queue and (limit is None or len(taken) < limit):
-                    taken.append(queue.popleft())
+            while self._urgent and (limit is None or len(taken) < limit):
+                taken.append(self._urgent.popleft())
+            others = 0
+            while (
+                self._reports
+                and (limit is None or len(taken) < limit)
+                and (refusal_limit is None or others < refusal_limit)
+            ):
+                taken.append(self._reports.popleft())
+                others += 1
         return taken
 
     def __len__(self) -> int:
         with self._lock:
             return len(self._urgent) + len(self._reports)
 
-    async def wait(self, timeout: float) -> None:
-        """Return when a report arrives, or after ``timeout`` seconds."""
-        with self._lock:
-            if self._urgent or self._reports:
-                return
-            self._event = event = anyio.Event()
+    async def wait(self, timeout: float, urgent_only: bool = False) -> None:
+        """Return when a report (or, with ``urgent_only``, a command) is pending,
+        or after ``timeout`` seconds."""
         with anyio.move_on_after(timeout):
-            await event.wait()
+            while True:
+                with self._lock:
+                    if self._urgent or (self._reports and not urgent_only):
+                        return
+                    self._event = event = anyio.Event()
+                await event.wait()
 
 
 @dataclass

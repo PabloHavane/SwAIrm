@@ -87,7 +87,7 @@ The daemon sends each refusal and command to the server as a `report` message ([
 
 - **Order**: the operator's commands (`emergency_stop`, `withdrawn`, `paused`, `resumed`) and the tasks an emergency stop abandons go first. They are never dropped.
 - **Offline**: reports wait while the daemon is offline. At most 200 refusal reports are kept: past that, the oldest are dropped. All waiting reports leave at the next connection.
-- **Rate**: the daemon sends at most 15 reports a minute, below the server's limit of 20. A flood of refused tool calls therefore cannot get the connection closed, and it cannot delay an emergency stop either. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
+- **Rate**: the daemon sends at most 18 reports a minute, below the server's limit of 20, and at most 10 of them are refusals. A flood of refused tool calls therefore cannot get the connection closed. The rest of the budget stays free for the operator's commands, so an emergency stop leaves at once. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
 
 | Event | Reported when |
 |---|---|

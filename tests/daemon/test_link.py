@@ -106,11 +106,36 @@ async def test_reports_stay_below_the_servers_limit() -> None:
     channel = Script(WELCOME, PONG)
 
     with pytest.raises(Done):
-        await session(channel, outbox=outbox, clock=lambda: 0.0, sleep=_stop_after(1, []))
+        await session(channel, outbox=outbox, clock=lambda: 0.0, wait_urgent=_stop_after(1, []))
 
     sent = [protocol.parse_daemon_message(m).type for m in channel.sent]
-    assert sent.count("report") == link.REPORTS_PER_MINUTE
-    assert len(outbox) == 40 - link.REPORTS_PER_MINUTE
+    assert sent.count("report") == link.REFUSALS_PER_MINUTE
+    assert len(outbox) == 40 - link.REFUSALS_PER_MINUTE
+
+
+async def test_a_refusal_flood_does_not_delay_an_emergency_stop() -> None:
+    """Once refusals have spent their budget, a command still leaves at once."""
+    outbox = Outbox()
+    for _ in range(40):
+        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+    channel = Script(WELCOME, PONG, PONG)
+    waits: list[float] = []
+
+    async def stop_arrives(timeout: float) -> None:
+        waits.append(timeout)
+        if len(waits) == 1:
+            outbox.put(Report(event="emergency_stop"))
+            await outbox.wait(timeout, urgent_only=True)  # returns at once
+            return
+        raise Done
+
+    with pytest.raises(Done):
+        await session(channel, outbox=outbox, clock=lambda: 0.0, wait_urgent=stop_arrives)
+
+    reports = [protocol.parse_daemon_message(m) for m in channel.sent]
+    events = [m.event for m in reports if isinstance(m, Report)]
+    assert events[link.REFUSALS_PER_MINUTE] == "emergency_stop"
+    assert events.count("tool_refused") == link.REFUSALS_PER_MINUTE
 
 
 async def test_unsent_reports_wait_for_the_next_connection() -> None:

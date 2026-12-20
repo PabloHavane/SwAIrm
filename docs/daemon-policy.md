@@ -75,7 +75,7 @@ Every 30 seconds, the daemon marks the tasks that have run longer than `max_task
 | `swairm-daemon resume` | | Accept tasks again after a pause. |
 
 - The commands work from any terminal of the same user. They signal the running daemon (`SIGTERM`, `SIGQUIT`, `SIGUSR1`, `SIGUSR2`), which records its process number in `~/.local/state/swairm/daemon.pid`. That file lives in a directory only you can access (mode 700).
-- On Linux, a command checks that this process is a SwAIrm daemon before signalling it.
+- The daemon holds a lock on that file while it runs. A command signals the recorded process only while the lock is held, so a file left by a crash is never trusted. On Linux, it also checks that the process runs `swairm-daemon run`.
 - Closing the daemon's terminal (`SIGHUP`) is also an emergency stop: an agent left unsupervised is cut off.
 - Only one daemon runs per user.
 
@@ -83,7 +83,11 @@ Sending the work in progress and abandoning the task workspaces act on the task 
 
 ## Reports to the server
 
-The daemon sends each refusal and command to the server as a `report` message ([Daemon connection and protocol](daemon-protocol.md#messages)). Reports made while the daemon is offline wait, up to 200 of them, and leave at the next connection. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
+The daemon sends each refusal and command to the server as a `report` message ([Daemon connection and protocol](daemon-protocol.md#messages)).
+
+- **Order**: the operator's commands (`emergency_stop`, `withdrawn`, `paused`, `resumed`) and the tasks an emergency stop abandons go first. They are never dropped.
+- **Offline**: reports wait while the daemon is offline. At most 200 refusal reports are kept: past that, the oldest are dropped. All waiting reports leave at the next connection.
+- **Rate**: the daemon sends at most 15 reports a minute, below the server's limit of 20. A flood of refused tool calls therefore cannot get the connection closed, and it cannot delay an emergency stop either. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
 
 | Event | Reported when |
 |---|---|

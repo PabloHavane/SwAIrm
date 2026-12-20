@@ -98,7 +98,28 @@ def test_the_pid_file_lives_in_a_private_directory(tmp_path: Path) -> None:
         cli._write_pid(shared / "daemon.pid")
 
     private = tmp_path / "private"
-    cli._write_pid(private / "daemon.pid")
-    assert (private / "daemon.pid").read_text() == f"{os.getpid()}\n"
-    assert (private / "daemon.pid").stat().st_mode & 0o777 == 0o600
-    assert private.stat().st_mode & 0o777 == 0o700
+    lock = cli._write_pid(private / "daemon.pid")
+    try:
+        assert (private / "daemon.pid").read_text() == f"{os.getpid()}\n"
+        assert (private / "daemon.pid").stat().st_mode & 0o777 == 0o600
+        assert private.stat().st_mode & 0o777 == 0o700
+        assert cli._held(private / "daemon.pid")
+        with pytest.raises(ConfigError, match="already running"):
+            cli._write_pid(private / "daemon.pid")
+    finally:
+        os.close(lock)
+    assert not cli._held(private / "daemon.pid")
+
+
+def test_a_stale_pid_file_naming_a_live_process_is_not_trusted(tmp_path: Path) -> None:
+    """After a crash, the PID may belong to another process: the lock tells."""
+    pid_file = tmp_path / "daemon.pid"
+    pid_file.write_text(f"{os.getpid()}\n")
+    pid_file.chmod(0o600)
+
+    with pytest.raises(ConfigError, match="No daemon"):
+        cli.send_command("pause", pid_file)
+
+
+def test_only_the_daemon_command_line_is_accepted() -> None:
+    assert not cli._is_daemon(os.getpid())  # pytest is not the daemon

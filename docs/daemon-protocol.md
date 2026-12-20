@@ -85,7 +85,8 @@ Unknown types, unknown or missing fields, wrong types, binary frames and frames 
 - after an `error`;
 - when the daemon sends no `hello` within 10 s;
 - when the daemon sends nothing for 60 s;
-- when the daemon sends more than 60 messages, or more than 20 reports, in a minute.
+- when the daemon sends more than 60 messages, or more than 20 reports, in a minute;
+- when 60 s pass without a `ping`, even if reports keep arriving.
 
 The server checks the size of a frame once it is received. Uvicorn refuses larger frames before receiving them in full, with `--ws-max-size 65536` as set in the Docker image: start the server with that option if you run it another way.
 
@@ -93,7 +94,7 @@ A daemon speaking another protocol version gets `unsupported_protocol` and stops
 
 ## Heartbeat
 
-The daemon sends `ping` every `heartbeat_seconds`, 20 s by default, and never more often than every 5 s, whatever the server says. On each `ping`, the server checks the token again, records the daemon as seen (`last_seen_at`, at most once a minute) and answers `pong`. If the daemon was revoked in the meantime, the server closes the connection.
+The daemon sends `ping` every `heartbeat_seconds`, 20 s by default, and never more often than every 5 s, whatever the server says. On each `ping` and each `report`, the server checks the token again and records the daemon as seen (`last_seen_at`, at most once a minute). If the daemon was revoked in the meantime, the server closes the connection and records nothing. It answers each `ping` with `pong`.
 
 The daemon drops the connection when a `pong` takes more than 60 s, or when the server sends anything unexpected.
 

@@ -1,5 +1,6 @@
 """The daemons' WebSocket endpoint, against the development database."""
 
+import time
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -338,3 +339,37 @@ def test_a_report_flood_closes_the_connection(
         for _ in range(3):
             ws.send_json({"type": "report", "event": "paused"})
         assert ws.receive_json() == {"type": "error", "code": "unexpected_message"}
+
+
+def test_reports_check_the_token_again(client: TestClient, engine: Engine) -> None:
+    """A daemon that sends only reports cannot outlive its revocation."""
+    _, daemon = _daemon(client)
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        with Session(engine) as db, db.begin():
+            db.execute(
+                update(Daemon).where(Daemon.id == daemon["id"]).values(revoked_at=Daemon.created_at)
+            )
+        ws.send_json({"type": "report", "event": "paused"})
+        assert _closed(ws) == protocol.CLOSE_POLICY_VIOLATION
+
+    with Session(engine) as db:
+        assert not db.scalar(select(AuditEvent.id).where(AuditEvent.action == "daemon.paused"))
+
+
+def test_reports_do_not_replace_the_heartbeat(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(protocol, "HEARTBEAT_TIMEOUT_SECONDS", 0.2)
+    _, daemon = _daemon(client)
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        time.sleep(0.15)
+        ws.send_json({"type": "report", "event": "paused"})
+        time.sleep(0.15)
+        ws.send_json({"type": "report", "event": "resumed"})
+        assert _closed(ws) == protocol.CLOSE_POLICY_VIOLATION

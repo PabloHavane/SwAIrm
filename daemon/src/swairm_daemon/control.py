@@ -25,8 +25,12 @@ import anyio
 from swairm_daemon.policy import Policy
 from swairm_shared.protocol import TOOL_NAME_PATTERN, Report, ReportEvent, ReportReason
 
-# Reports wait here while the daemon is offline; beyond this, the oldest are dropped.
+# Refusal reports wait here while the daemon is offline; beyond this, the oldest are
+# dropped. The operator's commands are never dropped.
 MAX_PENDING_REPORTS: Final = 200
+URGENT_EVENTS: Final = frozenset(
+    {"emergency_stop", "task_abandoned", "withdrawn", "paused", "resumed"}
+)
 
 _log = logging.getLogger(__name__)
 
@@ -47,9 +51,15 @@ class Refused(Exception):
 
 
 class Outbox:
-    """Reports waiting to be sent to the server, oldest first."""
+    """Reports waiting to be sent to the server.
+
+    The operator's commands and the tasks they abandon go first, and are never
+    dropped for refusals: a flood of refused tool calls cannot delay or push out
+    an emergency stop. Refusals keep the most recent ``MAX_PENDING_REPORTS``.
+    """
 
     def __init__(self) -> None:
+        self._urgent: deque[Report] = deque()
         self._reports: deque[Report] = deque(maxlen=MAX_PENDING_REPORTS)
         self._lock = threading.Lock()
         # Created in the event loop, by the first ``wait``.
@@ -57,27 +67,40 @@ class Outbox:
 
     def put(self, report: Report) -> None:
         with self._lock:
-            if len(self._reports) == self._reports.maxlen:
-                _log.warning("Too many reports waiting for the server: dropping the oldest.")
-            self._reports.append(report)
+            if report.event in URGENT_EVENTS:
+                self._urgent.append(report)
+            else:
+                if len(self._reports) == self._reports.maxlen:
+                    _log.warning("Too many reports waiting for the server: dropping the oldest.")
+                self._reports.append(report)
             event = self._event
         if event is not None:
             event.set()
 
-    def take(self) -> list[Report]:
+    def put_back(self, reports: list[Report]) -> None:
+        """Return unsent reports to the front, in their order."""
         with self._lock:
-            reports = list(self._reports)
-            self._reports.clear()
-        return reports
+            for report in reversed(reports):
+                queue = self._urgent if report.event in URGENT_EVENTS else self._reports
+                queue.appendleft(report)
+
+    def take(self, limit: int | None = None) -> list[Report]:
+        """Up to ``limit`` reports, urgent ones first."""
+        with self._lock:
+            taken: list[Report] = []
+            for queue in (self._urgent, self._reports):
+                while queue and (limit is None or len(taken) < limit):
+                    taken.append(queue.popleft())
+        return taken
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._reports)
+            return len(self._urgent) + len(self._reports)
 
     async def wait(self, timeout: float) -> None:
         """Return when a report arrives, or after ``timeout`` seconds."""
         with self._lock:
-            if self._reports:
+            if self._urgent or self._reports:
                 return
             self._event = event = anyio.Event()
         with anyio.move_on_after(timeout):

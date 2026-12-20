@@ -8,6 +8,7 @@ the agent. The commands work from any terminal of the same user (docs/daemon-pol
 """
 
 import argparse
+import fcntl
 import logging
 import os
 import random
@@ -46,17 +47,32 @@ _log = logging.getLogger("swairm_daemon")
 
 
 def _is_daemon(pid: int) -> bool:
-    """Whether ``pid`` is a running daemon of this user (on Linux, by its command line)."""
+    """Whether ``pid`` runs ``swairm-daemon run`` as this user (command line on Linux)."""
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return False  # another user's process
+    except ProcessLookupError, PermissionError:
+        return False  # gone, or another user's process
     cmdline = Path(f"/proc/{pid}/cmdline")
-    if cmdline.exists():
-        return b"swairm" in cmdline.read_bytes()
-    return True
+    if not cmdline.exists():
+        return True
+    args = cmdline.read_bytes().split(b"\0")
+    entry = any(Path(os.fsdecode(arg)).name == "swairm-daemon" for arg in args)
+    return (entry or b"swairm_daemon.cli" in args) and b"run" in args
+
+
+def _held(path: Path) -> bool:
+    """Whether a running daemon holds the lock on its PID file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
 
 
 def _read_pid(path: Path) -> int | None:
@@ -67,23 +83,32 @@ def _read_pid(path: Path) -> int | None:
     return int(text) if text.isdigit() else None
 
 
-def _write_pid(path: Path) -> None:
+def _write_pid(path: Path) -> int:
+    """Record this process in the PID file and lock it for the daemon's lifetime.
+
+    Returns the open file descriptor, which holds the lock until the process exits:
+    a stale file left by a crash is never locked, so no command trusts it.
+    """
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.parent.stat()
     if info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ConfigError(f"The directory {path.parent} must be private to you: chmod 700 it.")
-    pid = _read_pid(path)
-    if pid is not None and pid != os.getpid() and _is_daemon(pid):
-        raise ConfigError(f"A daemon is already running (process {pid}).")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w") as file:
-        file.write(f"{os.getpid()}\n")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise ConfigError("A daemon is already running.") from None
+    os.fchmod(fd, 0o600)
+    os.ftruncate(fd, 0)
+    os.write(fd, f"{os.getpid()}\n".encode())
+    return fd
 
 
 def send_command(command: str, pid_file: Path = PID_FILE) -> str:
     """Send a local command to the running daemon; returns a message for the operator."""
     pid = _read_pid(pid_file)
-    if pid is None or not _is_daemon(pid):
+    if pid is None or not _held(pid_file) or not _is_daemon(pid):
         raise ConfigError("No daemon is running.")
     os.kill(pid, COMMANDS[command])
     return f"Sent {command} to the daemon (process {pid})."
@@ -147,14 +172,14 @@ def _run(args: argparse.Namespace) -> int:
             "The isolation checklist is not acknowledged: no tool will be served"
             " (docs/daemon-policy.md)."
         )
-    _write_pid(PID_FILE)
+    lock = _write_pid(PID_FILE)
     try:
         anyio.run(supervise, settings, LocalControl(policy))
     except* Stopped as stopped:
         raise stopped.exceptions[0] from None
     finally:
-        if _read_pid(PID_FILE) == os.getpid():
-            PID_FILE.unlink(missing_ok=True)
+        PID_FILE.unlink(missing_ok=True)
+        os.close(lock)
     return 0
 
 

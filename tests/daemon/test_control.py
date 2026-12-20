@@ -115,7 +115,8 @@ def test_pause_refuses_new_tasks_but_lets_current_ones_go_on() -> None:
     assert _refusal(lambda: control.accept_task(uuid.uuid4())) == "paused"
     control.resume()
     control.accept_task(uuid.uuid4())
-    assert [event for event, _ in _reports(control)] == ["paused", "task_refused", "resumed"]
+    # The operator's commands go first.
+    assert [event for event, _ in _reports(control)] == ["paused", "resumed", "task_refused"]
 
 
 def test_withdrawal_sends_work_in_progress_first() -> None:
@@ -198,7 +199,7 @@ def test_guarded_tools_run_only_with_the_gates_consent() -> None:
 def test_the_outbox_is_bounded_and_wakes_its_reader() -> None:
     outbox = Outbox()
     for _ in range(MAX_PENDING_REPORTS + 5):
-        outbox.put(Report(event="paused"))
+        outbox.put(Report(event="tool_refused"))
     assert len(outbox.take()) == MAX_PENDING_REPORTS
 
     async def wait_then_put() -> float:
@@ -215,3 +216,16 @@ def test_the_outbox_is_bounded_and_wakes_its_reader() -> None:
 async def _put_later(outbox: Outbox) -> None:
     await anyio.sleep(0.01)
     outbox.put(Report(event="resumed"))
+
+
+def test_commands_go_first_and_are_never_dropped_for_refusals() -> None:
+    outbox = Outbox()
+    for _ in range(MAX_PENDING_REPORTS + 50):
+        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+    outbox.put(Report(event="emergency_stop"))
+
+    first = outbox.take(1)
+    assert [r.event for r in first] == ["emergency_stop"]
+    outbox.put_back(first)
+    assert outbox.take(1) == first
+    assert len(outbox) == MAX_PENDING_REPORTS

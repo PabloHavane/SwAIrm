@@ -29,6 +29,8 @@ BACKOFF_BASE_SECONDS: Final = 1.0
 BACKOFF_MAX_SECONDS: Final = 60.0
 # A connection that lasted this long resets the backoff.
 STABLE_SECONDS: Final = 60.0
+# Below the server's limit of 20 reports a minute per connection.
+REPORTS_PER_MINUTE: Final = 15
 # A hostile or broken server must not make the daemon ping in a tight loop.
 MIN_HEARTBEAT_SECONDS: Final = 5
 
@@ -90,14 +92,20 @@ async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | Error:
 async def session(
     channel: Channel,
     on_welcome: Callable[[Welcome], None] = lambda _: None,
-    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    wait: Callable[[float], Awaitable[None]] | None = None,
     outbox: Outbox | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
 ) -> None:
     """Run one connection until it breaks; raises on any protocol violation.
 
-    Pending local policy reports are sent before each ping; a new report cuts the
-    wait short, so that an emergency stop reaches the server at once.
+    Pending local policy reports are sent before each ping, at most
+    ``REPORTS_PER_MINUTE``, below the server's limit. Between heartbeats the session
+    waits with ``wait``, by default until a report arrives (``Outbox.wait``), so that
+    an emergency stop reaches the server at once.
     """
+    if wait is None:
+        wait = outbox.wait if outbox is not None else anyio.sleep
     await channel.send(
         protocol.encode(Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION))
     )
@@ -106,28 +114,33 @@ async def session(
         raise ProtocolError("Expected a welcome for this protocol version.")
     on_welcome(welcome)
     heartbeat = max(MIN_HEARTBEAT_SECONDS, welcome.heartbeat_seconds)
+    window_start, sent = clock(), 0
     while True:
+        if clock() - window_start >= 60:
+            window_start, sent = clock(), 0
         if outbox is not None:
-            await _send_reports(channel, outbox)
+            sent += await _send_reports(channel, outbox, REPORTS_PER_MINUTE - sent)
         await channel.send(protocol.encode(Ping()))
         if not isinstance(await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS), Pong):
             raise ProtocolError("Expected a pong.")
-        if outbox is not None and sleep is anyio.sleep:
-            await outbox.wait(heartbeat)
+        if outbox is not None and sent >= REPORTS_PER_MINUTE:
+            # Out of budget: wait for the next window, whatever is pending.
+            await sleep(min(heartbeat, max(0.0, window_start + 60 - clock())))
         else:
-            await sleep(heartbeat)
+            await wait(heartbeat)
 
 
-async def _send_reports(channel: Channel, outbox: Outbox) -> None:
-    reports = outbox.take()
+async def _send_reports(channel: Channel, outbox: Outbox, budget: int) -> int:
+    """Send up to ``budget`` pending reports; returns how many were sent."""
+    reports = outbox.take(max(0, budget))
     for index, report in enumerate(reports):
         try:
             await channel.send(protocol.encode(report))
         except BaseException:
             # Not lost: sent on the next connection.
-            for unsent in reports[index:]:
-                outbox.put(unsent)
+            outbox.put_back(reports[index:])
             raise
+    return len(reports)
 
 
 async def run(
@@ -147,7 +160,7 @@ async def run(
         started = time.monotonic()
         try:
             async with connector(settings.url, settings.token) as channel:
-                await session(channel, welcomed, sleep, outbox)
+                await session(channel, welcomed, outbox=outbox)
         except InvalidStatus as error:
             status = error.response.status_code
             if status in (401, 403):

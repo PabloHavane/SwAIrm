@@ -89,7 +89,7 @@ async def test_pending_reports_are_sent_before_each_ping() -> None:
     channel = Script(WELCOME, PONG)
 
     with pytest.raises(Done):
-        await session(channel, sleep=_stop_after(1, []), outbox=outbox)
+        await session(channel, wait=_stop_after(1, []), outbox=outbox)
 
     assert [protocol.parse_daemon_message(m).type for m in channel.sent] == [
         "hello",
@@ -97,6 +97,20 @@ async def test_pending_reports_are_sent_before_each_ping() -> None:
         "ping",
     ]
     assert len(outbox) == 0
+
+
+async def test_reports_stay_below_the_servers_limit() -> None:
+    outbox = Outbox()
+    for _ in range(40):
+        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+    channel = Script(WELCOME, PONG)
+
+    with pytest.raises(Done):
+        await session(channel, outbox=outbox, clock=lambda: 0.0, sleep=_stop_after(1, []))
+
+    sent = [protocol.parse_daemon_message(m).type for m in channel.sent]
+    assert sent.count("report") == link.REPORTS_PER_MINUTE
+    assert len(outbox) == 40 - link.REPORTS_PER_MINUTE
 
 
 async def test_unsent_reports_wait_for_the_next_connection() -> None:
@@ -129,7 +143,7 @@ async def test_unexpected_or_malformed_server_messages_end_the_session(
     replies: tuple[str | bytes, ...],
 ) -> None:
     with pytest.raises(ProtocolError):
-        await session(Script(*replies), sleep=_stop_after(10, []))
+        await session(Script(*replies), wait=_stop_after(10, []))
 
 
 async def test_an_unsupported_protocol_stops_the_daemon() -> None:
@@ -149,7 +163,7 @@ async def test_a_hostile_heartbeat_does_not_make_the_daemon_spin() -> None:
     )
     delays: list[float] = []
     with pytest.raises(Done):
-        await session(Script(fast, PONG), sleep=_stop_after(1, delays))
+        await session(Script(fast, PONG), wait=_stop_after(1, delays))
     assert delays == [link.MIN_HEARTBEAT_SECONDS]
 
 

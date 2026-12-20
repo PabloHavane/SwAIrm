@@ -59,7 +59,7 @@ def _record_report(factory: sessionmaker[Session], daemon_id: uuid.UUID, report:
     """Audit a local policy report, on behalf of the daemon's operator."""
     with factory() as db, db.begin():
         daemon = db.get(Daemon, daemon_id)
-        if daemon is None:
+        if daemon is None or daemon.revoked_at is not None:
             return
         details = {
             key: str(value)
@@ -177,6 +177,7 @@ async def _serve(
             )
         )
         window_start, count, reports = time.monotonic(), 0, 0
+        last_ping = window_start
         while True:
             try:
                 message = await _receive(websocket, protocol.HEARTBEAT_TIMEOUT_SECONDS)
@@ -188,6 +189,12 @@ async def _serve(
             count += 1
             if count > MAX_MESSAGES_PER_MINUTE or isinstance(message, Hello):
                 raise _Refused("unexpected_message")
+            # Reports do not replace the heartbeat, which checks the token again.
+            if now - last_ping > protocol.HEARTBEAT_TIMEOUT_SECONDS:
+                raise _Refused(None)
+            # Every message, report or ping, checks the token again first.
+            if await anyio.to_thread.run_sync(still_valid) != daemon_id:
+                raise _Refused(None)
             if isinstance(message, Report):
                 reports += 1
                 if reports > MAX_REPORTS_PER_MINUTE:
@@ -195,9 +202,7 @@ async def _serve(
                 # Recorded only: a report never makes the server act for the daemon.
                 await anyio.to_thread.run_sync(record, message)
                 continue
-            # Each heartbeat checks the token again and records the daemon as seen.
-            if await anyio.to_thread.run_sync(still_valid) != daemon_id:
-                raise _Refused(None)
+            last_ping = now
             await websocket.send_text(protocol.encode(protocol.Pong()))
     except WebSocketDisconnect:
         return

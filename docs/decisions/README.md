@@ -11,4 +11,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0007 — Provisional default values and the failure escalation ladder](0007-provisional-default-values.md)
 - [0008 — Project name: keep SwAIrm](0008-project-name.md)
 - [0009 — Data access and schema conventions](0009-data-access-and-schema-conventions.md)
-- [0010 — Operator authentication](0010-operator-authentication.md) (proposed)
+- [0010 — Operator authentication](0010-operator-authentication.md)

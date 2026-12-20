@@ -1,6 +1,6 @@
 # 0010 — Operator authentication
 
-Status: proposed. The owner confirms the registration mode and the parameters below while reviewing #19.
+Status: accepted. The owner approved the registration modes and the parameters below on 2026-12-20.
 
 ## Context
 
@@ -20,7 +20,7 @@ Issue #19 lets operators sign in to the web UI and the API, with rate limiting o
   IPv6 clients are counted per /64.
 
   Behind a proxy, the client address is trusted only from the addresses in `FORWARDED_ALLOW_IPS` (uvicorn).
-- **Registration**: `SWAIRM_REGISTRATION=closed` by default (secure default). Accounts are then created by the instance administrator with `swairm-operator create`. `open` lets anyone register. An invitation-only mode would need an invitation table and a way to deliver invitations. It is left for when the owner asks for it.
+- **Registration**: `SWAIRM_REGISTRATION=closed` by default (secure default). Accounts are then created by the instance administrator with `swairm-operator create`. `open` lets anyone register. An invitation-only mode is planned for the beta: it needs an invitation table and a way to deliver invitations.
 - **No enumeration**: the same answer for an unknown email and a wrong password, and for a new and a taken email at registration. Unknown emails are verified against a dummy hash, so both cases take the same time.
 - **Audit**: sign-ins, failed sign-ins on existing accounts, sign-outs and account creations are audit events. Failed sign-ins on unknown emails are not, so that anyone cannot fill the append-only log with mistyped input.
 - **Data access in requests**: synchronous SQLAlchemy sessions, one transaction per request. FastAPI runs synchronous routes in a thread pool. This settles the open point in ADR 0009 for now; WebSocket work (#22) may revisit it.

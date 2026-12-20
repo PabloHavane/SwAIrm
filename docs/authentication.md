@@ -102,6 +102,6 @@ Failed sign-ins for unknown emails are not recorded. The audit log is append-onl
 
 - No multi-factor authentication and no password reset in alpha. An administrator can create a new account.
 - The per-account limit lets someone who knows an email block its sign-in for 15 minutes. This is the price of slowing password guessing.
-- An invitation-only registration mode is not available yet.
+- An invitation-only registration mode is planned for the beta.
 - Open registration does not verify email addresses: someone can register an address that is not theirs. Email verification must come before anything is sent to, or granted by, an email address (such as invitations).
 - Many clients spread over many addresses can still use up the hashing slots and slow sign-ins for everyone, but cannot exhaust memory.

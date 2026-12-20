@@ -17,9 +17,10 @@ from websockets.http11 import Response
 import swairm_daemon
 from swairm_daemon import link
 from swairm_daemon.config import Settings
+from swairm_daemon.control import Outbox
 from swairm_daemon.link import Channel, Stopped, backoff, run, session
 from swairm_shared import protocol
-from swairm_shared.protocol import Pong, ProtocolError, Welcome
+from swairm_shared.protocol import Pong, ProtocolError, Report, Welcome
 
 pytestmark = pytest.mark.anyio
 TOKEN = "swd_x"  # noqa: S105 (not a real token)
@@ -82,6 +83,76 @@ async def test_a_session_says_hello_then_pings_every_heartbeat() -> None:
     assert delays == [20, 20]
 
 
+async def test_pending_reports_are_sent_before_each_ping() -> None:
+    outbox = Outbox()
+    outbox.put(Report(event="emergency_stop"))
+    channel = Script(WELCOME, PONG)
+
+    with pytest.raises(Done):
+        await session(channel, wait=_stop_after(1, []), outbox=outbox)
+
+    assert [protocol.parse_daemon_message(m).type for m in channel.sent] == [
+        "hello",
+        "report",
+        "ping",
+    ]
+    assert len(outbox) == 0
+
+
+async def test_reports_stay_below_the_servers_limit() -> None:
+    outbox = Outbox()
+    for _ in range(40):
+        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+    channel = Script(WELCOME, PONG)
+
+    with pytest.raises(Done):
+        await session(channel, outbox=outbox, clock=lambda: 0.0, wait_urgent=_stop_after(1, []))
+
+    sent = [protocol.parse_daemon_message(m).type for m in channel.sent]
+    assert sent.count("report") == link.REFUSALS_PER_MINUTE
+    assert len(outbox) == 40 - link.REFUSALS_PER_MINUTE
+
+
+async def test_a_refusal_flood_does_not_delay_an_emergency_stop() -> None:
+    """Once refusals have spent their budget, a command still leaves at once."""
+    outbox = Outbox()
+    for _ in range(40):
+        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+    channel = Script(WELCOME, PONG, PONG)
+    waits: list[float] = []
+
+    async def stop_arrives(timeout: float) -> None:
+        waits.append(timeout)
+        if len(waits) == 1:
+            outbox.put(Report(event="emergency_stop"))
+            await outbox.wait(timeout, urgent_only=True)  # returns at once
+            return
+        raise Done
+
+    with pytest.raises(Done):
+        await session(channel, outbox=outbox, clock=lambda: 0.0, wait_urgent=stop_arrives)
+
+    reports = [protocol.parse_daemon_message(m) for m in channel.sent]
+    events = [m.event for m in reports if isinstance(m, Report)]
+    assert events[link.REFUSALS_PER_MINUTE] == "emergency_stop"
+    assert events.count("tool_refused") == link.REFUSALS_PER_MINUTE
+
+
+async def test_unsent_reports_wait_for_the_next_connection() -> None:
+    class Broken(Script):
+        async def send(self, message: str) -> None:
+            if '"report"' in message:
+                raise OSError("connection lost")
+            await super().send(message)
+
+    outbox = Outbox()
+    outbox.put(Report(event="paused"))
+
+    with pytest.raises(OSError):
+        await session(Broken(WELCOME), outbox=outbox)
+    assert [report.event for report in outbox.take()] == ["paused"]
+
+
 @pytest.mark.parametrize(
     "replies",
     [
@@ -97,7 +168,7 @@ async def test_unexpected_or_malformed_server_messages_end_the_session(
     replies: tuple[str | bytes, ...],
 ) -> None:
     with pytest.raises(ProtocolError):
-        await session(Script(*replies), sleep=_stop_after(10, []))
+        await session(Script(*replies), wait=_stop_after(10, []))
 
 
 async def test_an_unsupported_protocol_stops_the_daemon() -> None:
@@ -117,7 +188,7 @@ async def test_a_hostile_heartbeat_does_not_make_the_daemon_spin() -> None:
     )
     delays: list[float] = []
     with pytest.raises(Done):
-        await session(Script(fast, PONG), sleep=_stop_after(1, delays))
+        await session(Script(fast, PONG), wait=_stop_after(1, delays))
     assert delays == [link.MIN_HEARTBEAT_SECONDS]
 
 

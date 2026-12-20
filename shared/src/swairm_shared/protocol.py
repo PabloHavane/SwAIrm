@@ -27,6 +27,31 @@ CLOSE_POLICY_VIOLATION: Final = 1008
 
 ErrorCode = Literal["malformed_message", "unexpected_message", "unsupported_protocol"]
 
+# What the daemon's local policy did, reported to the server (docs/daemon-policy.md).
+ReportEvent = Literal[
+    "tool_refused",
+    "task_refused",
+    "task_overdue",
+    "task_abandoned",
+    "emergency_stop",
+    "paused",
+    "resumed",
+    "withdrawn",
+]
+# Why, as a fixed code: the server never stores free text from a daemon here.
+ReportReason = Literal[
+    "policy_unavailable",
+    "checklist_not_acknowledged",
+    "tool_not_allowed",
+    "quota_reached",
+    "task_overdue",
+    "unknown_task",
+    "paused",
+    "withdrawn",
+    "stopped",
+]
+TOOL_NAME_PATTERN: Final = r"^[a-z][a-z0-9_]{0,63}$"
+
 
 class ProtocolError(ValueError):
     """A frame that is not a valid message of this protocol."""
@@ -53,6 +78,16 @@ class Ping(_Message):
     type: Literal["ping"] = "ping"
 
 
+class Report(_Message):
+    """Something the daemon's local policy did; the server records it, nothing more."""
+
+    type: Literal["report"] = "report"
+    event: ReportEvent
+    reason: ReportReason | None = None
+    task_id: uuid.UUID | None = None
+    tool: str | None = Field(default=None, pattern=TOOL_NAME_PATTERN)
+
+
 # --- Server to daemon ------------------------------------------------------------------
 
 
@@ -76,7 +111,7 @@ class Error(_Message):
     code: ErrorCode
 
 
-DaemonMessage = Annotated[Hello | Ping, Field(discriminator="type")]
+DaemonMessage = Annotated[Hello | Ping | Report, Field(discriminator="type")]
 ServerMessage = Annotated[Welcome | Pong | Error, Field(discriminator="type")]
 
 _daemon_messages: TypeAdapter[DaemonMessage] = TypeAdapter(DaemonMessage)
@@ -91,7 +126,7 @@ def _check_size(frame: str | bytes) -> str:
     return frame
 
 
-def parse_daemon_message(frame: str | bytes) -> Hello | Ping:
+def parse_daemon_message(frame: str | bytes) -> Hello | Ping | Report:
     """Validate a frame received by the server."""
     try:
         return _daemon_messages.validate_json(_check_size(frame))

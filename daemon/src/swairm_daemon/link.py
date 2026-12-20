@@ -20,6 +20,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
 
 from swairm_daemon.config import Settings
+from swairm_daemon.control import URGENT_EVENTS, Outbox
 from swairm_shared import protocol
 from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, Welcome
 
@@ -28,6 +29,11 @@ BACKOFF_BASE_SECONDS: Final = 1.0
 BACKOFF_MAX_SECONDS: Final = 60.0
 # A connection that lasted this long resets the backoff.
 STABLE_SECONDS: Final = 60.0
+# Below the server's limit of 20 reports a minute per connection.
+REPORTS_PER_MINUTE: Final = 18
+# Refusals get only part of it: the rest stays free for the operator's commands, so
+# that a flood of refused tool calls cannot delay an emergency stop.
+REFUSALS_PER_MINUTE: Final = 10
 # A hostile or broken server must not make the daemon ping in a tight loop.
 MIN_HEARTBEAT_SECONDS: Final = 5
 
@@ -89,9 +95,29 @@ async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | Error:
 async def session(
     channel: Channel,
     on_welcome: Callable[[Welcome], None] = lambda _: None,
+    wait: Callable[[float], Awaitable[None]] | None = None,
+    outbox: Outbox | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    wait_urgent: Callable[[float], Awaitable[None]] | None = None,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
 ) -> None:
-    """Run one connection until it breaks; raises on any protocol violation."""
+    """Run one connection until it breaks; raises on any protocol violation.
+
+    Pending local policy reports are sent before each ping: the operator's commands
+    first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` refusals,
+    below the server's limit. Between heartbeats the session waits with ``wait``, by
+    default until a report arrives (``Outbox.wait``), so that an emergency stop
+    reaches the server at once. Once the refusals' budget is spent, it still wakes
+    for a command (``wait_urgent``).
+    """
+    if wait is None:
+        wait = outbox.wait if outbox is not None else anyio.sleep
+    if wait_urgent is None and outbox is not None:
+        box = outbox
+
+        async def wait_urgent(timeout: float) -> None:
+            await box.wait(timeout, urgent_only=True)
+
     await channel.send(
         protocol.encode(Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION))
     )
@@ -100,11 +126,42 @@ async def session(
         raise ProtocolError("Expected a welcome for this protocol version.")
     on_welcome(welcome)
     heartbeat = max(MIN_HEARTBEAT_SECONDS, welcome.heartbeat_seconds)
+    window_start, sent, refusals = clock(), 0, 0
     while True:
+        if clock() - window_start >= 60:
+            window_start, sent, refusals = clock(), 0, 0
+        if outbox is not None:
+            total, refused = await _send_reports(
+                channel, outbox, REPORTS_PER_MINUTE - sent, REFUSALS_PER_MINUTE - refusals
+            )
+            sent, refusals = sent + total, refusals + refused
         await channel.send(protocol.encode(Ping()))
         if not isinstance(await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS), Pong):
             raise ProtocolError("Expected a pong.")
-        await sleep(heartbeat)
+        window_left = max(0.0, window_start + 60 - clock())
+        if outbox is not None and sent >= REPORTS_PER_MINUTE:
+            # Out of budget: wait for the next window, whatever is pending.
+            await sleep(min(heartbeat, window_left))
+        elif wait_urgent is not None and refusals >= REFUSALS_PER_MINUTE:
+            # Refusals wait for the next window; a command still goes out at once.
+            await wait_urgent(min(heartbeat, window_left))
+        else:
+            await wait(heartbeat)
+
+
+async def _send_reports(
+    channel: Channel, outbox: Outbox, budget: int, refusal_budget: int
+) -> tuple[int, int]:
+    """Send pending reports within the budgets; returns how many, and how many refusals."""
+    reports = outbox.take(max(0, budget), max(0, refusal_budget))
+    for index, report in enumerate(reports):
+        try:
+            await channel.send(protocol.encode(report))
+        except BaseException:
+            # Not lost: sent on the next connection.
+            outbox.put_back(reports[index:])
+            raise
+    return len(reports), sum(1 for report in reports if report.event not in URGENT_EVENTS)
 
 
 async def run(
@@ -112,6 +169,7 @@ async def run(
     connector: Connector = open_channel,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     rng: Callable[[], float] = random.random,
+    outbox: Outbox | None = None,
 ) -> None:
     """Stay connected to the server; returns only by raising ``Stopped``."""
     attempt = 0
@@ -123,7 +181,7 @@ async def run(
         started = time.monotonic()
         try:
             async with connector(settings.url, settings.token) as channel:
-                await session(channel, welcomed, sleep)
+                await session(channel, welcomed, outbox=outbox)
         except InvalidStatus as error:
             status = error.response.status_code
             if status in (401, 403):

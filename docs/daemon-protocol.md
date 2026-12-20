@@ -13,15 +13,16 @@ The daemon connects out to the server over a TLS WebSocket (`wss://`), authentic
    # paste the token into the file with your editor
    ```
 
-3. Start the daemon:
+3. Write your local policy and acknowledge the isolation checklist ([Daemon local policy](daemon-policy.md)).
+4. Start the daemon:
 
    ```
-   swairm-daemon --server wss://swairm.example.org
+   swairm-daemon run --server wss://swairm.example.org
    ```
 
-   `--token-file PATH` reads the token from another file.
+   `--token-file PATH` and `--policy PATH` read the token and the policy from other files.
 
-Ctrl+C stops the daemon at once: this is the local emergency stop.
+Ctrl+C is the local emergency stop. Ctrl+\ withdraws the agent. Other local commands: [Daemon local policy](daemon-policy.md#local-commands).
 
 The daemon refuses to start in any of these cases:
 
@@ -66,6 +67,7 @@ Each message is a JSON text frame of at most 64 KiB, with a `type` field. Protoc
 | `hello` | daemon | `protocol`, `daemon_version` | First message, within 10 s of connecting |
 | `welcome` | server | `protocol`, `daemon_id`, `heartbeat_seconds` | The connection is ready |
 | `ping` | daemon | none | Heartbeat |
+| `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
 | `pong` | server | none | Answer to `ping` |
 | `error` | server | `code`: `malformed_message`, `unexpected_message` or `unsupported_protocol` | Sent just before the server closes the connection |
 
@@ -83,7 +85,8 @@ Unknown types, unknown or missing fields, wrong types, binary frames and frames 
 - after an `error`;
 - when the daemon sends no `hello` within 10 s;
 - when the daemon sends nothing for 60 s;
-- when the daemon sends more than 60 messages in a minute.
+- when the daemon sends more than 60 messages, or more than 20 reports, in a minute;
+- when 60 s pass without a `ping`, even if reports keep arriving.
 
 The server checks the size of a frame once it is received. Uvicorn refuses larger frames before receiving them in full, with `--ws-max-size 65536` as set in the Docker image: start the server with that option if you run it another way.
 
@@ -91,7 +94,7 @@ A daemon speaking another protocol version gets `unsupported_protocol` and stops
 
 ## Heartbeat
 
-The daemon sends `ping` every `heartbeat_seconds`, 20 s by default, and never more often than every 5 s, whatever the server says. On each `ping`, the server checks the token again, records the daemon as seen (`last_seen_at`, at most once a minute) and answers `pong`. If the daemon was revoked in the meantime, the server closes the connection.
+The daemon sends `ping` every `heartbeat_seconds`, 20 s by default, and never more often than every 5 s, whatever the server says. On each `ping` and each `report`, the server checks the token again and records the daemon as seen (`last_seen_at`, at most once a minute). If the daemon was revoked in the meantime, the server closes the connection and records nothing. It answers each `ping` with `pong`.
 
 The daemon drops the connection when a `pong` takes more than 60 s, or when the server sends anything unexpected.
 

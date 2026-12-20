@@ -906,12 +906,14 @@ name = "swairm-daemon"
 version = "0.0.0"
 source = { editable = "daemon" }
 dependencies = [
+    { name = "pydantic" },
     { name = "swairm-shared" },
     { name = "websockets" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "swairm-shared", editable = "shared" },
     { name = "websockets", specifier = ">=17.4" },
 ]

@@ -37,21 +37,32 @@ def connect_url(server: str) -> str:
     return f"wss://{parts.netloc}{CONNECT_PATH}"
 
 
-def read_token(path: Path) -> str:
-    """The daemon token, from a regular file of the current user, not readable by others."""
+def read_private_file(path: Path, what: str, max_chars: int) -> str:
+    """A regular file of the current user that no other user can access, not a symlink."""
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError as error:
-        raise ConfigError(f"Cannot open the token file {path}: {error.strerror}.") from None
+        raise ConfigError(f"Cannot open the {what} {path}: {error.strerror}.") from None
     with os.fdopen(fd, "r", encoding="utf-8") as file:
         info = os.fstat(file.fileno())
         if not stat.S_ISREG(info.st_mode):
-            raise ConfigError(f"The token file {path} is not a regular file.")
+            raise ConfigError(f"The {what} {path} is not a regular file.")
         if info.st_uid != os.getuid():
-            raise ConfigError(f"The token file {path} must belong to the user running the daemon.")
+            raise ConfigError(f"The {what} {path} must belong to the user running the daemon.")
         if info.st_mode & 0o077:
-            raise ConfigError(f"Other users can access the token file {path}: chmod 600 it.")
-        token = file.read(MAX_TOKEN_LENGTH + 2).strip()
+            raise ConfigError(f"Other users can access the {what} {path}: chmod 600 it.")
+        try:
+            content = file.read(max_chars + 1)
+        except UnicodeDecodeError:
+            raise ConfigError(f"The {what} {path} is not UTF-8 text.") from None
+    if len(content) > max_chars:
+        raise ConfigError(f"The {what} {path} is too large.")
+    return content
+
+
+def read_token(path: Path) -> str:
+    """The daemon token, from a private file (see ``read_private_file``)."""
+    token = read_private_file(path, "token file", MAX_TOKEN_LENGTH + 2).strip()
     if not token.startswith(TOKEN_PREFIX) or len(token) > MAX_TOKEN_LENGTH:
         raise ConfigError(f"The token file {path} does not hold a daemon token.")
     return token

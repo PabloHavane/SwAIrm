@@ -32,11 +32,14 @@ select = [
 python_version = "3.14"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["server/src", "daemon/src", "shared/src", "tests"]
+files = ["server/src", "daemon/src", "shared/src", "migrations", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers", "--strict-config"]
+markers = [
+    "db: needs a PostgreSQL database (run through compose.test.yml, see docs/development.md)",
+]
 
 [dependency-groups]
 dev = [

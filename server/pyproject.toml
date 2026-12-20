@@ -5,7 +5,10 @@ description = "SwAIrm coordination server: API, WebSockets, MCP server, business
 requires-python = ">=3.14"
 license = "AGPL-3.0-only"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.168.1",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
     "uvicorn>=0.58.0",
 ]
 

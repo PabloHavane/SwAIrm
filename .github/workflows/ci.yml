@@ -50,6 +50,14 @@ jobs:
         run: uv sync --locked
       - name: Pytest
         run: uv run pytest
+      - name: Pull images anonymously
+        # Drop any registry credentials preconfigured on the runner: public images need none.
+        run: docker logout || true
+      - name: Database tests (disposable PostgreSQL)
+        run: docker compose -f compose.test.yml run --rm --build test
+      - name: Stop the test stack
+        if: always()
+        run: docker compose -f compose.test.yml down --volumes
 
   compose:
     runs-on: ubuntu-24.04

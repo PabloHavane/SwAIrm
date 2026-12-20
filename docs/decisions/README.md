@@ -10,3 +10,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0006 — Sensitive actions: server-detected, human-approved, never lowered](0006-sensitive-actions.md)
 - [0007 — Provisional default values and the failure escalation ladder](0007-provisional-default-values.md)
 - [0008 — Project name: keep SwAIrm](0008-project-name.md)
+- [0009 — Data access and schema conventions](0009-data-access-and-schema-conventions.md)

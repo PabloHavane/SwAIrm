@@ -16,9 +16,10 @@ server/           swairm-server: FastAPI API, WebSockets, MCP server, business l
 daemon/           swairm-daemon: runs on operators' machines
 shared/           swairm-shared: server ↔ daemon protocol schemas and messages
 web/              templates, JavaScript and CSS of the web interface
-migrations/       Alembic migrations
-tests/            one subdirectory per package
-compose.yml
+migrations/       Alembic migrations (configuration: alembic.ini)
+tests/            one subdirectory per package; tests/server/db needs PostgreSQL
+compose.yml       local instance
+compose.test.yml  disposable test stack (database tests)
 ```
 
 Package boundaries: `swairm_daemon` may import `swairm_shared` only, and `swairm_shared` imports neither of the others. Ruff's banned imports (`TID251`) and `tests/test_package_boundaries.py` both enforce it, since uv does not.
@@ -32,6 +33,29 @@ uv run ruff format        # format (CI runs it with --check)
 uv run mypy               # strict type checking
 uv run pytest             # tests
 ```
+
+`uv run pytest` skips the database tests (marked `db`) when no test database is configured. Run them with the test stack below.
+
+### Database tests
+
+```sh
+docker compose -f compose.test.yml run --rm --build test
+docker compose -f compose.test.yml down --volumes
+```
+
+- `compose.test.yml` starts a throwaway PostgreSQL (data in memory, no published port, internal network without Internet access) and runs `pytest -m db tests/server/db` in a container that sees only the source directories, read-only: no `.env`, `.git` or `.claude`.
+- The tests migrate the database up and down, check that the migrations build exactly the models, and check the integrity rules of the [data model](data-model.md).
+- They refuse a database whose name does not end in `_test`, because they drop every table. Never point `SWAIRM_TEST_DATABASE_URL` at a real instance.
+- With `SWAIRM_REQUIRE_DB` set (as in the test stack and CI), a missing database fails the run instead of skipping it.
+- **Claude Code**: the Docker socket gives root-equivalent access to the machine, so Docker stays out of the sandbox except for these two exact commands, which you add to `sandbox.excludedCommands` in `.claude/settings.local.json` (no ` *` suffix: extra arguments such as `-v` stay refused). Run them bare: a pipe or another argument makes them sandboxed again. `compose.test.yml` itself is reviewed like other build files (rule S9): it must keep its read-only source mounts, no privileged mode and no host network.
+
+### Migrations
+
+```sh
+SWAIRM_DATABASE_URL=postgresql+psycopg://user:password@host:5432/swairm uv run alembic upgrade head
+```
+
+Migrations live in `migrations/versions/`, one file per revision named `NNNN_slug.py`, and are hand-reviewed. A new table or column goes in a new revision with its `downgrade()`, mirrored in `server/src/swairm_server/db/models.py`; the database tests fail if the two differ. Conventions: [ADR 0009](decisions/0009-data-access-and-schema-conventions.md).
 
 To add a dependency: `uv add --package swairm-server <name>` (or `--dev` for a tool), then commit `uv.lock`.
 
@@ -56,7 +80,7 @@ docker compose down       # add --volumes to delete the database
 | Job | What it checks |
 |---|---|
 | `lint` | `uv sync --locked`, Ruff lint and format, mypy |
-| `test` | pytest |
+| `test` | pytest, then the database tests in `compose.test.yml` |
 | `compose` | the stack starts with `docker compose up --wait` and `/health` answers |
 
 The three jobs are required status checks on `develop` and `main`. The workflow token is read-only, checkouts keep no credentials, and actions and images are pinned by commit SHA or digest.

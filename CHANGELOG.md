@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Public docs: data model, governance and security model.
 - Public roadmap with gate 1 criteria; `docs/` is now the in-repo reference instead of the private scoping document.
 - Repository skeleton: uv workspace (server, daemon, shared), Docker Compose with PostgreSQL and health checks, CI (lint, types, tests, Compose), Dependabot security updates.
+- Alpha data model: tables, values and integrity rules, with the initial Alembic migration and ADR 0009 (SQLAlchemy ORM, psycopg 3, UUIDv7 keys, text enums with CHECK).
+- Disposable test stack (`compose.test.yml`) that runs the database tests against a throwaway PostgreSQL, locally and in CI.
 
 ### Security
 

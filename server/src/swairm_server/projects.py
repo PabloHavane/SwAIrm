@@ -1,0 +1,386 @@
+"""Projects, members and human role rights (docs/projects.md, docs/governance.md).
+
+Every route on a project declares the action it performs, and ``RIGHTS`` says
+which human roles may perform it. An action missing from ``RIGHTS`` is refused
+(deny by default), and a test fails if a project route declares no action.
+Agents never reach these routes: they need an operator's session.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Annotated, Final, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from swairm_server.audit import record_event
+from swairm_server.auth import Db, Signed, normalize_email
+from swairm_server.db.models import Agent, Membership, Operator, Project, ProjectAgent
+
+Role = Literal["owner", "maintainer", "developer", "observer"]
+EVERYONE: Final = frozenset({"owner", "maintainer", "developer", "observer"})
+
+# Which human roles may perform each action on a project. Anything else is refused.
+RIGHTS: Final[dict[str, frozenset[str]]] = {
+    "project.read": EVERYONE,
+    "members.read": EVERYONE,
+    "members.invite": frozenset({"owner", "maintainer"}),
+    "members.invite_owner": frozenset({"owner"}),
+    "members.change_role": frozenset({"owner"}),
+    "members.remove": frozenset({"owner"}),
+    # Further restricted to the lead owner in the route.
+    "project.set_interim": frozenset({"owner"}),
+}
+# Roles whose agent may be the interim director (docs/governance.md).
+INTERIM_ROLES: Final = frozenset({"owner", "maintainer"})
+
+MAX_NAME_LENGTH = 200
+MAX_OBJECTIVE_LENGTH = 10_000
+MAX_WORKSPACE_REF_LENGTH = 500
+
+
+def allowed(role: str | None, action: str) -> bool:
+    """Deny by default: an unknown action, or no role, is refused."""
+    return role is not None and role in RIGHTS.get(action, frozenset())
+
+
+@dataclass
+class ProjectAccess:
+    project: Project
+    role: str
+    operator_id: uuid.UUID
+    operator_name: str
+
+
+class Permission:
+    """Dependency: the caller's role in the project allows ``action``.
+
+    A non-member gets 404, as for an unknown project, so that projects are not
+    revealed; a member without the right gets 403.
+    """
+
+    def __init__(self, action: str) -> None:
+        if action not in RIGHTS:
+            raise ValueError(f"no rule for action {action!r}")
+        self.action = action
+
+    def __call__(self, project_id: uuid.UUID, current: Signed, db: Db) -> ProjectAccess:
+        row = db.execute(
+            select(Project, Membership.role)
+            .join(Membership, Membership.project_id == Project.id)
+            .where(Project.id == project_id, Membership.operator_id == current.operator_id)
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Not Found")
+        project, role = row
+        if not allowed(role, self.action):
+            raise HTTPException(status_code=403, detail="Your role does not allow this.")
+        return ProjectAccess(project, role, current.operator_id, current.operator_name)
+
+
+# One annotated type per action: a route parameter of this type enforces the action.
+CanReadProject = Annotated[ProjectAccess, Depends(Permission("project.read"))]
+CanReadMembers = Annotated[ProjectAccess, Depends(Permission("members.read"))]
+CanInvite = Annotated[ProjectAccess, Depends(Permission("members.invite"))]
+CanChangeRoles = Annotated[ProjectAccess, Depends(Permission("members.change_role"))]
+CanRemoveMembers = Annotated[ProjectAccess, Depends(Permission("members.remove"))]
+CanSetInterim = Annotated[ProjectAccess, Depends(Permission("project.set_interim"))]
+
+
+# --- Schemas -------------------------------------------------------------------------
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class NewProject(_Strict):
+    name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
+    objective: str = Field(min_length=1, max_length=MAX_OBJECTIVE_LENGTH)
+    workspace_type: Literal["git"] = "git"
+    workspace_ref: str = Field(min_length=1, max_length=MAX_WORKSPACE_REF_LENGTH)
+
+
+class Invitation(_Strict):
+    email: str = Field(min_length=3, max_length=254)
+    role: Role
+
+
+class RoleChange(_Strict):
+    role: Role
+
+
+class InterimChoice(_Strict):
+    project_agent_id: uuid.UUID | None
+
+
+class ProjectInfo(BaseModel):
+    id: uuid.UUID
+    name: str
+    objective: str
+    workspace_type: str
+    workspace_ref: str
+    status: str
+    lead_owner_id: uuid.UUID
+    lead_owner_name: str
+    interim_id: uuid.UUID | None
+    created_at: datetime
+    role: str
+
+
+class MemberInfo(BaseModel):
+    operator_id: uuid.UUID
+    operator_name: str
+    role: str
+    lead_owner: bool
+
+
+def _project_info(project: Project, role: str) -> ProjectInfo:
+    return ProjectInfo(
+        id=project.id,
+        name=project.name,
+        objective=project.objective,
+        workspace_type=project.workspace_type,
+        workspace_ref=project.workspace_ref,
+        status=project.status,
+        lead_owner_id=project.lead_owner_id,
+        lead_owner_name=project.lead_owner_name,
+        interim_id=project.interim_id,
+        created_at=project.created_at,
+        role=role,
+    )
+
+
+def _clean(text: str, what: str) -> str:
+    """Strip; refuse empty text and control characters other than newlines and tabs."""
+    text = text.strip()
+    if not text or any(ord(char) < 32 and char not in "\n\t" for char in text):
+        raise HTTPException(status_code=422, detail=f"Invalid {what}.")
+    return text
+
+
+def _audit(db: Session, access: ProjectAccess, action: str, target: str, **details: str) -> None:
+    record_event(
+        db,
+        actor_type="operator",
+        actor_id=access.operator_id,
+        actor_name=access.operator_name,
+        action=action,
+        target=target,
+        details=details or None,
+        project_id=access.project.id,
+    )
+
+
+def _member(db: Session, project_id: uuid.UUID, operator_id: uuid.UUID) -> Membership:
+    member = db.scalar(
+        select(Membership)
+        .where(Membership.project_id == project_id, Membership.operator_id == operator_id)
+        .with_for_update()
+    )
+    if member is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    return member
+
+
+# --- Routes --------------------------------------------------------------------------
+
+
+def build_router() -> APIRouter:
+    router = APIRouter(prefix="/api/projects")
+
+    @router.post("", status_code=201)
+    def create(body: NewProject, current: Signed, db: Db) -> ProjectInfo:
+        """Any signed-in operator may create a project; they become its lead owner."""
+        project = Project(
+            name=_clean(body.name, "name"),
+            objective=_clean(body.objective, "objective"),
+            workspace_type=body.workspace_type,
+            workspace_ref=_clean(body.workspace_ref, "workspace reference"),
+            lead_owner_id=current.operator_id,
+            lead_owner_name=current.operator_name,
+        )
+        db.add(project)
+        db.flush()
+        db.add(
+            Membership(
+                project_id=project.id,
+                operator_id=current.operator_id,
+                operator_name=current.operator_name,
+                role="owner",
+            )
+        )
+        db.flush()
+        db.refresh(project)
+        access = ProjectAccess(project, "owner", current.operator_id, current.operator_name)
+        _audit(db, access, "project.created", f"project:{project.id}", name=project.name)
+        return _project_info(project, "owner")
+
+    @router.get("")
+    def list_projects(current: Signed, db: Db) -> list[ProjectInfo]:
+        """The projects the caller is a member of."""
+        rows = db.execute(
+            select(Project, Membership.role)
+            .join(Membership, Membership.project_id == Project.id)
+            .where(Membership.operator_id == current.operator_id)
+            .order_by(Project.created_at)
+        ).all()
+        return [_project_info(project, role) for project, role in rows]
+
+    @router.get("/{project_id}")
+    def read(access: CanReadProject) -> ProjectInfo:
+        return _project_info(access.project, access.role)
+
+    @router.get("/{project_id}/members")
+    def members(access: CanReadMembers, db: Db) -> list[MemberInfo]:
+        rows = db.scalars(
+            select(Membership)
+            .where(Membership.project_id == access.project.id)
+            .order_by(Membership.created_at)
+        )
+        return [
+            MemberInfo(
+                operator_id=row.operator_id,
+                operator_name=row.operator_name,
+                role=row.role,
+                lead_owner=row.operator_id == access.project.lead_owner_id,
+            )
+            for row in rows
+        ]
+
+    @router.post("/{project_id}/members", status_code=201)
+    def invite(
+        body: Invitation,
+        access: CanInvite,
+        db: Db,
+    ) -> MemberInfo:
+        """Add an existing operator. Only owners may add owners."""
+        if body.role == "owner" and not allowed(access.role, "members.invite_owner"):
+            raise HTTPException(status_code=403, detail="Only an owner may add an owner.")
+        operator = db.scalar(
+            select(Operator).where(func.lower(Operator.email) == normalize_email(body.email))
+        )
+        if operator is None:
+            raise HTTPException(status_code=404, detail="No operator with this email.")
+        member = Membership(
+            project_id=access.project.id,
+            operator_id=operator.id,
+            operator_name=operator.display_name,
+            role=body.role,
+        )
+        try:
+            with db.begin_nested():
+                db.add(member)
+        except IntegrityError:
+            raise HTTPException(status_code=409, detail="Already a member.") from None
+        _audit(db, access, "member.added", f"operator:{operator.id}", role=body.role)
+        return MemberInfo(
+            operator_id=operator.id,
+            operator_name=operator.display_name,
+            role=body.role,
+            lead_owner=False,
+        )
+
+    @router.patch("/{project_id}/members/{operator_id}")
+    def change_role(
+        operator_id: uuid.UUID,
+        body: RoleChange,
+        access: CanChangeRoles,
+        db: Db,
+    ) -> MemberInfo:
+        """The lead owner always stays an owner."""
+        if operator_id == access.project.lead_owner_id and body.role != "owner":
+            raise HTTPException(status_code=409, detail="The lead owner stays an owner.")
+        member = _member(db, access.project.id, operator_id)
+        previous = member.role
+        if previous != body.role:
+            member.role = body.role
+            _audit(
+                db,
+                access,
+                "member.role_changed",
+                f"operator:{operator_id}",
+                previous=previous,
+                role=body.role,
+            )
+        return MemberInfo(
+            operator_id=member.operator_id,
+            operator_name=member.operator_name,
+            role=member.role,
+            lead_owner=operator_id == access.project.lead_owner_id,
+        )
+
+    @router.delete("/{project_id}/members/{operator_id}", status_code=204)
+    def remove(
+        operator_id: uuid.UUID,
+        access: CanRemoveMembers,
+        db: Db,
+    ) -> None:
+        """Remove a member, never the lead owner, nor one whose agent is in the project."""
+        if operator_id == access.project.lead_owner_id:
+            raise HTTPException(status_code=409, detail="The lead owner cannot be removed.")
+        member = _member(db, access.project.id, operator_id)
+        attached = db.scalar(
+            select(ProjectAgent.id)
+            .join(Agent, Agent.id == ProjectAgent.agent_id)
+            .where(ProjectAgent.project_id == access.project.id, Agent.operator_id == operator_id)
+            .limit(1)
+        )
+        if attached is not None:
+            raise HTTPException(status_code=409, detail="Withdraw this member's agent first.")
+        try:
+            with db.begin_nested():
+                db.delete(member)
+        except IntegrityError:
+            # For example, the member decided an approval: the record must stay.
+            raise HTTPException(status_code=409, detail="This member has records here.") from None
+        _audit(db, access, "member.removed", f"operator:{operator_id}", role=member.role)
+
+    @router.put("/{project_id}/interim")
+    def set_interim(
+        body: InterimChoice,
+        access: CanSetInterim,
+        db: Db,
+    ) -> ProjectInfo:
+        """The lead owner designates the interim director: an Owner's or Maintainer's agent."""
+        project = access.project
+        if access.operator_id != project.lead_owner_id:
+            raise HTTPException(status_code=403, detail="Only the lead owner may do this.")
+        if body.project_agent_id is not None:
+            row = db.execute(
+                select(ProjectAgent.agent_role, Membership.role)
+                .join(Agent, Agent.id == ProjectAgent.agent_id)
+                .join(
+                    Membership,
+                    (Membership.project_id == ProjectAgent.project_id)
+                    & (Membership.operator_id == Agent.operator_id),
+                )
+                .where(
+                    ProjectAgent.id == body.project_agent_id,
+                    ProjectAgent.project_id == project.id,
+                )
+            ).first()
+            if row is None:
+                raise HTTPException(status_code=404, detail="No such agent in this project.")
+            agent_role, operator_role = row
+            if agent_role == "director" or operator_role not in INTERIM_ROLES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The interim must be the agent of an owner or a maintainer,"
+                    " other than the director.",
+                )
+        project.interim_id = body.project_agent_id
+        _audit(
+            db,
+            access,
+            "project.interim_set",
+            f"project:{project.id}",
+            interim=str(body.project_agent_id) if body.project_agent_id else "none",
+        )
+        return _project_info(project, access.role)
+
+    return router

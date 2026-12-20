@@ -1,0 +1,76 @@
+"""Role rights: deny by default, and every route says what it needs."""
+
+import re
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute
+
+from swairm_server.app import create_app
+from swairm_server.auth import AuthSettings, current_session
+from swairm_server.projects import RIGHTS, Permission, allowed
+
+ROOT = Path(__file__).resolve().parents[2]
+# Routes reachable without an operator session: health, and signing in or up.
+PUBLIC = {"/health", "/api/auth/login", "/api/auth/register"}
+
+
+def _calls(dependant: Dependant) -> Iterator[Callable[..., Any]]:
+    for dependency in dependant.dependencies:
+        if dependency.call is not None:
+            yield dependency.call
+        yield from _calls(dependency)
+
+
+def _flatten(routes: list[Any]) -> Iterator[APIRoute]:
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+        elif hasattr(route, "original_router"):
+            # FastAPI keeps included routers as such; their routes carry the prefix.
+            yield from _flatten(route.original_router.routes)
+
+
+def _routes() -> list[APIRoute]:
+    app = create_app(settings=AuthSettings(registration="open"))
+    routes = list(_flatten(app.routes))
+    # Guard against a FastAPI change hiding routes from this walk.
+    assert {"/api/auth/login", "/api/daemons", "/api/projects"} <= {r.path for r in routes}
+    return routes
+
+
+def test_unknown_actions_and_non_members_are_refused() -> None:
+    assert not allowed(None, "project.read")
+    assert not allowed("owner", "project.delete_everything")
+    with pytest.raises(ValueError, match="no rule"):
+        Permission("project.delete_everything")
+
+
+def test_every_project_route_declares_its_action() -> None:
+    project_routes = [route for route in _routes() if "{project_id}" in route.path]
+
+    assert project_routes
+    for route in project_routes:
+        checks = [call for call in _calls(route.dependant) if isinstance(call, Permission)]
+        assert len(checks) == 1, route.path
+
+
+def test_every_other_api_route_needs_an_operator_session() -> None:
+    """Agents never hold an operator session, so they reach none of these routes."""
+    for route in _routes():
+        if route.path in PUBLIC:
+            continue
+        assert current_session in list(_calls(route.dependant)), route.path
+
+
+def test_the_rights_matrix_matches_the_documentation() -> None:
+    page = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")
+    documented = {
+        action: frozenset(role.strip() for role in roles.split(","))
+        for action, roles in re.findall(r"^\| `([a-z_.]+)` \| ([a-z, ]+) \|", page, re.MULTILINE)
+    }
+
+    assert documented == RIGHTS

@@ -1,6 +1,6 @@
 # Data model
 
-The server stores the project's shared state in PostgreSQL: who takes part, which agents, which tasks, who approved what. This page gives the alpha model as a conceptual data model (MCD) and a logical data model (MLD), following the Merise method. It is a first draft, refined by the data-model issue (#17). Names are in English; the names of operators and agents are copied into the tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
+The server stores the project's shared state in PostgreSQL: who takes part, which agents, which tasks, who approved what. This page gives the alpha model as a conceptual data model (MCD) and a logical data model (MLD), following the Merise method. The schema is built by the Alembic migrations in `migrations/` and declared in `server/src/swairm_server/db/models.py`; storage choices are in [ADR 0009](decisions/0009-data-access-and-schema-conventions.md). Names are in English; the names of operators and agents are copied into the tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
 
 ## Tables
 
@@ -16,6 +16,7 @@ The server stores the project's shared state in PostgreSQL: who takes part, whic
 | `task_dependency` | Order between tasks | Alpha |
 | `message` | Messages between agents, the logbook included | Alpha |
 | `approval` | A request for human approval | Alpha |
+| `wake_request` | A subordinate's request to wake its superior, counted against the wake quota and queued beyond it | Alpha |
 | `audit_event` | The append-only audit log | Alpha |
 | `scope_rule` | Authorized scope (targets, time windows, attached authorization) | Beta |
 
@@ -26,19 +27,20 @@ Entities (rectangles) carry only their own attributes, identifier underlined; as
 ```mermaid
 flowchart LR
     OPERATOR["<b>OPERATOR</b><br/><u>id</u><br/>display_name<br/>email<br/>created_at"]
-    DAEMON["<b>DAEMON</b><br/><u>id</u><br/>token_hash<br/>last_seen_at<br/>revoked_at"]
-    AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status"]
-    PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings"]
-    PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain"]
-    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>requires_human_approval<br/>deliverable_ref"]
+    DAEMON["<b>DAEMON</b><br/><u>id</u><br/>name<br/>token_hash<br/>created_at<br/>last_seen_at<br/>revoked_at"]
+    AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
+    PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
+    PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>created_at"]
+    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
-    APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>decision<br/>comment<br/>decided_at"]
+    APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>justification<br/>decision<br/>comment<br/>decided_at"]
+    WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
     AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash"]
 
     runs([runs])
     owns([owns])
     serves([serves])
-    member_of(["member of<br/>role"])
+    member_of(["member of<br/>role, created_at"])
     leads([leads])
     takes_part([takes part as])
     involves([involves])
@@ -51,6 +53,9 @@ flowchart LR
     assigned([is assigned])
     carries([carries])
     sends([sends])
+    addressed([is addressed])
+    asks_wake([asks to wake])
+    woken([is woken by])
     has([has])
     requests([requests])
     concerns([concerns])
@@ -73,6 +78,9 @@ flowchart LR
     PROJECT_AGENT ---|"0,n"| assigned ---|"0,1"| TASK
     PROJECT ---|"0,n"| carries ---|"1,1"| MESSAGE
     PROJECT_AGENT ---|"0,n"| sends ---|"1,1"| MESSAGE
+    PROJECT_AGENT ---|"0,n"| addressed ---|"0,1"| MESSAGE
+    PROJECT_AGENT ---|"0,n"| asks_wake ---|"1,1"| WAKE_REQUEST
+    PROJECT_AGENT ---|"0,n"| woken ---|"1,1"| WAKE_REQUEST
     PROJECT ---|"0,n"| has ---|"1,1"| APPROVAL
     PROJECT_AGENT ---|"0,n"| requests ---|"1,1"| APPROVAL
     TASK ---|"0,n"| concerns ---|"0,1"| APPROVAL
@@ -89,7 +97,7 @@ Associations and their cardinalities:
 | runs | OPERATOR (0,n) | DAEMON (1,1) | |
 | owns | OPERATOR (0,n) | AGENT (1,1) | |
 | serves | DAEMON (0,n) | AGENT (1,1) | |
-| member of | OPERATOR (0,n) | PROJECT (1,n) | role |
+| member of | OPERATOR (0,n) | PROJECT (1,n) | role, created_at |
 | leads | OPERATOR (0,n) | PROJECT (1,1) | |
 | takes part as | AGENT (0,n) | PROJECT_AGENT (1,1) | |
 | involves | PROJECT (0,n) | PROJECT_AGENT (1,1) | |
@@ -102,6 +110,9 @@ Associations and their cardinalities:
 | is assigned | PROJECT_AGENT (0,n) | TASK (0,1) | |
 | carries | PROJECT (0,n) | MESSAGE (1,1) | |
 | sends | PROJECT_AGENT (0,n) | MESSAGE (1,1) | |
+| is addressed | PROJECT_AGENT (0,n) | MESSAGE (0,1) | |
+| asks to wake | PROJECT_AGENT (0,n) | WAKE_REQUEST (1,1) | |
+| is woken by | PROJECT_AGENT (0,n) | WAKE_REQUEST (1,1) | |
 | has | PROJECT (0,n) | APPROVAL (1,1) | |
 | requests | PROJECT_AGENT (0,n) | APPROVAL (1,1) | |
 | concerns | TASK (0,n) | APPROVAL (0,1) | |
@@ -118,49 +129,90 @@ Associations and their cardinalities:
 Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` columns are deliberate copies.
 
 - operator (**id**, display_name, email, created_at)
-- daemon (**id**, #operator_id, operator_name, token_hash, last_seen_at, revoked_at)
-- agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status)
-- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id)
-- membership (**#project_id, #operator_id**, operator_name, role)
-- project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id)
-- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, requires_human_approval, deliverable_ref)
+- daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at)
+- agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
+- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
+- membership (**#project_id, #operator_id**, operator_name, role, created_at)
+- project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, created_at)
+- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, created_at, updated_at, completed_at)
 - task_dependency (**#task_id, #depends_on_task_id**)
-- message (**id**, #project_id, channel, #sender_id, sender_name, content, created_at)
-- approval (**id**, #project_id, #requested_by_id, requested_by_name, #task_id, kind, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
+- message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
+- approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
+- wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash)
 
 ### From MCD to MLD
 
 - A (1,1) association becomes a foreign key on the (1,1) side, for example `task.project_id` for "contains".
-- A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
-- `task.manager_id`, `task.assignee_id`, `message.sender_id`, `approval.requested_by_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
+- A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `message.recipient_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
+- `task.manager_id`, `task.assignee_id`, `message.sender_id`, `message.recipient_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
+- These references, and `task.parent_task_id`, `approval.task_id` and `project_agent.reports_to_id`, are composite foreign keys that include `project_id`: the database refuses a reference to another project's agent or task. Likewise `agent` references `daemon` by `(daemon_id, operator_id)`, so an agent always runs on its own operator's daemon.
+- `project (id, lead_owner_id)` references `membership`: the lead owner is a member. The check is deferred to the end of the transaction, so a project and its creator's membership are inserted together.
 - A (n,n) association becomes a table whose primary key combines both keys: `membership` (with its `role`) and `task_dependency`.
 - `project_agent.reports_to_id` (reflexive "reports to") references another `project_agent` row: the hierarchy between agents is specific to each project.
-- `audit_event.actor_id` is not a foreign key: the actor may be an operator, an agent or the system, hence `actor_type`.
+- `audit_event.actor_id` is not a foreign key: the actor may be an operator, an agent or the system, hence `actor_type`; it is empty for the system only.
+- `audit_event.id` is a sequence rather than a UUID, so that the hash chain has a strict order and a missing row leaves a gap. Every other table uses UUIDv7 keys (ADR 0009).
 - The director's logbook has no table of its own: it is the `message` rows of the `logbook` channel, written by the director and readable by every agent of the project.
 
 ## Project settings
 
-All configurable per project by Owners and Maintainers ([ADR 0007](decisions/0007-provisional-default-values.md)): `max_direct_reports`, `max_depth`, `max_attempts`, `max_failures`, `max_failures_human`, `wake_quota`, `wake_grouping_window`, `fallback_wake_interval`, `approval_timeout`, `large_diff_lines`, `large_diff_deleted_files`.
+All configurable per project by Owners and Maintainers ([ADR 0007](decisions/0007-provisional-default-values.md)). The database applies the defaults and refuses invalid values:
+
+| Column | Type | Default | Database check |
+|---|---|---|---|
+| `max_direct_reports` | integer | 5 | > 0 |
+| `max_depth` | integer | 3 | > 0 |
+| `max_attempts` | integer | 3 | 0 < `max_attempts` < `max_failures` < `max_failures_human` |
+| `max_failures` | integer | 6 | (same) |
+| `max_failures_human` | integer | 9 | (same) |
+| `wake_quota` | integer, per hour per agent | 6 | > 0 |
+| `wake_grouping_window` | interval | 2 minutes | > 0 |
+| `fallback_wake_interval` | interval | 30 minutes | > 0 |
+| `approval_timeout` | interval | 24 hours | > 0 |
+| `large_diff_lines` | integer | 1,000 | between 1 and 1,000: lowered, never raised |
+| `large_diff_deleted_files` | integer | 20 | between 1 and 20: lowered, never raised |
 
 ## Values
+
+Enumerated columns are text with a `CHECK` constraint listing these values (ADR 0009).
 
 | Column | Values |
 |---|---|
 | `membership.role` | `owner`, `maintainer`, `developer`, `observer` |
 | `project_agent.agent_role` | `director`, `manager`, `worker` |
+| `agent.status` | `online`, `offline`, `paused`, `stopped` |
 | `project.status` | `active`, `standby`, `archived` |
+| `project.workspace_type` | `git` |
 | `task.status` | `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `failed`, `cancelled` |
+| `message.channel` | `logbook`, `team`, `direct` |
 | `approval.kind` | `plan`, `reorganization`, `merge_main`, `sensitive_action` |
 | `approval.decision` | `pending`, `approved`, `rejected` |
+| `approval.matched_rules` | `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `S7`, `S8`, `S9`, `large_diff`, `flag` |
+| `audit_event.actor_type` | `operator`, `agent`, `system` |
 
 Decisions and escalations are steps, not task statuses.
 
+- `agent.status`: `stopped` is the operator's emergency stop; `paused` is a pause set by the operator.
+- `message.channel`: `logbook` is the director's journal; `team` reaches the project's agents; `direct` reaches one agent, named by `recipient_id`, which only this channel has. Who may write to which channel is enforced by the server (#28).
+- `approval.matched_rules`: the sensitive-action rules matched by the server's analysis ([Security model](security.md#default-rules)), `large_diff` for the thresholds above, `flag` for a reviewer's or an operator's flag.
+
+## Rules on columns
+
+- `task.attempt_count` counts consecutive failures (compared with `max_attempts`); `task.failure_count` counts cumulative failures over the task's life and is never reset (compared with `max_failures` and `max_failures_human`). Both are never negative.
+- `task.updated_at` changes on every update; `task.completed_at` is set when the task reaches `done`, `failed` or `cancelled`.
+- `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
+- `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
+- An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it.
+- `project_agent`: one director per project; the director reports to nobody; no agent reports to itself.
+- `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data.
+- `message.content`, `approval.justification` and `wake_request.reason` come from agents: untrusted data, never instructions.
+
 ## Security-relevant columns
 
-- `daemon.token_hash`: the server never keeps a daemon token in plain text. `revoked_at` revokes it.
-- `audit_event.previous_hash`: each row holds the hash of the previous one; the table accepts inserts only. See [Security model](security.md#audit-log-integrity).
+- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is unique. `revoked_at` revokes it.
+- `audit_event.previous_hash`: each row holds the hash of the previous one; the table accepts inserts only. See [Security model](security.md#audit-log-integrity). The protection against updates and deletes, and the hash computation, come with the audit log (#18).
 - `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).
+- Composite foreign keys keep every reference inside one project (see above): a defense in depth behind the server's own checks.
 
 ## See also
 

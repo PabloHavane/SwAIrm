@@ -13,7 +13,7 @@ X-CSRF-Token: <the session's CSRF token>
 {"name": "laptop"}
 ```
 
-The answer (201) holds the daemon's `id`, `name`, `created_at`, `last_seen_at`, `revoked_at` and its `token`, for example `swd_Zk3…`. Copy the token into the daemon's configuration at once. It is never shown again, and nothing can retrieve it. If it is lost, revoke the daemon and register a new one.
+The answer (201) holds the daemon's `id`, `name`, `created_at`, `last_seen_at`, `revoked_at` and its `token`, for example `swd_Zk3…`. Copy the token into the daemon's configuration at once. It is never shown again, and nothing can retrieve it. If it is lost, revoke the daemon and register a new one. The answer carries `Cache-Control: no-store`, like every API answer, so no cache keeps it.
 
 - Names have 1 to 100 characters.
 - `GET /api/daemons` lists the signed-in operator's own daemons, without tokens.
@@ -39,6 +39,10 @@ The answer is 204, also when the daemon was already revoked.
 2. It then closes every live connection of that daemon. Since the revocation is already committed, a reconnection attempt finds the token revoked.
 
 Revocation is final. A database trigger refuses to change `revoked_at` once it is set, whoever runs the update, the table owner included. The same trigger protects revoked operator sessions.
+
+## For the connection layer
+
+A connection authenticated just before a revocation must not survive it. The connection layer therefore registers each connection in `LiveConnections` first, then checks again, in a new transaction, that the daemon is not revoked. It also commits the `last_seen_at` update made by `authenticate_daemon`.
 
 ## Database rights
 

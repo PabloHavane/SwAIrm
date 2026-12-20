@@ -47,6 +47,7 @@ def app_session(server_url: str) -> Iterator[Session]:
 def _register(client: TestClient, csrf: dict[str, str], name: str = "laptop") -> dict[str, str]:
     response = client.post("/api/daemons", json={"name": name}, headers=csrf)
     assert response.status_code == 201
+    assert response.headers["Cache-Control"] == "no-store"
     return response.json()  # type: ignore[no-any-return]
 
 

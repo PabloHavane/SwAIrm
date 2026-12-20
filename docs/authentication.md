@@ -79,6 +79,10 @@ Two independent controls:
 
 Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. The server then logs a warning once. See [TLS](tls.md).
 
+## Caching
+
+Every answer under `/api/` carries `Cache-Control: no-store`: some hold secrets, such as a CSRF token or a daemon token.
+
 ## Errors and enumeration
 
 - A failed sign-in answers 401 `Invalid email or password.`, whether the email is unknown or the password is wrong.

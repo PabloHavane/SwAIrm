@@ -216,7 +216,7 @@ Decisions and escalations are steps, not task statuses.
 ## Security-relevant columns
 
 - `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](authentication.md).
-- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is unique. `revoked_at` revokes it.
+- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at` and `revoked_at`, and never deletes one. See [Daemon registration](daemons.md).
 - `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).
 - `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).
 - Composite foreign keys keep every reference inside one project (see above): a defense in depth behind the server's own checks.

@@ -2,7 +2,7 @@
 
 Operators sign in to the web UI and the API with an email and a password. The server hashes passwords with Argon2id. It keeps sessions on its side and identifies them with a random token in a locked-down cookie. A request that changes state needs a CSRF token. Every route is rate limited. Error messages never tell whether an email is registered. Decisions and their reasons: [ADR 0010](decisions/0010-operator-authentication.md).
 
-Daemons do not use this. They authenticate with their own revocable tokens (issue #20).
+Daemons do not use this. They authenticate with their own revocable tokens ([Daemon registration](daemons.md)).
 
 ## Accounts
 

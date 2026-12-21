@@ -161,6 +161,10 @@ class LocalControl:
         """Report a task event that happened outside the gate (workspace, transfer)."""
         self._report(event, reason, task_id)
 
+    def report_tool(self, event: ReportEvent, tool: str, task_id: uuid.UUID | None) -> None:
+        """Trace a tool call the gate let through: ``tool_called`` or ``tool_failed``."""
+        self._report(event, None, task_id, tool)
+
     # --- Checks ----------------------------------------------------------------------
 
     def _general_refusal(self) -> ReportReason | None:
@@ -173,6 +177,11 @@ class LocalControl:
         if self.state is State.WITHDRAWN:
             return "withdrawn"
         return None
+
+    def serving(self) -> bool:
+        """Whether tools may run at all: not stopped, withdrawn, or without a policy."""
+        with self._lock:
+            return self._general_refusal() is None
 
     def check_tool(self, tool: str, task_id: uuid.UUID | None = None) -> None:
         """Allow one tool call, or raise ``Refused`` and report it."""
@@ -209,6 +218,12 @@ class LocalControl:
     def has_task(self, task_id: uuid.UUID) -> bool:
         with self._lock:
             return task_id in self._tasks
+
+    def is_live(self, task_id: uuid.UUID) -> bool:
+        """Held and not overdue: a task the agent may still be handed."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            return task is not None and not task.overdue
 
     def finish_task(self, task_id: uuid.UUID) -> None:
         with self._lock:

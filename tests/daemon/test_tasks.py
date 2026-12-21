@@ -10,7 +10,7 @@ import pytest
 
 from swairm_daemon.control import LocalControl
 from swairm_daemon.policy import CHECKLIST_VERSION, Policy
-from swairm_daemon.tasks import Tasks
+from swairm_daemon.tasks import NothingToSubmit, Tasks
 from swairm_daemon.transfer import TransferError, TransferRefused
 from swairm_daemon.workspace import WorkspaceError, Workspaces
 from swairm_shared.protocol import TaskOffer
@@ -84,7 +84,13 @@ def anyio_backend() -> str:
 
 
 def offer() -> TaskOffer:
-    return TaskOffer(task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example")
+    return TaskOffer(
+        task_id=uuid.uuid4(),
+        agent_name="worker-1",
+        agent_email="w@agents.example",
+        title="Fix the login form",
+        description="",
+    )
 
 
 def accepted(world: World) -> tuple[uuid.UUID, Path]:
@@ -103,7 +109,7 @@ def test_an_accepted_offer_gets_a_workspace_and_is_reported(world: World) -> Non
     workspace = world.tasks.workspaces.get(task.task_id)
     assert (workspace.path / "README.md").read_text() == "hello"
     assert world.control.has_task(task.task_id)
-    assert list(world.tasks.ready) == [task.task_id]
+    assert world.tasks.claim(object()) == (task, workspace.path)
     assert world.reports() == [("task_accepted", None)]
 
 
@@ -123,7 +129,7 @@ def test_a_task_without_a_workspace_is_refused(world: World, failure: Exception)
     assert world.tasks.accept(task) is False
     assert not world.control.has_task(task.task_id)
     assert world.reports() == [("task_refused", "workspace_unavailable")]
-    assert list(world.tasks.ready) == []
+    assert world.tasks.claim(object()) is None
 
 
 def test_a_stop_while_the_workspace_is_made_abandons_it(world: World) -> None:
@@ -225,6 +231,15 @@ def test_submit_sends_the_final_work_then_removes_the_workspace(world: World) ->
     assert [(t, final) for t, _, final in world.transfer.uploads] == [(task_id, True)]
     assert not path.exists()
     assert not world.control.has_task(task_id)
+
+
+def test_submit_without_a_commit_sends_nothing(world: World) -> None:
+    task_id, path = accepted(world)
+    with pytest.raises(NothingToSubmit):
+        world.tasks.submit(task_id)
+    assert world.transfer.uploads == []
+    assert path.exists()
+    assert world.control.has_task(task_id)
 
 
 def test_submit_keeps_the_task_when_the_upload_fails(world: World) -> None:
@@ -333,3 +348,78 @@ async def test_a_withdrawal_during_workspace_creation_reports_no_refusal(world: 
     assert ("task_accepted", None) not in events
     with pytest.raises(WorkspaceError):
         world.tasks.workspaces.get(task.task_id)
+
+
+# --- agent sessions -------------------------------------------------------------
+
+
+def test_a_task_is_bound_to_one_session(world: World) -> None:
+    task_id, path = accepted(world)
+    first, second = object(), object()
+    claimed = world.tasks.claim(first)
+    assert claimed is not None and claimed[1] == path
+    assert world.tasks.claim(second) is None
+    assert world.tasks.claim(first) == claimed  # the same task again, for its session
+    assert world.tasks.bound_to(task_id, first)
+    assert not world.tasks.bound_to(task_id, second)
+
+
+def test_a_released_task_goes_to_the_next_session(world: World) -> None:
+    task_id, _ = accepted(world)
+    first, second = object(), object()
+    world.tasks.claim(first)
+    world.tasks.release(first)
+    assert world.tasks.claim(second) is not None
+    assert world.tasks.bound_to(task_id, second)
+
+
+def test_a_stopped_task_is_never_handed_out(world: World) -> None:
+    accepted(world)
+    world.control.emergency_stop()
+    assert world.tasks.claim(object()) is None
+
+
+def test_a_submitted_task_is_no_longer_bound(world: World) -> None:
+    task_id, _ = accepted(world)
+    session = object()
+    world.tasks.claim(session)
+    commit(world.tasks.workspaces.get(task_id).path, "work.txt")
+    assert world.tasks.submit(task_id) is True
+    assert not world.tasks.bound_to(task_id, session)
+    assert world.tasks.claim(session) is None
+
+
+@pytest.mark.anyio
+async def test_waiting_ends_on_a_task_a_timeout_or_a_stop(world: World) -> None:
+    session = object()
+    assert await world.tasks.wait_for(session, 0.01, lambda: True) is None
+    assert await world.tasks.wait_for(session, 5, lambda: False) is None
+    accepted(world)
+    assert await world.tasks.wait_for(session, 5, lambda: True) is not None
+
+
+def test_an_overdue_task_is_skipped_for_the_next_one(world: World) -> None:
+    late, _ = accepted(world)
+    world.control.clock = lambda: 10.0**9
+    world.control.check_overdue()
+    fresh, _ = accepted(world)  # the quota no longer counts the overdue task
+    claimed = world.tasks.claim(object())
+    assert claimed is not None and claimed[0].task_id == fresh
+    assert late != fresh
+
+
+def test_a_task_being_submitted_is_never_handed_out(world: World) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    world.tasks.claim(owner := object())
+    world.tasks.release(owner)  # the agent hung up during the submission
+    seen: list[object] = []
+    upload = world.transfer.upload_work
+
+    def watch(task: uuid.UUID, bundle: bytes, final: bool) -> None:
+        seen.append(world.tasks.claim(object()))
+        upload(task, bundle, final)
+
+    world.transfer.upload_work = watch  # type: ignore[method-assign, assignment]
+    assert world.tasks.submit(task_id) is True
+    assert seen == [None]

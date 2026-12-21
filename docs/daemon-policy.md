@@ -50,7 +50,7 @@ When this list changes, its version goes up, and the daemon serves nothing until
 
 ## What the daemon enforces
 
-Every MCP tool call goes through the local gate first, then the server. The MCP server of issue #24 wraps each tool with the gate, and no tool runs without its consent. The daemon refuses a call, and reports it, in these cases:
+Every MCP tool call goes through the local gate first, then the server. The daemon wraps each of its [agent tools](agent-tools.md) with the gate, and no tool runs without its consent. The daemon refuses a call, and reports it, in these cases:
 
 | Reason | When |
 |---|---|
@@ -93,7 +93,7 @@ The daemon sends each refusal, command and task event to the server as a `report
 | Event | Reported when |
 |---|---|
 | `tool_refused` | A tool call is refused (details: `reason`, `tool`, `task_id`) |
-| `tool_called`, `tool_failed` | The agent called a tool, which succeeded or failed (details: `tool`, `task_id`); sent by the MCP server of issue #83 |
+| `tool_called`, `tool_failed` | The agent called a tool, which succeeded or failed (details: `tool`, `task_id`); sent for each call the gate lets through ([Agent tools](agent-tools.md#traces)) |
 | `task_accepted` | A task offer is accepted and its workspace created |
 | `task_refused` | A task is refused (details: `reason`, `task_id`); `workspace_unavailable` when its workspace cannot be created |
 | `task_overdue` | A task runs past `max_task_minutes` |

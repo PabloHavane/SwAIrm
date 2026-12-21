@@ -2,7 +2,7 @@
 
 The daemon gives each task a fresh Git workspace on the operator's machine. The agent works and commits there. The daemon builds bundles of that work and checks them before they leave ([ADR 0003](decisions/0003-agents-git-identity.md), [ADR 0005](decisions/0005-attached-agent-model.md)). This page describes the layout and the checks. The daemon cannot confine the agent's own shell and file tools: see [Limits](#limits).
 
-**Status.** Workspaces, their checks and the transfers are in place (issues #81, #82). The base bundles come from the forge connector (#32), and the agent submits its work with the `submit_work` tool (#83). Until #32, the server has no base bundle, so the daemon refuses tasks with `workspace_unavailable`.
+**Status.** Workspaces, their checks and the transfers are in place (issues #81, #82). The base bundles come from the forge connector (#32), and the agent takes and submits tasks with the [agent tools](agent-tools.md). Until #32, the server has no base bundle, so the daemon refuses tasks with `workspace_unavailable`.
 
 ## Layout
 
@@ -63,7 +63,7 @@ These caps are technical limits on what leaves the operator's machine, not gover
 
 ## Paths given to SwAIrm's tools
 
-Any MCP tool that reads a workspace file goes through one check. That check refuses:
+No [agent tool](agent-tools.md) takes a file path yet. Any future tool that reads a workspace file goes through one check. That check refuses:
 
 - absolute paths, `..`, and paths into `.git`;
 - a symbolic link at any step of the path;
@@ -73,7 +73,7 @@ Each step of the path is opened relative to the previous one without following l
 
 ## End of a task
 
-- **Task finished** (work submitted with `submit_work`, issue #83; or withdrawn after its work in progress was sent): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
+- **Task finished** (work submitted with [`submit_work`](agent-tools.md#submit_work); or withdrawn after its work in progress was sent): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
 - **Emergency stop**: the daemon stops serving the workspace and never touches it again. The workspace and the private copy stay on disk for the operator to inspect, and their paths are logged. Delete them yourself once you are done.
 
 ## Limits

@@ -5,6 +5,7 @@ description = "SwAIrm operator daemon: outbound connection, local MCP tools, tas
 requires-python = ">=3.14"
 license = "AGPL-3.0-only"
 dependencies = [
+    "mcp>=2.4.0",
     "pydantic>=2.14.4",
     "swairm-shared",
     "websockets>=17.4",

@@ -96,7 +96,12 @@ class Bridge:
         request = {"id": self._next_id, "tool": tool, "arguments": arguments}
         await self._stream.send(json.dumps(request).encode() + b"\n")
         answer = json.loads(await self._reader.receive_until(b"\n", MAX_ANSWER_BYTES))
-        if not isinstance(answer, dict) or answer.get("id") != self._next_id:
+        if not isinstance(answer, dict):
+            raise ValueError("unexpected answer")
+        if answer.get("id") is None and answer.get("ok") is False:
+            # The daemon refused the session itself (too many, malformed): it hangs up.
+            await self._drop()
+        elif answer.get("id") != self._next_id:
             raise ValueError("unexpected answer")
         return answer
 

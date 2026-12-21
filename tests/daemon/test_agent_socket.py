@@ -277,6 +277,7 @@ async def test_sessions_beyond_the_cap_are_refused(
     assert (await first.call("wait_for_task", {"timeout_seconds": 1})).is_error is False
     late = await second.call("wait_for_task", {"timeout_seconds": 1})
     assert late.is_error is True
+    assert "Too many sessions" in _text(late)
 
 
 @needs_unix_sockets

@@ -24,7 +24,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
 RUN groupadd --system --gid 10001 swairm \
-    && useradd --system --uid 10001 --gid swairm --no-create-home --shell /usr/sbin/nologin swairm
+    && useradd --system --uid 10001 --gid swairm --no-create-home --shell /usr/sbin/nologin swairm \
+    && install -d -o 10001 -g 10001 -m 700 /var/lib/swairm /var/lib/swairm/bundles
 # The virtual environment stays owned by root: the server cannot modify its own code.
 COPY --from=builder /app/.venv /app/.venv
 # Migrations, for swairm-db setup and the server's startup check of the schema revision.

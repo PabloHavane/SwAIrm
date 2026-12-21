@@ -8,25 +8,35 @@ from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from swairm_server import daemon_link, daemons, projects
+from swairm_server import bundles, daemon_link, daemons, projects
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
 
 
-def create_app(database_url: str | None = None, settings: AuthSettings | None = None) -> FastAPI:
+def create_app(
+    database_url: str | None = None,
+    settings: AuthSettings | None = None,
+    bundle_store: bundles.BundleStore | None = None,
+) -> FastAPI:
     """Build the server application.
 
     At startup the server connects with ``database_url``, else SWAIRM_DATABASE_URL,
     and refuses to start without one, or if its database role has more rights than
     it needs (docs/database-roles.md). Authentication settings come from ``settings``,
     else from the environment (docs/authentication.md); an invalid value stops the server.
+    Git bundles are kept in ``bundle_store``, else in SWAIRM_BUNDLE_DIR; without one,
+    the bundle routes answer 503 (docs/daemon-protocol.md).
 
     The interactive API docs and the OpenAPI schema are disabled: they are not needed
     to run the server, and every exposed route widens the attack surface.
     """
 
+    store = bundle_store or bundles.BundleStore.from_env()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if store is not None:
+            store.prepare()
         url = database_url or os.environ.get("SWAIRM_DATABASE_URL")
         if not url:
             raise RuntimeError("Set SWAIRM_DATABASE_URL: the server needs its database.")
@@ -52,6 +62,7 @@ def create_app(database_url: str | None = None, settings: AuthSettings | None = 
     app.state.live_connections = daemons.LiveConnections()
     app.include_router(daemons.build_router())
     app.include_router(daemon_link.build_router())
+    app.include_router(bundles.build_router(store, limiters))
     app.include_router(projects.build_router())
 
     @app.get("/health")

@@ -68,7 +68,7 @@ cp .env.example .env      # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASS
 docker compose up --build --wait
 curl http://127.0.0.1:8000/health
 docker compose exec server swairm-operator create --email you@example.org --name You
-docker compose down       # add --volumes to delete the database
+docker compose down       # add --volumes to delete the database and the bundles
 ```
 
 - Compose refuses to start without `POSTGRES_PASSWORD` and `SWAIRM_SERVER_DB_PASSWORD`. Never commit `.env`.

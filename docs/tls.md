@@ -46,3 +46,7 @@ Then set it in `.env`, for example `FORWARDED_ALLOW_IPS=172.18.0.1`, and restart
 ## Limits
 
 - The connection between the server and PostgreSQL is not encrypted: in alpha both stay on Compose's private network ([Database roles](database-roles.md)).
+
+## Request size
+
+Daemons upload Git bundles of up to 50 MiB to `PUT /api/daemon/tasks/{task_id}/work` ([Bundles](daemon-protocol.md#bundles)). If your proxy limits request bodies, allow at least that much on this route. The server checks the size itself.

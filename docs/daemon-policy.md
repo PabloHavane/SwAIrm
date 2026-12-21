@@ -80,22 +80,24 @@ Every 30 seconds, the daemon marks the tasks that have run longer than `max_task
 - Closing the daemon's terminal (`SIGHUP`) is also an emergency stop: an agent left unsupervised is cut off.
 - Only one daemon runs per user.
 
-The emergency stop abandons each [task workspace](task-workspaces.md#end-of-a-task): it stays on disk for you to inspect. Sending the work in progress on withdrawal comes with the transport to the server (issue #82); until then, a withdrawal only cuts the tools and reports.
+The emergency stop abandons each [task workspace](task-workspaces.md#end-of-a-task): it stays on disk for you to inspect. A withdrawal sends each task's work in progress first, for up to 2 minutes, then deletes the workspaces ([Work in progress](daemon-protocol.md#work-in-progress)).
 
 ## Reports to the server
 
-The daemon sends each refusal and command to the server as a `report` message ([Daemon connection and protocol](daemon-protocol.md#messages)).
+The daemon sends each refusal, command and task event to the server as a `report` message ([Daemon connection and protocol](daemon-protocol.md#messages)).
 
 - **Order**: the operator's commands (`emergency_stop`, `withdrawn`, `paused`, `resumed`) and the tasks an emergency stop abandons go first. They are never dropped.
-- **Offline**: reports wait while the daemon is offline. At most 200 refusal reports are kept: past that, the oldest are dropped. All waiting reports leave at the next connection.
-- **Rate**: the daemon sends at most 18 reports a minute, below the server's limit of 20, and at most 10 of them are refusals. A flood of refused tool calls therefore cannot get the connection closed. The rest of the budget stays free for the operator's commands, so an emergency stop leaves at once. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
+- **Offline**: reports wait while the daemon is offline. At most 200 of the other reports (refusals, task events, tool calls) are kept: past that, the oldest are dropped. All waiting reports leave at the next connection.
+- **Rate**: the daemon sends at most 18 reports a minute, below the server's limit of 20, and at most 10 of them are other reports. A flood of refused tool calls therefore cannot get the connection closed. The rest of the budget stays free for the operator's commands, so an emergency stop leaves at once. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
 
 | Event | Reported when |
 |---|---|
 | `tool_refused` | A tool call is refused (details: `reason`, `tool`, `task_id`) |
-| `task_refused` | A task is refused (details: `reason`, `task_id`) |
+| `tool_called`, `tool_failed` | The agent called a tool, which succeeded or failed (details: `tool`, `task_id`); sent by the MCP server of issue #83 |
+| `task_accepted` | A task offer is accepted and its workspace created |
+| `task_refused` | A task is refused (details: `reason`, `task_id`); `workspace_unavailable` when its workspace cannot be created |
 | `task_overdue` | A task runs past `max_task_minutes` |
-| `task_abandoned` | An emergency stop abandons a task's workspace |
+| `task_abandoned` | An emergency stop abandons a task's workspace (`stopped`), or the daemon refuses to bundle it (`workspace_refused`) |
 | `emergency_stop`, `paused`, `resumed`, `withdrawn` | The operator's commands |
 
 Reasons are fixed codes, never free text from the daemon.

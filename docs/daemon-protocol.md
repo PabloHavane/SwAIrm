@@ -67,7 +67,8 @@ Each message is a JSON text frame of at most 64 KiB, with a `type` field. Protoc
 | `hello` | daemon | `protocol`, `daemon_version` | First message, within 10 s of connecting |
 | `welcome` | server | `protocol`, `daemon_id`, `heartbeat_seconds` | The connection is ready |
 | `ping` | daemon | none | Heartbeat |
-| `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
+| `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, or a task event, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
+| `task_offer` | server | `task_id`, `agent_name`, `agent_email` | A task for the daemon's agent, sent just before a `pong` ([Task offers](#task-offers)) |
 | `pong` | server | none | Answer to `ping` |
 | `error` | server | `code`: `malformed_message`, `unexpected_message` or `unsupported_protocol` | Sent just before the server closes the connection |
 
@@ -91,6 +92,45 @@ Unknown types, unknown or missing fields, wrong types, binary frames and frames 
 The server checks the size of a frame once it is received. Uvicorn refuses larger frames before receiving them in full, with `--ws-max-size 65536` as set in the Docker image: start the server with that option if you run it another way.
 
 A daemon speaking another protocol version gets `unsupported_protocol` and stops: update it.
+
+## Task offers
+
+The server queues each task offer for the daemon and sends the queue just before its next `pong`. The daemon reads the offers while it waits for the `pong`, so each side only ever sends in turn. At most 32 offers wait per daemon. Past that, or when the daemon is offline, the server queues nothing and offers the task again later. Task assignment itself comes with issue #26.
+
+`agent_name` and `agent_email` are the Git identity the agent commits under. They follow a strict pattern (letters, digits, `.`, `_`, `-`; a lowercase address), so they can be written into a Git config safely. An offer that breaks it is a protocol error.
+
+For each offer, the daemon:
+
+1. asks its [local policy](daemon-policy.md) whether it may take the task (paused, quota…); if not, it reports `task_refused` with the reason;
+2. downloads the task's base bundle and creates the [task workspace](task-workspaces.md);
+3. reports `task_accepted`, or `task_refused` with reason `workspace_unavailable` if step 2 failed.
+
+## Bundles
+
+Git bundles are larger than a WebSocket frame, so they travel over HTTPS, on the same server, with the daemon token in `Authorization: Bearer`:
+
+| Route | Purpose |
+|---|---|
+| `GET /api/daemon/tasks/{task_id}/base` | The base bundle the task workspace starts from |
+| `PUT /api/daemon/tasks/{task_id}/work` | The agent's work: work in progress, or the submission with `?final=true` |
+
+- A daemon reaches only the tasks assigned to one of its agents, while they are `assigned` or `in_progress`. An unknown or revoked token, another daemon's task and a task in another state all get the same `404`, so a daemon learns nothing about other tasks. Each of these `404` counts as an authentication attempt ([Authentication](authentication.md)).
+- Requests with an `Origin` header are refused (`403`): browsers cannot use these routes.
+- Each daemon may make 12 transfers a minute (`429` past that), on top of the server's per-address limit.
+- An upload is a Git bundle (`Content-Type: application/x-git-bundle`, `415` otherwise) of at most 50 MiB, with a `Content-Length` (`411` without, `413` over). The server streams it to disk within that length, checks the bundle signature (`422`), and checks again, at the end, that the task is still the daemon's.
+- The server keeps the **latest bundle per task**, readable by the server only. Each accepted upload is recorded in the audit log as `task.work_received`, on behalf of the agent, with `final`, the size in bytes and the SHA-256. The forge connector (#32) checks a bundle fully before pushing it ([ADR 0003](decisions/0003-agents-git-identity.md)).
+- The base bundle comes from the forge connector (#32), one per project. Until then, the route answers `404` and the daemon refuses tasks with `workspace_unavailable`.
+- A server without bundle storage (`SWAIRM_BUNDLE_DIR` unset) answers `503`. The Docker image sets it to a volume.
+
+The daemon sends its token to the configured server only. It uses HTTPS with certificate checks and follows no redirect. It downloads at most 512 MiB for a base bundle, and never sends more than 50 MiB.
+
+### Work in progress
+
+A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload is retried at the next tick.
+
+On a withdrawal, the daemon sends each task's work once more, for up to 2 minutes, then deletes the workspaces. A workspace whose work could not be sent is left on disk, and its path is logged.
+
+If the daemon refuses to bundle a workspace, the task ends for good. The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused`. It never retries.
 
 ## Heartbeat
 

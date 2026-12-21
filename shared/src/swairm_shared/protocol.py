@@ -25,11 +25,25 @@ HELLO_TIMEOUT_SECONDS: Final = 10
 # WebSocket close code for a refused connection or message (RFC 6455: policy violation).
 CLOSE_POLICY_VIOLATION: Final = 1008
 
+# Git bundles travel over HTTPS, outside the WebSocket (docs/daemon-protocol.md).
+# Technical caps, applied by both sides: a work bundle the daemon sends, and the
+# base bundle it downloads to create a task workspace.
+MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
+MAX_BASE_BUNDLE_BYTES: Final = 512 * 1024 * 1024
+BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
+
+# The Git identity an agent commits under: checked before it reaches a Git config.
+AGENT_NAME_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"
+AGENT_EMAIL_PATTERN: Final = r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$"
+
 ErrorCode = Literal["malformed_message", "unexpected_message", "unsupported_protocol"]
 
 # What the daemon's local policy did, reported to the server (docs/daemon-policy.md).
 ReportEvent = Literal[
+    "tool_called",
+    "tool_failed",
     "tool_refused",
+    "task_accepted",
     "task_refused",
     "task_overdue",
     "task_abandoned",
@@ -49,6 +63,8 @@ ReportReason = Literal[
     "paused",
     "withdrawn",
     "stopped",
+    "workspace_unavailable",
+    "workspace_refused",
 ]
 TOOL_NAME_PATTERN: Final = r"^[a-z][a-z0-9_]{0,63}$"
 
@@ -79,7 +95,8 @@ class Ping(_Message):
 
 
 class Report(_Message):
-    """Something the daemon's local policy did; the server records it, nothing more."""
+    """Something the daemon's local policy did, or a call the agent made through it
+    (``tool_called``, ``tool_failed``); the server records it, nothing more."""
 
     type: Literal["report"] = "report"
     event: ReportEvent
@@ -89,6 +106,16 @@ class Report(_Message):
 
 
 # --- Server to daemon ------------------------------------------------------------------
+
+
+class TaskOffer(_Message):
+    """A task for the daemon's agent. The daemon accepts it (``task_accepted``) or
+    refuses it (``task_refused``) under its local policy, and reports which."""
+
+    type: Literal["task_offer"] = "task_offer"
+    task_id: uuid.UUID
+    agent_name: str = Field(pattern=AGENT_NAME_PATTERN)
+    agent_email: str = Field(max_length=318, pattern=AGENT_EMAIL_PATTERN)
 
 
 class Welcome(_Message):
@@ -112,7 +139,7 @@ class Error(_Message):
 
 
 DaemonMessage = Annotated[Hello | Ping | Report, Field(discriminator="type")]
-ServerMessage = Annotated[Welcome | Pong | Error, Field(discriminator="type")]
+ServerMessage = Annotated[Welcome | Pong | Error | TaskOffer, Field(discriminator="type")]
 
 _daemon_messages: TypeAdapter[DaemonMessage] = TypeAdapter(DaemonMessage)
 _server_messages: TypeAdapter[ServerMessage] = TypeAdapter(ServerMessage)
@@ -134,7 +161,7 @@ def parse_daemon_message(frame: str | bytes) -> Hello | Ping | Report:
         raise ProtocolError("Not a valid daemon message.") from None
 
 
-def parse_server_message(frame: str | bytes) -> Welcome | Pong | Error:
+def parse_server_message(frame: str | bytes) -> Welcome | Pong | Error | TaskOffer:
     """Validate a frame received by the daemon."""
     try:
         return _server_messages.validate_json(_check_size(frame))

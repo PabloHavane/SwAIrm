@@ -373,3 +373,22 @@ def test_reports_do_not_replace_the_heartbeat(
         time.sleep(0.15)
         ws.send_json({"type": "report", "event": "resumed"})
         assert _closed(ws) == protocol.CLOSE_POLICY_VIOLATION
+
+
+def test_task_offers_go_out_before_the_next_pong(client: TestClient) -> None:
+    _, daemon = _daemon(client)
+    live: LiveConnections = client.app.state.live_connections  # type: ignore[attr-defined]
+    offer = protocol.TaskOffer(
+        task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example"
+    )
+
+    with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:
+        ws.send_json(HELLO)
+        ws.receive_json()
+        assert live.offer(uuid.UUID(daemon["id"]), offer) is True
+        ws.send_json({"type": "ping"})
+        first = ws.receive_text()
+        second = ws.receive_json()
+
+    assert protocol.parse_server_message(first) == offer
+    assert second == {"type": "pong"}

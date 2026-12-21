@@ -7,8 +7,8 @@ import anyio
 import pytest
 
 from swairm_server import daemon_link
-from swairm_server.daemons import LiveConnections
-from swairm_shared.protocol import CLOSE_POLICY_VIOLATION
+from swairm_server.daemons import MAX_PENDING_OFFERS, LiveConnections
+from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, TaskOffer
 
 
 class FakeWebSocket:
@@ -61,3 +61,39 @@ def test_close_others_keeps_only_the_given_connection() -> None:
 
     assert closed == ["old"]
     assert live.count(daemon_id) == 1
+
+
+def _task_offer() -> TaskOffer:
+    return TaskOffer(task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example")
+
+
+async def _noop() -> None:
+    return None
+
+
+def test_offers_wait_for_a_connected_daemon_only() -> None:
+    live = LiveConnections()
+    daemon_id = uuid.uuid4()
+    assert live.offer(daemon_id, _task_offer()) is False
+
+    forget = live.register(daemon_id, _noop)
+    first, second = _task_offer(), _task_offer()
+    assert live.offer(daemon_id, first) is True
+    assert live.offer(daemon_id, second) is True
+    assert live.take_offers(daemon_id) == [first, second]
+    assert live.take_offers(daemon_id) == []
+
+    live.offer(daemon_id, _task_offer())
+    forget()
+    assert live.take_offers(daemon_id) == []
+    assert live.offer(daemon_id, _task_offer()) is False
+
+
+def test_offers_are_capped_per_daemon() -> None:
+    live = LiveConnections()
+    daemon_id = uuid.uuid4()
+    live.register(daemon_id, _noop)
+    for _ in range(MAX_PENDING_OFFERS):
+        assert live.offer(daemon_id, _task_offer()) is True
+    assert live.offer(daemon_id, _task_offer()) is False
+    assert len(live.take_offers(daemon_id)) == MAX_PENDING_OFFERS

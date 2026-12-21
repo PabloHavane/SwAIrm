@@ -18,9 +18,9 @@ import swairm_daemon
 from swairm_daemon import link
 from swairm_daemon.config import Settings
 from swairm_daemon.control import Outbox
-from swairm_daemon.link import Channel, Stopped, backoff, run, session
+from swairm_daemon.link import MAX_OFFERS_PER_HEARTBEAT, Channel, Stopped, backoff, run, session
 from swairm_shared import protocol
-from swairm_shared.protocol import Pong, ProtocolError, Report, Welcome
+from swairm_shared.protocol import Pong, ProtocolError, Report, TaskOffer, Welcome
 
 pytestmark = pytest.mark.anyio
 TOKEN = "swd_x"  # noqa: S105 (not a real token)
@@ -315,3 +315,36 @@ def test_the_daemon_code_never_serves() -> None:
         if name in _SERVING_NAMES
     ]
     assert found == []
+
+
+def _offer() -> str:
+    return protocol.encode(
+        TaskOffer(task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example")
+    )
+
+
+async def test_task_offers_before_a_pong_are_handed_over() -> None:
+    offers: list[TaskOffer] = []
+    first, second = _offer(), _offer()
+    channel = Script(WELCOME, first, second, PONG)
+
+    with pytest.raises(Done):
+        await session(channel, wait=_stop_after(1, []), on_offer=offers.append)
+
+    assert [protocol.encode(offer) for offer in offers] == [first, second]
+
+
+async def test_a_task_offer_without_a_handler_ends_the_session() -> None:
+    with pytest.raises(ProtocolError):
+        await session(Script(WELCOME, _offer(), PONG), wait=_stop_after(10, []))
+
+
+async def test_a_task_offer_instead_of_a_welcome_ends_the_session() -> None:
+    with pytest.raises(ProtocolError):
+        await session(Script(_offer()), on_offer=lambda _: None)
+
+
+async def test_a_flood_of_task_offers_ends_the_session() -> None:
+    offers = [_offer() for _ in range(MAX_OFFERS_PER_HEARTBEAT + 1)]
+    with pytest.raises(ProtocolError, match="Too many"):
+        await session(Script(WELCOME, *offers, PONG), on_offer=lambda _: None)

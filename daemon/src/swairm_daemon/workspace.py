@@ -6,9 +6,9 @@ base bundle sent by the server, and builds the bundles of the agent's work
 prompt-injected, and Git warns that running Git inside an untrusted ``.git`` is
 unsafe (git(1), SECURITY). So the daemon:
 
-- keeps a private repository per task, outside the workspace, and only fetches
-  the task branch from the workspace into it; every other Git command runs in the
-  private repository, never in the workspace;
+- keeps a private repository per task, outside the workspace; once the agent has
+  the workspace, the daemon only fetches the task branch from it into that
+  private repository, and runs every other Git command there;
 - runs Git with a scrubbed environment, no system or global configuration, hooks
   and the file system monitor off, and local file transport only;
 - refuses a workspace whose Git directory holds links, special files, hard-linked
@@ -35,6 +35,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from swairm_shared import protocol
+
 log = logging.getLogger(__name__)
 
 TASK_BRANCH = "task"
@@ -42,16 +44,16 @@ TASK_REF = f"refs/heads/{TASK_BRANCH}"
 BASE_REF = "refs/heads/base"
 # Technical caps on what leaves the operator's machine and on what the daemon
 # unpacks; the server applies its own (ADR 0003).
-MAX_BUNDLE_BYTES = 50 * 1024 * 1024
+MAX_BUNDLE_BYTES = protocol.MAX_BUNDLE_BYTES
 MAX_BUNDLE_OBJECTS = 100_000
-MAX_BASE_BUNDLE_BYTES = 512 * 1024 * 1024
+MAX_BASE_BUNDLE_BYTES = protocol.MAX_BASE_BUNDLE_BYTES
 MAX_PATH_LENGTH = 1024
 GIT_TIMEOUT_SECONDS = 120
 
 _SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _REF = re.compile(r"^refs/heads/[A-Za-z0-9._/-]{1,200}$")
-AUTHOR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
-AUTHOR_EMAIL = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$")
+AUTHOR_NAME = re.compile(protocol.AGENT_NAME_PATTERN)
+AUTHOR_EMAIL = re.compile(protocol.AGENT_EMAIL_PATTERN)
 
 # Files in the Git directory that change which objects or history Git sees, or
 # that could run code. None may exist in a workspace.
@@ -81,9 +83,9 @@ class WorkspaceError(Exception):
     """A workspace cannot be created, used or sent; nothing was done."""
 
 
-def _git(
-    *args: str, cwd: Path, home: Path, git_dir: Path | None = None, work_tree: bool = True
-) -> str:
+def _run_git(
+    args: tuple[str, ...], cwd: Path, home: Path, git_dir: Path | None, work_tree: bool
+) -> subprocess.CompletedProcess[str]:
     # A scrubbed environment: no inherited GIT_* variable, no user configuration,
     # local file transport only, no lazy fetch, no replacement objects.
     env = {
@@ -121,6 +123,19 @@ def _git(
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise WorkspaceError(f"git {args[0]} failed to run") from error
+    return done
+
+
+def _git_status(*args: str, cwd: Path, home: Path, git_dir: Path) -> int:
+    """Run Git in a bare repository; return its exit code."""
+    return _run_git(args, cwd, home, git_dir, work_tree=False).returncode
+
+
+def _git(
+    *args: str, cwd: Path, home: Path, git_dir: Path | None = None, work_tree: bool = True
+) -> str:
+    """Run Git; return its output, or raise ``WorkspaceError`` if it fails."""
+    done = _run_git(args, cwd, home, git_dir, work_tree)
     if done.returncode != 0:
         detail = done.stderr.strip().splitlines()[-1:] or [""]
         raise WorkspaceError(f"git {args[0]} failed: {detail[0][:200]}")
@@ -242,11 +257,12 @@ class Workspace:
         return _git(*args, cwd=self.private, home=self.home, git_dir=self.private, work_tree=False)
 
     def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
-        try:
-            self._private_git("merge-base", "--is-ancestor", ancestor, descendant)
-        except WorkspaceError:
-            return False
-        return True
+        # Exit code 1 means "not an ancestor"; anything else is a Git failure.
+        code = _git_status("merge-base", "--is-ancestor", ancestor, descendant,
+                           cwd=self.private, home=self.home, git_dir=self.private)  # fmt: skip
+        if code not in (0, 1):
+            raise WorkspaceError("git merge-base failed")
+        return code == 0
 
     def bundle(self) -> bytes | None:
         """The task branch's new commits as a checked bundle; None if there are none."""
@@ -346,7 +362,10 @@ class Workspaces:
     def check(self) -> None:
         """Refuse an unsafe workspace root or state directory."""
         check_root(self.root, self.home)
-        self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise WorkspaceError(f"cannot create {self.state.parent}") from error
         _private_dir(self.state)
         if self.state.stat().st_mode & 0o077:
             raise WorkspaceError(f"{self.state} must be private to you: chmod 700 it")

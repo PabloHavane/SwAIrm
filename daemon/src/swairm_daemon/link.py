@@ -22,7 +22,7 @@ from websockets.exceptions import InvalidStatus, SecurityError, WebSocketExcepti
 from swairm_daemon.config import Settings
 from swairm_daemon.control import URGENT_EVENTS, Outbox
 from swairm_shared import protocol
-from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, Welcome
+from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, TaskOffer, Welcome
 
 VERSION: Final = version("swairm-daemon")
 BACKOFF_BASE_SECONDS: Final = 1.0
@@ -36,6 +36,8 @@ REPORTS_PER_MINUTE: Final = 18
 REFUSALS_PER_MINUTE: Final = 10
 # A hostile or broken server must not make the daemon ping in a tight loop.
 MIN_HEARTBEAT_SECONDS: Final = 5
+# The server queues at most this many offers per heartbeat; more is a protocol error.
+MAX_OFFERS_PER_HEARTBEAT: Final = 32
 
 _log = logging.getLogger(__name__)
 
@@ -81,7 +83,7 @@ def backoff(attempt: int, rng: Callable[[], float] = random.random) -> float:
     return max(BACKOFF_BASE_SECONDS, ceiling * rng())
 
 
-async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | Error:
+async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | TaskOffer:
     with anyio.fail_after(timeout):
         frame = await channel.recv()
     message = protocol.parse_server_message(frame)
@@ -100,8 +102,12 @@ async def session(
     clock: Callable[[], float] = time.monotonic,
     wait_urgent: Callable[[float], Awaitable[None]] | None = None,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
+    on_offer: Callable[[TaskOffer], None] | None = None,
 ) -> None:
     """Run one connection until it breaks; raises on any protocol violation.
+
+    The server sends task offers just before a ``pong``; each goes to ``on_offer``,
+    which only queues it. Without ``on_offer``, an offer is a protocol error.
 
     Pending local policy reports are sent before each ping: the operator's commands
     first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` refusals,
@@ -136,8 +142,7 @@ async def session(
             )
             sent, refusals = sent + total, refusals + refused
         await channel.send(protocol.encode(Ping()))
-        if not isinstance(await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS), Pong):
-            raise ProtocolError("Expected a pong.")
+        await _await_pong(channel, on_offer)
         window_left = max(0.0, window_start + 60 - clock())
         if outbox is not None and sent >= REPORTS_PER_MINUTE:
             # Out of budget: wait for the next window, whatever is pending.
@@ -147,6 +152,19 @@ async def session(
             await wait_urgent(min(heartbeat, window_left))
         else:
             await wait(heartbeat)
+
+
+async def _await_pong(channel: Channel, on_offer: Callable[[TaskOffer], None] | None) -> None:
+    """Read the answer to a ping: task offers, if any, then the pong."""
+    with anyio.fail_after(protocol.HEARTBEAT_TIMEOUT_SECONDS):
+        for _ in range(MAX_OFFERS_PER_HEARTBEAT + 1):
+            message = await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS)
+            if isinstance(message, Pong):
+                return
+            if not isinstance(message, TaskOffer) or on_offer is None:
+                raise ProtocolError("Expected a pong.")
+            on_offer(message)
+    raise ProtocolError("Too many task offers at once.")
 
 
 async def _send_reports(
@@ -170,6 +188,7 @@ async def run(
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     rng: Callable[[], float] = random.random,
     outbox: Outbox | None = None,
+    on_offer: Callable[[TaskOffer], None] | None = None,
 ) -> None:
     """Stay connected to the server; returns only by raising ``Stopped``."""
     attempt = 0
@@ -181,7 +200,7 @@ async def run(
         started = time.monotonic()
         try:
             async with connector(settings.url, settings.token) as channel:
-                await session(channel, welcomed, outbox=outbox)
+                await session(channel, welcomed, outbox=outbox, on_offer=on_offer)
         except InvalidStatus as error:
             status = error.response.status_code
             if status in (401, 403):

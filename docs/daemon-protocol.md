@@ -22,6 +22,8 @@ The daemon connects out to the server over a TLS WebSocket (`wss://`), authentic
 
    `--token-file PATH` and `--policy PATH` read the token and the policy from other files.
 
+5. Attach your agent: it starts `swairm-daemon mcp` as its MCP server ([Agent tools](agent-tools.md), [Attaching Claude Code](claude-code.md)).
+
 Ctrl+C is the local emergency stop. Ctrl+\ withdraws the agent. Other local commands: [Daemon local policy](daemon-policy.md#local-commands).
 
 The daemon refuses to start in any of these cases:
@@ -68,7 +70,7 @@ Each message is a JSON text frame of at most 64 KiB, with a `type` field. Protoc
 | `welcome` | server | `protocol`, `daemon_id`, `heartbeat_seconds` | The connection is ready |
 | `ping` | daemon | none | Heartbeat |
 | `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, or a task event, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
-| `task_offer` | server | `task_id`, `agent_name`, `agent_email` | A task for the daemon's agent, sent just before a `pong` ([Task offers](#task-offers)) |
+| `task_offer` | server | `task_id`, `agent_name`, `agent_email`, `title`, `description` | A task for the daemon's agent, sent just before a `pong` ([Task offers](#task-offers)) |
 | `pong` | server | none | Answer to `ping` |
 | `error` | server | `code`: `malformed_message`, `unexpected_message` or `unsupported_protocol` | Sent just before the server closes the connection |
 
@@ -99,11 +101,13 @@ The server queues each task offer for the daemon and sends the queue just before
 
 `agent_name` and `agent_email` are the Git identity the agent commits under. They follow a strict pattern (letters, digits, `.`, `_`, `-`; a lowercase address), so they can be written into a Git config safely. An offer that breaks it is a protocol error.
 
+`title` (1 to 200 characters) and `description` (up to 8000 characters) are written by another agent. The daemon hands them to its agent as untrusted data ([Agent tools](agent-tools.md#untrusted-content)). With these caps, an offer fits one message even when every character is escaped.
+
 For each offer, the daemon:
 
 1. asks its [local policy](daemon-policy.md) whether it may take the task (paused, quota…); if not, it reports `task_refused` with the reason;
 2. downloads the task's base bundle and creates the [task workspace](task-workspaces.md);
-3. reports `task_accepted`, or `task_refused` with reason `workspace_unavailable` if step 2 failed.
+3. reports `task_accepted`, or `task_refused` with reason `workspace_unavailable` if step 2 failed. An accepted task waits for the agent's [`wait_for_task`](agent-tools.md#wait_for_task).
 
 ## Bundles
 

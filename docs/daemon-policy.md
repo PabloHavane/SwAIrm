@@ -11,7 +11,7 @@ The daemon never launches nor kills the agent. Stopping the agent's process is t
 ```toml
 # The isolation checklist version you have read and applied (see below).
 isolation_checklist = 1
-# Where the daemon creates one workspace per task (issue #24).
+# Where the daemon creates one workspace per task, outside your home directory.
 workspace_root = "/srv/swairm-tasks"
 # The MCP tools your agent may call. None by default.
 allowed_tools = ["wait_for_task", "submit_work"]
@@ -31,7 +31,8 @@ The daemon refuses the file if any of these holds, and logs why:
 **Fail closed.** The daemon still connects, but serves no tool and accepts no task, when:
 
 - the policy file is missing, unreadable or invalid;
-- `isolation_checklist` does not match the current checklist version.
+- `isolation_checklist` does not match the current checklist version;
+- `workspace_root` is unsafe to use: inside your home directory or containing it, a symbolic link, someone else's, or writable by other users ([Task workspaces](task-workspaces.md#layout)).
 
 Fix the file, then restart the daemon: it reads the policy once, at start.
 
@@ -79,7 +80,7 @@ Every 30 seconds, the daemon marks the tasks that have run longer than `max_task
 - Closing the daemon's terminal (`SIGHUP`) is also an emergency stop: an agent left unsupervised is cut off.
 - Only one daemon runs per user.
 
-Sending the work in progress and abandoning the task workspaces act on the task workspaces of issue #24. Until then, these steps have no workspace to act on, and the commands only cut the tools and report.
+The emergency stop abandons each [task workspace](task-workspaces.md#end-of-a-task): it stays on disk for you to inspect. Sending the work in progress on withdrawal comes with the transport to the server (issue #82); until then, a withdrawal only cuts the tools and reports.
 
 ## Reports to the server
 

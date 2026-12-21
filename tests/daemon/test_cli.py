@@ -11,7 +11,7 @@ import pytest
 
 from swairm_daemon import cli
 from swairm_daemon.config import ConfigError, Settings
-from swairm_daemon.control import LocalControl, State
+from swairm_daemon.control import LocalControl, Refused, State
 from swairm_daemon.policy import CHECKLIST_VERSION, Policy
 
 POLICY = Policy(
@@ -123,3 +123,25 @@ def test_a_stale_pid_file_naming_a_live_process_is_not_trusted(tmp_path: Path) -
 
 def test_only_the_daemon_command_line_is_accepted() -> None:
     assert not cli._is_daemon(os.getpid())  # pytest is not the daemon
+
+
+def test_a_workspace_root_inside_home_fails_closed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    policy = POLICY.model_copy(update={"workspace_root": str(home / "tasks")})
+    control = cli.local_control(policy, home=home)
+    assert control.policy is None
+    with pytest.raises(Refused):
+        control.check_tool("submit_work")
+
+
+def test_a_safe_workspace_root_wires_the_emergency_stop(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    policy = POLICY.model_copy(update={"workspace_root": str(tmp_path / "tasks")})
+    control = cli.local_control(policy, home=home)
+    assert control.policy is policy
+    assert (tmp_path / "tasks").is_dir()
+    abandon = control.abandon_workspace
+    assert getattr(abandon, "__self__", None) is not None
+    assert abandon.__func__ is cli.Workspaces.abandon  # type: ignore[attr-defined]

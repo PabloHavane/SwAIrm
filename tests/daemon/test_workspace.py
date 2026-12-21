@@ -335,3 +335,15 @@ def test_abandon_keeps_the_workspace_on_disk_but_stops_serving_it(
     assert space.path.exists()
     with pytest.raises(WorkspaceError, match="no workspace"):
         spaces.get(space.task_id)
+
+
+def test_remove_does_not_follow_a_workspace_swapped_for_a_link(
+    tmp_path: Path, spaces: Workspaces, space: Workspace
+) -> None:
+    keep = tmp_path / "keep"
+    keep.mkdir()
+    (keep / "file").write_text("keep")
+    space.path.rename(tmp_path / "moved")
+    space.path.symlink_to(keep)
+    spaces.remove(space.task_id)
+    assert (keep / "file").read_text() == "keep"

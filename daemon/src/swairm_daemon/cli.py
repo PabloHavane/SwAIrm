@@ -2,6 +2,7 @@
 
     swairm-daemon run --server wss://swairm.example.org [--token-file PATH] [--policy PATH]
     swairm-daemon pause | resume | withdraw | stop
+    swairm-daemon mcp       (started by the agent: its stdio MCP server)
 
 In the terminal running the daemon, Ctrl+C is the emergency stop and Ctrl+\\ withdraws
 the agent. The commands work from any terminal of the same user (docs/daemon-policy.md).
@@ -19,6 +20,8 @@ from typing import Final
 
 import anyio
 
+from swairm_daemon import mcp_bridge
+from swairm_daemon.agent_socket import AgentSocket, AgentSocketError, socket_path
 from swairm_daemon.config import ConfigError, Settings, connect_url, read_private_file, read_token
 from swairm_daemon.control import LocalControl, Outbox
 from swairm_daemon.link import Stopped, open_channel, run
@@ -30,6 +33,7 @@ from swairm_daemon.workspace import WorkspaceError, Workspaces
 CONFIG_DIR: Final = Path.home() / ".config" / "swairm"
 STATE_DIR: Final = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
 PID_FILE: Final = STATE_DIR / "swairm" / "daemon.pid"
+AGENT_STATE: Final = STATE_DIR / "swairm"
 # The emergency stop gives its report this long to reach the server, then exits anyway.
 STOP_REPORT_SECONDS: Final = 2.0
 WITHDRAW_REPORT_SECONDS: Final = 10.0
@@ -135,7 +139,19 @@ async def _watch_overdue(control: LocalControl) -> None:
         control.check_overdue()
 
 
-async def supervise(settings: Settings, control: LocalControl, tasks: Tasks | None = None) -> None:
+async def _serve_agent(control: LocalControl, tasks: Tasks, state: Path) -> None:
+    try:
+        await AgentSocket(control, tasks).run(state)
+    except (AgentSocketError, OSError) as error:
+        _log.error("The agent socket cannot be served (%s): no tool will be served.", error)
+
+
+async def supervise(
+    settings: Settings,
+    control: LocalControl,
+    tasks: Tasks | None = None,
+    agent_state: Path | None = None,
+) -> None:
     """Run the connection, the overdue timer, the tasks and the local commands until a stop."""
     signals = (*EMERGENCY_SIGNALS, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2)
     with anyio.open_signal_receiver(*signals) as received:
@@ -152,6 +168,8 @@ async def supervise(settings: Settings, control: LocalControl, tasks: Tasks | No
             group.start_soon(_watch_overdue, control)
             if tasks is not None and control.policy is not None:
                 group.start_soon(tasks.run_offers)
+                if agent_state is not None:
+                    group.start_soon(_serve_agent, control, tasks, agent_state)
                 group.start_soon(
                     tasks.run_work_in_progress, control.policy.work_in_progress_minutes
                 )
@@ -223,7 +241,7 @@ def _run(args: argparse.Namespace) -> int:
     control, tasks = local_control(policy, Transfer(host, port, settings.token))
     lock = _write_pid(PID_FILE)
     try:
-        anyio.run(supervise, settings, control, tasks)
+        anyio.run(supervise, settings, control, tasks, AGENT_STATE)
     except* Stopped as stopped:
         raise stopped.exceptions[0] from None
     finally:
@@ -255,11 +273,15 @@ def main(argv: list[str] | None = None) -> int:
         ("stop", "emergency stop: cut every tool at once, abandon task workspaces, exit"),
     ):
         commands.add_parser(name, help=help_text)
+    commands.add_parser("mcp", help="the agent's stdio MCP server, relaying to the daemon")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         if args.command == "run":
             return _run(args)
+        if args.command == "mcp":
+            anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE))
+            return 0
         print(send_command(args.command))
     except (ConfigError, Stopped) as error:
         print(f"swairm-daemon: {error}", file=sys.stderr)

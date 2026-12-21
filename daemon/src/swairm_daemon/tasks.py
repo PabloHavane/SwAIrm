@@ -11,6 +11,9 @@
   history) or work the server refuses ends its task for good: the daemon abandons
   it and reports ``task_abandoned`` (``workspace_refused`` or ``work_refused``).
   It never retries quietly.
+- The agent takes an accepted task with ``wait_for_task`` (docs/agent-tools.md): the
+  task is then bound to that agent session, and to no other, until the session ends
+  or the task does.
 """
 
 import hashlib
@@ -34,8 +37,14 @@ from swairm_shared.protocol import ReportReason, TaskOffer
 
 # The server queues at most this many; more are dropped and offered again later.
 MAX_PENDING_OFFERS: Final = 32
+# How often a waiting ``wait_for_task`` looks for a task, or for a stop.
+WAIT_POLL_SECONDS: Final = 0.5
 
 _log = logging.getLogger(__name__)
+
+
+class NothingToSubmit(Exception):
+    """The task branch has no commit beyond the base: there is no work to submit."""
 
 
 @dataclass
@@ -45,8 +54,9 @@ class Tasks:
     transfer: Transfer
     _offers: deque[TaskOffer] = field(default_factory=lambda: deque(maxlen=MAX_PENDING_OFFERS))
     _offered: anyio.Event | None = None
-    # Accepted tasks, waiting for the agent's ``wait_for_task`` (#83).
-    ready: deque[uuid.UUID] = field(default_factory=deque)
+    # Accepted tasks with their offer, oldest first, and the agent session each is bound to.
+    _ready: dict[uuid.UUID, TaskOffer] = field(default_factory=dict)
+    _bound: dict[uuid.UUID, object] = field(default_factory=dict)
     _sent: dict[uuid.UUID, str] = field(default_factory=dict)
     _withdrawn: set[uuid.UUID] = field(default_factory=set)
     _locks: dict[uuid.UUID, threading.Lock] = field(default_factory=dict)
@@ -91,8 +101,54 @@ class Tasks:
             self.workspaces.abandon(task_id)
             return False
         self.control.report("task_accepted", task_id=task_id)
-        self.ready.append(task_id)
+        with self._lock:
+            self._ready[task_id] = offer
         return True
+
+    # --- Agent sessions ----------------------------------------------------------------
+
+    def claim(self, session: object) -> tuple[TaskOffer, Path] | None:
+        """The task bound to ``session``, else bind it the oldest free one; None if none."""
+        with self._lock:
+            for task_id in [t for t in self._ready if not self.control.has_task(t)]:
+                self._ready.pop(task_id)
+                self._bound.pop(task_id, None)
+            mine = [t for t, owner in self._bound.items() if owner is session]
+            free = [t for t in self._ready if t not in self._bound]
+            for task_id in mine or free[:1]:
+                if task_id not in self.workspaces.open_tasks():
+                    continue
+                self._bound[task_id] = session
+                return self._ready[task_id], self.workspaces.get(task_id).path
+            return None
+
+    async def wait_for(
+        self, session: object, timeout: float, serving: Callable[[], bool]
+    ) -> tuple[TaskOffer, Path] | None:
+        """Wait up to ``timeout`` for a task for ``session``; None on timeout or once
+        ``serving()`` turns false (stop, withdrawal)."""
+        with anyio.move_on_after(timeout):
+            while serving():
+                claimed = self.claim(session)
+                if claimed is not None:
+                    return claimed
+                await anyio.sleep(WAIT_POLL_SECONDS)
+        return None
+
+    def bound_to(self, task_id: uuid.UUID, session: object) -> bool:
+        with self._lock:
+            return self._bound.get(task_id) is session
+
+    def release(self, session: object) -> None:
+        """The session ended: its task stays the daemon's, free for the next session."""
+        with self._lock:
+            for task_id in [t for t, owner in self._bound.items() if owner is session]:
+                del self._bound[task_id]
+
+    def _forget(self, task_id: uuid.UUID) -> None:
+        with self._lock:
+            self._ready.pop(task_id, None)
+            self._bound.pop(task_id, None)
 
     # --- Work ------------------------------------------------------------------------
 
@@ -125,6 +181,8 @@ class Tasks:
                 _log.warning("Bundling the work of task %s failed (%s).", task_id, error)
                 return False
             if bundle is None:
+                if final:
+                    raise NothingToSubmit
                 return True
             digest = hashlib.sha256(bundle).hexdigest()
             if not final and self._sent.get(task_id) == digest:
@@ -148,6 +206,7 @@ class Tasks:
         self.workspaces.abandon(task_id)
         self.control.finish_task(task_id)
         self._withdrawn.discard(task_id)
+        self._forget(task_id)
         self.control.report("task_abandoned", reason, task_id)
 
     async def run_work_in_progress(
@@ -161,10 +220,14 @@ class Tasks:
                     await anyio.to_thread.run_sync(self.send_work, task_id, abandon_on_cancel=True)
 
     def submit(self, task_id: uuid.UUID) -> bool:
-        """Send the final work of a task, then delete its workspace (``submit_work``, #83)."""
+        """Send the final work of a task, then delete its workspace (``submit_work``, #83).
+
+        Raises ``NothingToSubmit`` when the task branch has no new commit.
+        """
         if not self.send_work(task_id, final=True):
             return False
         self.control.finish_task(task_id)
+        self._forget(task_id)
         self.workspaces.remove(task_id)
         return True
 

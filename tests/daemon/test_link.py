@@ -293,15 +293,27 @@ async def test_the_daemon_only_connects_out(monkeypatch: pytest.MonkeyPatch) -> 
     assert not listened
 
 
-_SERVING_NAMES = {"listen", "bind", "create_server", "start_server", "serve", "start_unix_server"}
+_SERVING_NAMES = {
+    "listen",
+    "bind",
+    "create_server",
+    "start_server",
+    "serve",
+    "start_unix_server",
+    "create_tcp_listener",
+    "create_unix_listener",
+    "create_udp_socket",
+    "create_connected_udp_socket",
+    "AF_INET",
+    "AF_INET6",
+}
+# The one exception: the agent's tools, on a local Unix socket (ADR 0005).
+_AGENT_SOCKET_NAMES = {"create_unix_listener", "serve"}
 
 
-def test_the_daemon_code_never_serves() -> None:
-    """A static check, in case a future path is not exercised by the test above."""
-    root = Path(swairm_daemon.__file__).parent
-    found = [
+def _serving_names(path: Path) -> list[str]:
+    return [
         f"{path.name}:{getattr(node, 'lineno', 0)} {name}"
-        for path in root.rglob("*.py")
         for node in ast.walk(ast.parse(path.read_text()))
         for name in [
             node.attr
@@ -314,18 +326,35 @@ def test_the_daemon_code_never_serves() -> None:
         ]
         if name in _SERVING_NAMES
     ]
+
+
+def test_the_daemon_code_never_serves() -> None:
+    """A static check, in case a future path is not exercised by the test above."""
+    root = Path(swairm_daemon.__file__).parent
+    found = [
+        name
+        for path in root.rglob("*.py")
+        if path.name != "agent_socket.py"
+        for name in _serving_names(path)
+    ]
     assert found == []
+
+
+def test_the_agent_socket_serves_a_unix_socket_only() -> None:
+    path = Path(swairm_daemon.__file__).parent / "agent_socket.py"
+    used = {entry.rsplit(" ", 1)[1] for entry in _serving_names(path)}
+    assert used == _AGENT_SOCKET_NAMES
 
 
 def _offer() -> str:
     return protocol.encode(
         TaskOffer(
-        task_id=uuid.uuid4(),
-        agent_name="worker-1",
-        agent_email="w@agents.example",
-        title="Fix the login form",
-        description="",
-    )
+            task_id=uuid.uuid4(),
+            agent_name="worker-1",
+            agent_email="w@agents.example",
+            title="Fix the login form",
+            description="",
+        )
     )
 
 

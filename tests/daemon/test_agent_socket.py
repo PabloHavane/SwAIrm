@@ -1,0 +1,310 @@
+"""The agent's tools: the daemon's local socket and the stdio MCP bridge (issue #83)."""
+
+import json
+import os
+import shutil
+import socket
+import stat
+import tempfile
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+from typing import Any
+
+import anyio
+import pytest
+from mcp import types
+
+from swairm_daemon import agent_socket
+from swairm_daemon.agent_socket import AgentSocket, Request, peer_uid, socket_path
+from swairm_daemon.mcp_bridge import Bridge, build_server
+from tests.daemon.test_tasks import World, accepted, anyio_backend, base_bundle, world
+from tests.daemon.test_workspace import commit
+
+__all__ = ["anyio_backend", "base_bundle", "world"]
+
+pytestmark = [
+    pytest.mark.anyio,
+    pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed"),
+]
+
+
+def _call(tool: str, **arguments: object) -> Request:
+    return Request.model_validate({"id": 1, "tool": tool, "arguments": arguments})
+
+
+def _reports(world: World) -> list[tuple[str, str | None, str | None]]:
+    return [(r.event, r.reason, r.tool) for r in world.control.outbox.take()]
+
+
+# --- Tool calls through the local policy -------------------------------------------
+
+
+async def test_wait_for_task_hands_out_a_task_marked_as_untrusted(world: World) -> None:
+    task_id, path = accepted(world)
+    answer = await AgentSocket(world.control, world.tasks).call(
+        object(), _call("wait_for_task", timeout_seconds=1)
+    )
+    assert answer["ok"] is True
+    result: Any = answer["result"]
+    assert result["task"]["task_id"] == str(task_id)
+    assert result["task"]["workspace"] == str(path)
+    assert result["task"]["written_by_another_agent"]["title"] == "Fix the login form"
+    assert result["notice"] == agent_socket.UNTRUSTED_NOTICE
+    reports = world.control.outbox.take()
+    assert [(r.event, r.tool, r.task_id) for r in reports] == [
+        ("tool_called", "wait_for_task", task_id)
+    ]
+
+
+async def test_wait_for_task_returns_no_task_after_its_timeout(world: World) -> None:
+    answer = await AgentSocket(world.control, world.tasks).call(
+        object(), _call("wait_for_task", timeout_seconds=1)
+    )
+    assert answer == {"id": 1, "ok": True, "result": {"task": None}}
+    assert _reports(world) == [("tool_called", None, "wait_for_task")]
+
+
+async def test_no_task_is_served_until_the_checklist_is_acknowledged(world: World) -> None:
+    accepted(world)
+    assert world.control.policy is not None
+    world.control.policy = world.control.policy.model_copy(update={"isolation_checklist": None})
+    answer = await AgentSocket(world.control, world.tasks).call(
+        object(), _call("wait_for_task", timeout_seconds=1)
+    )
+    assert answer["ok"] is False
+    assert "checklist_not_acknowledged" in str(answer["error"])
+    assert _reports(world) == [("tool_refused", "checklist_not_acknowledged", "wait_for_task")]
+
+
+async def test_a_tool_the_policy_does_not_allow_is_refused(world: World) -> None:
+    assert world.control.policy is not None
+    world.control.policy = world.control.policy.model_copy(
+        update={"allowed_tools": frozenset({"submit_work"})}
+    )
+    answer = await AgentSocket(world.control, world.tasks).call(object(), _call("wait_for_task"))
+    assert answer["ok"] is False
+    assert _reports(world) == [("tool_refused", "tool_not_allowed", "wait_for_task")]
+
+
+async def test_an_emergency_stop_ends_a_wait_with_a_refusal(world: World) -> None:
+    tools = AgentSocket(world.control, world.tasks)
+    async with anyio.create_task_group() as group:
+        answers: list[dict[str, object]] = []
+
+        async def wait() -> None:
+            answers.append(await tools.call(object(), _call("wait_for_task", timeout_seconds=30)))
+
+        group.start_soon(wait)
+        await anyio.sleep(0.1)
+        world.control.emergency_stop()
+    assert answers[0]["ok"] is False
+    assert "stopped" in str(answers[0]["error"])
+
+
+async def test_only_the_bound_session_submits_a_task(world: World) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    tools = AgentSocket(world.control, world.tasks)
+    mine, other = object(), object()
+    await tools.call(mine, _call("wait_for_task", timeout_seconds=1))
+    world.control.outbox.take()
+
+    refused = await tools.call(other, _call("submit_work", task_id=str(task_id)))
+    assert refused["ok"] is False
+    assert world.transfer.uploads == []
+    assert _reports(world) == [("tool_failed", None, "submit_work")]
+
+    submitted = await tools.call(mine, _call("submit_work", task_id=str(task_id)))
+    assert submitted["ok"] is True
+    assert [final for _, _, final in world.transfer.uploads] == [True]
+    assert not world.control.has_task(task_id)
+
+
+async def test_submitting_without_a_commit_says_so(world: World) -> None:
+    task_id, _ = accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    answer = await tools.call(session, _call("submit_work", task_id=str(task_id)))
+    assert answer["ok"] is False
+    assert "no new commit" in str(answer["error"])
+    assert world.control.has_task(task_id)
+
+
+async def test_a_submit_that_cannot_send_keeps_the_task(world: World) -> None:
+    from swairm_daemon.transfer import TransferError
+
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.transfer.fail_upload = TransferError("network")
+    answer = await tools.call(session, _call("submit_work", task_id=str(task_id)))
+    assert answer["ok"] is False
+    assert "again later" in str(answer["error"])
+    assert world.control.has_task(task_id)
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("submit_work", {"task_id": "x", "path": "/etc/passwd"}),
+        ("submit_work", {"path": "../../outside"}),
+        ("wait_for_task", {"timeout_seconds": 10_000}),
+        ("wait_for_task", {"workspace": "/"}),
+    ],
+)
+async def test_arguments_outside_the_schema_are_refused(
+    world: World, tool: str, arguments: dict[str, object]
+) -> None:
+    """No tool takes a path: any path argument, like any unknown one, is refused."""
+    accepted(world)
+    answer = await AgentSocket(world.control, world.tasks).call(object(), _call(tool, **arguments))
+    assert answer["ok"] is False
+    assert "Invalid arguments" in str(answer["error"])
+    assert world.transfer.uploads == []
+    assert _reports(world) == [("tool_failed", None, tool)]
+
+
+# --- The socket ----------------------------------------------------------------------
+
+
+def _unix_sockets_allowed() -> bool:
+    try:
+        socket.socket(socket.AF_UNIX).close()
+    except PermissionError:
+        return False
+    return True
+
+
+# Some sandboxes (e.g. a developer's) forbid creating Unix sockets; CI does not.
+needs_unix_sockets = pytest.mark.skipif(
+    not _unix_sockets_allowed(), reason="creating Unix sockets is not permitted here"
+)
+
+
+@pytest.fixture
+def state() -> Iterator[Path]:
+    """A short directory: Unix socket paths are limited to about 100 bytes."""
+    path = Path(tempfile.mkdtemp(prefix="swa-"))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+@pytest.fixture
+async def served(world: World, state: Path) -> AsyncIterator[AgentSocket]:
+    tools = AgentSocket(world.control, world.tasks)
+    async with anyio.create_task_group() as group:
+        group.start_soon(tools.run, state)
+        with anyio.fail_after(5):
+            while not socket_path(state).exists():
+                await anyio.sleep(0.01)
+        yield tools
+        group.cancel_scope.cancel()
+
+
+def _text(result: types.CallToolResult) -> str:
+    content = result.content[0]
+    assert isinstance(content, types.TextContent)
+    return content.text
+
+
+@needs_unix_sockets
+async def test_the_socket_is_private_and_removed_on_exit(
+    world: World, state: Path, served: AgentSocket
+) -> None:
+    path = socket_path(state)
+    assert stat.S_IMODE(path.lstat().st_mode) == 0o600
+    assert stat.S_IMODE(path.parent.lstat().st_mode) == 0o700
+    assert stat.S_ISSOCK(path.lstat().st_mode)
+
+
+@needs_unix_sockets
+async def test_the_bridge_relays_a_whole_task(
+    world: World, state: Path, served: AgentSocket
+) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    bridge = Bridge(socket_path(state))
+    waited = await bridge.call("wait_for_task", {"timeout_seconds": 1})
+    assert waited.is_error is False
+    assert json.loads(_text(waited))["task"]["task_id"] == str(task_id)
+    submitted = await bridge.call("submit_work", {"task_id": str(task_id)})
+    assert submitted.is_error is False
+    assert not world.control.has_task(task_id)
+
+
+@needs_unix_sockets
+async def test_a_second_session_cannot_take_or_submit_a_bound_task(
+    world: World, state: Path, served: AgentSocket
+) -> None:
+    task_id, _ = accepted(world)
+    first, second = Bridge(socket_path(state)), Bridge(socket_path(state))
+    await first.call("wait_for_task", {"timeout_seconds": 1})
+    nothing = await second.call("wait_for_task", {"timeout_seconds": 1})
+    assert json.loads(_text(nothing)) == {"task": None}
+    refused = await second.call("submit_work", {"task_id": str(task_id)})
+    assert refused.is_error is True
+    assert world.transfer.uploads == []
+
+
+@needs_unix_sockets
+async def test_a_process_of_another_user_is_refused(
+    world: World, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks, peer=lambda _: os.getuid() + 1)
+    async with anyio.create_task_group() as group:
+        group.start_soon(tools.run, state)
+        with anyio.fail_after(5):
+            while not socket_path(state).exists():
+                await anyio.sleep(0.01)
+        answer = await Bridge(socket_path(state)).call("wait_for_task", {"timeout_seconds": 1})
+        group.cancel_scope.cancel()
+    assert answer.is_error is True
+    assert world.tasks.claim(object()) is not None  # nothing was handed out
+
+
+@needs_unix_sockets
+async def test_sessions_beyond_the_cap_are_refused(
+    world: World, state: Path, served: AgentSocket, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_socket, "MAX_SESSIONS", 1)
+    first, second = Bridge(socket_path(state)), Bridge(socket_path(state))
+    assert (await first.call("wait_for_task", {"timeout_seconds": 1})).is_error is False
+    late = await second.call("wait_for_task", {"timeout_seconds": 1})
+    assert late.is_error is True
+
+
+@needs_unix_sockets
+async def test_an_oversized_request_closes_the_session(
+    world: World, state: Path, served: AgentSocket
+) -> None:
+    async with await anyio.connect_unix(socket_path(state)) as stream:
+        await stream.send(b"x" * (agent_socket.MAX_LINE_BYTES + 10) + b"\n")
+        answer = json.loads((await stream.receive()).decode())
+    assert answer["ok"] is False
+
+
+@needs_unix_sockets
+async def test_the_bridge_reports_a_daemon_that_is_not_running(state: Path) -> None:
+    answer = await Bridge(socket_path(state)).call("wait_for_task", {})
+    assert answer.is_error is True
+    assert "not running" in _text(answer)
+
+
+def test_the_peer_is_identified_by_the_kernel() -> None:
+    left, right = socket.socketpair(socket.AF_UNIX)
+    with left, right:
+        assert peer_uid(left) == os.getuid()
+
+
+async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> None:
+    server = build_server(Bridge(socket_path(state)))
+    assert server.create_initialization_options().server_name == "swairm"
+    from swairm_daemon.mcp_bridge import TOOLS
+
+    assert {tool.name for tool in TOOLS} == {"wait_for_task", "submit_work"}

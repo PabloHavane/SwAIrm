@@ -161,6 +161,10 @@ class LocalControl:
         """Report a task event that happened outside the gate (workspace, transfer)."""
         self._report(event, reason, task_id)
 
+    def report_tool(self, event: ReportEvent, tool: str, task_id: uuid.UUID | None) -> None:
+        """Trace a tool call the gate let through: ``tool_called`` or ``tool_failed``."""
+        self._report(event, None, task_id, tool)
+
     # --- Checks ----------------------------------------------------------------------
 
     def _general_refusal(self) -> ReportReason | None:
@@ -173,6 +177,11 @@ class LocalControl:
         if self.state is State.WITHDRAWN:
             return "withdrawn"
         return None
+
+    def serving(self) -> bool:
+        """Whether tools may run at all: not stopped, withdrawn, or without a policy."""
+        with self._lock:
+            return self._general_refusal() is None
 
     def check_tool(self, tool: str, task_id: uuid.UUID | None = None) -> None:
         """Allow one tool call, or raise ``Refused`` and report it."""

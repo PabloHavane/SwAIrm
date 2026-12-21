@@ -11,6 +11,7 @@ import logging
 import secrets
 import threading
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -24,6 +25,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from swairm_server.audit import record_event
 from swairm_server.auth import Db, Signed, token_hash
 from swairm_server.db.models import Daemon
+from swairm_shared.protocol import TaskOffer
 
 # 256 random bits; the prefix makes a leaked token recognizable by secret scanners.
 TOKEN_PREFIX = "swd_"  # noqa: S105 (a public prefix, not a secret)
@@ -31,6 +33,8 @@ TOKEN_BYTES = 32
 MAX_TOKEN_LENGTH = 128
 MAX_DAEMON_NAME_LENGTH = 100
 LAST_SEEN_RESOLUTION = timedelta(minutes=1)
+# Offers waiting for a daemon's next heartbeat; more are refused, never queued.
+MAX_PENDING_OFFERS = 32
 
 Closer = Callable[[], Awaitable[None]]
 _log = logging.getLogger(__name__)
@@ -41,10 +45,12 @@ def new_token() -> str:
 
 
 class LiveConnections:
-    """Live daemon connections, so that a revocation can close them at once."""
+    """Live daemon connections, so that a revocation can close them at once, and the
+    task offers waiting to go out on them."""
 
     def __init__(self) -> None:
         self._closers: dict[uuid.UUID, dict[int, Closer]] = {}
+        self._offers: dict[uuid.UUID, deque[TaskOffer]] = {}
         self._lock = threading.Lock()
         self._next = 0
 
@@ -61,8 +67,30 @@ class LiveConnections:
                 closers.pop(handle, None)
                 if not closers:
                     self._closers.pop(daemon_id, None)
+                    self._offers.pop(daemon_id, None)
 
         return forget
+
+    def offer(self, daemon_id: uuid.UUID, offer: TaskOffer) -> bool:
+        """Queue a task offer for the daemon's next heartbeat.
+
+        Returns False, and queues nothing, when the daemon is not connected or has
+        ``MAX_PENDING_OFFERS`` waiting: the caller offers the task again later.
+        """
+        with self._lock:
+            if daemon_id not in self._closers:
+                return False
+            pending = self._offers.setdefault(daemon_id, deque())
+            if len(pending) >= MAX_PENDING_OFFERS:
+                return False
+            pending.append(offer)
+            return True
+
+    def take_offers(self, daemon_id: uuid.UUID) -> list[TaskOffer]:
+        """The daemon's waiting offers, oldest first; they leave the queue."""
+        with self._lock:
+            pending = self._offers.pop(daemon_id, None)
+        return list(pending or ())
 
     def count(self, daemon_id: uuid.UUID) -> int:
         with self._lock:
@@ -79,6 +107,7 @@ class LiveConnections:
     async def close_all(self, daemon_id: uuid.UUID) -> None:
         with self._lock:
             closers = list(self._closers.pop(daemon_id, {}).values())
+            self._offers.pop(daemon_id, None)
         await _close_each(daemon_id, closers)
 
 

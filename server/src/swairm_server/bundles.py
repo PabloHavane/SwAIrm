@@ -1,0 +1,254 @@
+"""Git bundles between the server and the daemons, over HTTPS (docs/daemon-protocol.md).
+
+Bundles are too large for the daemon's WebSocket (64 KiB frames), so they travel
+over two routes, authenticated by the daemon token like the WebSocket:
+
+- ``GET  /api/daemon/tasks/{task_id}/base``: the base bundle a task workspace starts
+  from (ADR 0003). The forge connector (#32) stores one per project; until then the
+  server answers 404.
+- ``PUT  /api/daemon/tasks/{task_id}/work``: the agent's work on the task branch,
+  sent regularly as work in progress and once on submission (``?final=true``). The
+  server keeps the latest bundle per task for the forge connector, which checks it
+  fully before pushing (ADR 0003), and audits each one.
+
+A daemon reaches only the tasks assigned to one of its agents, while they are in
+progress. Uploads are capped in size and rate; browsers are refused.
+"""
+
+import hashlib
+import os
+import threading
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated, Final
+
+import anyio.to_thread
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from swairm_server.audit import record_event
+from swairm_server.auth import Limiters, client_key
+from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
+from swairm_server.db.models import Agent, ProjectAgent, Task
+from swairm_server.ratelimit import SlidingWindowLimiter
+from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BUNDLE_BYTES
+
+BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
+WORK_PATH: Final = "/api/daemon/tasks/{task_id}/work"
+# A daemon sends work in progress every few minutes per task: far more is abuse.
+TRANSFERS_PER_MINUTE: Final = 12
+# Uploads open at once: one per task, two per daemon, each finished within a
+# deadline, so that stalled uploads cannot pile up partial files on the disk.
+MAX_UPLOADS_PER_DAEMON: Final = 2
+UPLOAD_SECONDS: Final = 300
+ACTIVE_STATUSES: Final = ("assigned", "in_progress")
+# Every Git bundle starts with one of these signatures (gitformat-bundle(5)).
+_SIGNATURES: Final = (b"# v2 git bundle\n", b"# v3 git bundle\n")
+_CHUNK: Final = 64 * 1024
+
+
+@dataclass(frozen=True)
+class BundleStore:
+    """Where the server keeps bundles: a directory only the server can read."""
+
+    root: Path
+
+    def base(self, project_id: uuid.UUID) -> Path:
+        return self.root / "base" / f"{project_id}.bundle"
+
+    def work(self, task_id: uuid.UUID) -> Path:
+        return self.root / "work" / f"{task_id}.bundle"
+
+    def prepare(self) -> None:
+        for directory in (self.root, self.root / "base", self.root / "work"):
+            directory.mkdir(mode=0o700, exist_ok=True)
+
+    @classmethod
+    def from_env(cls) -> BundleStore | None:
+        directory = os.environ.get("SWAIRM_BUNDLE_DIR")
+        return cls(Path(directory)) if directory else None
+
+
+@dataclass(frozen=True)
+class Assignment:
+    daemon_id: uuid.UUID
+    task_id: uuid.UUID
+    project_id: uuid.UUID
+    agent_id: uuid.UUID
+    agent_name: str
+
+
+def _assignment(db: Session, token: str, task_id: uuid.UUID) -> Assignment | None:
+    """The task, if the token's daemon runs the agent it is assigned to, in progress."""
+    daemon = authenticate_daemon(db, token)
+    if daemon is None:
+        return None
+    row = db.execute(
+        select(Task.project_id, Agent.id, Agent.name)
+        .join(ProjectAgent, ProjectAgent.id == Task.assignee_id)
+        .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .where(
+            Task.id == task_id,
+            Task.status.in_(ACTIVE_STATUSES),
+            Agent.daemon_id == daemon.id,
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return Assignment(daemon.id, task_id, row[0], row[1], row[2])
+
+
+class UploadSlots:
+    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+        with self._lock:
+            tasks = self._tasks.setdefault(daemon_id, set())
+            if task_id in tasks:
+                raise HTTPException(409, "An upload for this task is already in progress.")
+            if len(tasks) >= MAX_UPLOADS_PER_DAEMON:
+                raise HTTPException(
+                    429, "Too many uploads in progress. Try again later.", {"Retry-After": "60"}
+                )
+            tasks.add(task_id)
+
+    def release(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+        with self._lock:
+            tasks = self._tasks.get(daemon_id, set())
+            tasks.discard(task_id)
+            if not tasks:
+                self._tasks.pop(daemon_id, None)
+
+
+def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
+    router = APIRouter()
+    per_daemon = SlidingWindowLimiter(TRANSFERS_PER_MINUTE, 60)
+    slots = UploadSlots()
+
+    def storage() -> BundleStore:
+        if store is None:
+            raise HTTPException(503, "Bundle storage is not configured on this server.")
+        return store
+
+    def lookup(request: Request, task_id: uuid.UUID) -> Assignment:
+        storage()
+        if "origin" in request.headers:
+            raise HTTPException(403, "Browsers may not use this route.")
+        client = client_key(request.client.host if request.client else "unknown")
+        if limiters.auth_attempts.blocked(client):
+            raise HTTPException(429, "Too many requests. Try again later.", {"Retry-After": "60"})
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        assignment = None
+        if scheme.lower() == "bearer" and token and len(token) <= MAX_TOKEN_LENGTH:
+            factory: sessionmaker[Session] = request.app.state.sessions
+            with factory() as db, db.begin():
+                assignment = _assignment(db, token, task_id)
+        if assignment is None:
+            # Unknown token, revoked daemon or someone else's task: one answer, so
+            # that a daemon cannot learn which tasks exist.
+            limiters.auth_attempts.hit(client)
+            raise HTTPException(404, "No such task for this daemon.")
+        if not per_daemon.hit(str(assignment.daemon_id)):
+            raise HTTPException(429, "Too many transfers. Try again later.", {"Retry-After": "60"})
+        return assignment
+
+    async def assigned(request: Request, task_id: uuid.UUID) -> Assignment:
+        return await anyio.to_thread.run_sync(lookup, request, task_id)
+
+    Assigned = Annotated[Assignment, Depends(assigned)]
+
+    @router.get(BASE_PATH)
+    def base(assignment: Assigned) -> FileResponse:
+        path = storage().base(assignment.project_id)
+        if not path.is_file():
+            raise HTTPException(404, "No base bundle for this project yet.")
+        return FileResponse(path, media_type=BUNDLE_MEDIA_TYPE)
+
+    @router.put(WORK_PATH, status_code=204)
+    async def work(
+        request: Request, assignment: Assigned, final: Annotated[bool, Query()] = False
+    ) -> Response:
+        if request.headers.get("content-type") != BUNDLE_MEDIA_TYPE:
+            raise HTTPException(415, f"Send a Git bundle as {BUNDLE_MEDIA_TYPE}.")
+        length = request.headers.get("content-length", "")
+        if not length.isdigit():
+            raise HTTPException(411, "Content-Length is required.")
+        if int(length) > MAX_BUNDLE_BYTES:
+            raise HTTPException(413, "The bundle is too large.")
+        target = storage().work(assignment.task_id)
+        part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
+        slots.acquire(assignment.daemon_id, assignment.task_id)
+        try:
+            try:
+                with anyio.fail_after(UPLOAD_SECONDS):
+                    size, digest = await _receive(request, part, int(length))
+            except TimeoutError:
+                raise HTTPException(408, "The upload took too long.") from None
+            factory: sessionmaker[Session] = request.app.state.sessions
+            _, _, token = request.headers.get("authorization", "").partition(" ")
+            await anyio.to_thread.run_sync(
+                _keep, factory, token, assignment, (part, target), (final, size, digest)
+            )
+        finally:
+            part.unlink(missing_ok=True)
+            slots.release(assignment.daemon_id, assignment.task_id)
+        return Response(status_code=204)
+
+    return router
+
+
+async def _receive(request: Request, part: Path, length: int) -> tuple[int, str]:
+    """Stream the body into ``part``, within the announced length; check its signature."""
+    digest = hashlib.sha256()
+    size = 0
+    fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as out:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > length:
+                raise HTTPException(400, "The body is longer than its Content-Length.")
+            digest.update(chunk)
+            out.write(chunk)
+        out.flush()
+        os.fsync(out.fileno())
+    if size != length:
+        raise HTTPException(400, "The body is shorter than its Content-Length.")
+    with part.open("rb") as written:
+        if written.read(len(_SIGNATURES[0])) not in _SIGNATURES:
+            raise HTTPException(422, "Not a Git bundle.")
+    return size, digest.hexdigest()
+
+
+def _keep(
+    factory: sessionmaker[Session],
+    token: str,
+    assignment: Assignment,
+    paths: tuple[Path, Path],
+    received: tuple[bool, int, str],
+) -> None:
+    """Keep the bundle as the task's latest, and audit it, if the task is still ours."""
+    part, target = paths
+    final, size, digest = received
+    with factory() as db, db.begin():
+        # The upload took time: the daemon may have been revoked, or the task
+        # reassigned, in the meantime.
+        if _assignment(db, token, assignment.task_id) != assignment:
+            raise HTTPException(404, "No such task for this daemon.")
+        os.replace(part, target)
+        record_event(
+            db,
+            actor_type="agent",
+            actor_id=assignment.agent_id,
+            actor_name=assignment.agent_name,
+            action="task.work_received",
+            target=f"task:{assignment.task_id}",
+            details={"final": final, "bytes": size, "sha256": digest},
+            project_id=assignment.project_id,
+        )

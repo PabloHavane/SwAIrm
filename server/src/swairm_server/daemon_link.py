@@ -133,6 +133,7 @@ def build_router() -> APIRouter:
                 daemon_id,
                 lambda: _check_token(factory, token),
                 lambda report: _record_report(factory, daemon_id, report),
+                lambda: live.take_offers(daemon_id),
             )
         finally:
             forget()
@@ -157,6 +158,7 @@ async def _serve(
     daemon_id: uuid.UUID,
     still_valid: Callable[[], uuid.UUID | None],
     record: Callable[[Report], None],
+    take_offers: Callable[[], list[protocol.TaskOffer]] = list,
 ) -> None:
     try:
         try:
@@ -203,6 +205,10 @@ async def _serve(
                 await anyio.to_thread.run_sync(record, message)
                 continue
             last_ping = now
+            # Task offers go out just before the pong: the daemon reads them while
+            # it waits for it, so each side only ever sends in turn.
+            for offer in take_offers():
+                await websocket.send_text(protocol.encode(offer))
             await websocket.send_text(protocol.encode(protocol.Pong()))
     except WebSocketDisconnect:
         return

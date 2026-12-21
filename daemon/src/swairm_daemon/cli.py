@@ -23,6 +23,8 @@ from swairm_daemon.config import ConfigError, Settings, connect_url, read_privat
 from swairm_daemon.control import LocalControl, Outbox
 from swairm_daemon.link import Stopped, open_channel, run
 from swairm_daemon.policy import Policy, load_policy
+from swairm_daemon.tasks import Tasks
+from swairm_daemon.transfer import Transfer, server_of
 from swairm_daemon.workspace import WorkspaceError, Workspaces
 
 CONFIG_DIR: Final = Path.home() / ".config" / "swairm"
@@ -31,6 +33,8 @@ PID_FILE: Final = STATE_DIR / "swairm" / "daemon.pid"
 # The emergency stop gives its report this long to reach the server, then exits anyway.
 STOP_REPORT_SECONDS: Final = 2.0
 WITHDRAW_REPORT_SECONDS: Final = 10.0
+# Sending the work in progress of each task before a withdrawal ends the daemon.
+WITHDRAW_WORK_SECONDS: Final = 120.0
 OVERDUE_CHECK_SECONDS: Final = 30.0
 
 EMERGENCY_SIGNALS: Final = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
@@ -131,15 +135,26 @@ async def _watch_overdue(control: LocalControl) -> None:
         control.check_overdue()
 
 
-async def supervise(settings: Settings, control: LocalControl) -> None:
-    """Run the connection, the overdue timer and the local commands until a stop."""
+async def supervise(settings: Settings, control: LocalControl, tasks: Tasks | None = None) -> None:
+    """Run the connection, the overdue timer, the tasks and the local commands until a stop."""
     signals = (*EMERGENCY_SIGNALS, signal.SIGQUIT, signal.SIGUSR1, signal.SIGUSR2)
     with anyio.open_signal_receiver(*signals) as received:
         async with anyio.create_task_group() as group:
             group.start_soon(
-                run, settings, open_channel, anyio.sleep, random.random, control.outbox
+                run,
+                settings,
+                open_channel,
+                anyio.sleep,
+                random.random,
+                control.outbox,
+                tasks.on_offer if tasks is not None else None,
             )
             group.start_soon(_watch_overdue, control)
+            if tasks is not None and control.policy is not None:
+                group.start_soon(tasks.run_offers)
+                group.start_soon(
+                    tasks.run_work_in_progress, control.policy.work_in_progress_minutes
+                )
             async for signum in received:
                 if signum in EMERGENCY_SIGNALS:
                     control.emergency_stop()
@@ -148,6 +163,8 @@ async def supervise(settings: Settings, control: LocalControl) -> None:
                     break
                 if signum == signal.SIGQUIT:
                     control.withdraw()
+                    if tasks is not None:
+                        await tasks.send_withdrawn(WITHDRAW_WORK_SECONDS)
                     _log.info("Withdrawn: work in progress sent, no more tasks.")
                     await _flush(control.outbox, WITHDRAW_REPORT_SECONDS)
                     break
@@ -161,14 +178,18 @@ async def supervise(settings: Settings, control: LocalControl) -> None:
 
 
 def local_control(
-    policy: Policy | None, home: Path | None = None, state: Path | None = None
-) -> LocalControl:
-    """The local control, with the task workspaces wired to the emergency stop.
+    policy: Policy | None,
+    transfer: Transfer,
+    home: Path | None = None,
+    state: Path | None = None,
+) -> tuple[LocalControl, Tasks | None]:
+    """The local control and the task manager, wired together: the emergency stop
+    abandons the task workspaces, the withdrawal sends their work first.
 
     A workspace root that is unsafe to use fails closed, like an invalid policy.
     """
     if policy is None:
-        return LocalControl(None)
+        return LocalControl(None), None
     workspaces = Workspaces(
         Path(policy.workspace_root),
         state=state or STATE_DIR / "swairm" / "tasks",
@@ -178,8 +199,11 @@ def local_control(
         workspaces.check()
     except WorkspaceError as error:
         _log.error("%s: no tool will be served until it is fixed.", error)
-        return LocalControl(None)
-    return LocalControl(policy, abandon_workspace=workspaces.abandon)
+        return LocalControl(None), None
+    control = LocalControl(policy, abandon_workspace=workspaces.abandon)
+    tasks = Tasks(control, workspaces, transfer)
+    control.send_work_in_progress = tasks.mark_withdrawn
+    return control, tasks
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -195,10 +219,11 @@ def _run(args: argparse.Namespace) -> int:
             "The isolation checklist is not acknowledged: no tool will be served"
             " (docs/daemon-policy.md)."
         )
-    control = local_control(policy)
+    host, port = server_of(settings.url)
+    control, tasks = local_control(policy, Transfer(host, port, settings.token))
     lock = _write_pid(PID_FILE)
     try:
-        anyio.run(supervise, settings, control)
+        anyio.run(supervise, settings, control, tasks)
     except* Stopped as stopped:
         raise stopped.exceptions[0] from None
     finally:

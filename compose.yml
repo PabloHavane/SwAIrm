@@ -63,6 +63,8 @@ services:
       SWAIRM_REGISTRATION: ${SWAIRM_REGISTRATION:-closed}
       # Addresses whose X-Forwarded-For is trusted: your TLS reverse proxy (docs/tls.md).
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+      # Git bundles exchanged with daemons, readable by the server only (docs/daemon-protocol.md).
+      SWAIRM_BUNDLE_DIR: /var/lib/swairm/bundles
       SWAIRM_DATABASE_URL: postgresql+psycopg://swairm_server:${SWAIRM_SERVER_DB_PASSWORD:?Set SWAIRM_SERVER_DB_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-swairm}
     depends_on:
       migrate:
@@ -82,6 +84,8 @@ services:
       retries: 5
       start_period: 10s
     read_only: true
+    volumes:
+      - bundles:/var/lib/swairm/bundles
     tmpfs:
       - /tmp
     cap_drop:
@@ -95,3 +99,4 @@ networks:
 
 volumes:
   db-data:
+  bundles:

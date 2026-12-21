@@ -6,9 +6,9 @@ base bundle sent by the server, and builds the bundles of the agent's work
 prompt-injected, and Git warns that running Git inside an untrusted ``.git`` is
 unsafe (git(1), SECURITY). So the daemon:
 
-- keeps a private repository per task, outside the workspace, and only fetches
-  the task branch from the workspace into it; every other Git command runs in the
-  private repository, never in the workspace;
+- keeps a private repository per task, outside the workspace; once the agent has
+  the workspace, the daemon only fetches the task branch from it into that
+  private repository, and runs every other Git command there;
 - runs Git with a scrubbed environment, no system or global configuration, hooks
   and the file system monitor off, and local file transport only;
 - refuses a workspace whose Git directory holds links, special files, hard-linked
@@ -35,6 +35,8 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from swairm_shared import protocol
+
 log = logging.getLogger(__name__)
 
 TASK_BRANCH = "task"
@@ -42,16 +44,16 @@ TASK_REF = f"refs/heads/{TASK_BRANCH}"
 BASE_REF = "refs/heads/base"
 # Technical caps on what leaves the operator's machine and on what the daemon
 # unpacks; the server applies its own (ADR 0003).
-MAX_BUNDLE_BYTES = 50 * 1024 * 1024
+MAX_BUNDLE_BYTES = protocol.MAX_BUNDLE_BYTES
 MAX_BUNDLE_OBJECTS = 100_000
-MAX_BASE_BUNDLE_BYTES = 512 * 1024 * 1024
+MAX_BASE_BUNDLE_BYTES = protocol.MAX_BASE_BUNDLE_BYTES
 MAX_PATH_LENGTH = 1024
 GIT_TIMEOUT_SECONDS = 120
 
 _SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
 _REF = re.compile(r"^refs/heads/[A-Za-z0-9._/-]{1,200}$")
-AUTHOR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
-AUTHOR_EMAIL = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$")
+AUTHOR_NAME = re.compile(protocol.AGENT_NAME_PATTERN)
+AUTHOR_EMAIL = re.compile(protocol.AGENT_EMAIL_PATTERN)
 
 # Files in the Git directory that change which objects or history Git sees, or
 # that could run code. None may exist in a workspace.
@@ -81,9 +83,14 @@ class WorkspaceError(Exception):
     """A workspace cannot be created, used or sent; nothing was done."""
 
 
-def _git(
-    *args: str, cwd: Path, home: Path, git_dir: Path | None = None, work_tree: bool = True
-) -> str:
+class WorkspaceRefused(WorkspaceError):
+    """The daemon refuses the workspace's content for good: its Git directory was
+    tampered with, or the work breaks a rule (history, size, references)."""
+
+
+def _run_git(
+    args: tuple[str, ...], cwd: Path, home: Path, git_dir: Path | None, work_tree: bool
+) -> subprocess.CompletedProcess[str]:
     # A scrubbed environment: no inherited GIT_* variable, no user configuration,
     # local file transport only, no lazy fetch, no replacement objects.
     env = {
@@ -121,6 +128,19 @@ def _git(
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise WorkspaceError(f"git {args[0]} failed to run") from error
+    return done
+
+
+def _git_status(*args: str, cwd: Path, home: Path, git_dir: Path) -> int:
+    """Run Git in a bare repository; return its exit code."""
+    return _run_git(args, cwd, home, git_dir, work_tree=False).returncode
+
+
+def _git(
+    *args: str, cwd: Path, home: Path, git_dir: Path | None = None, work_tree: bool = True
+) -> str:
+    """Run Git; return its output, or raise ``WorkspaceError`` if it fails."""
+    done = _run_git(args, cwd, home, git_dir, work_tree)
     if done.returncode != 0:
         detail = done.stderr.strip().splitlines()[-1:] or [""]
         raise WorkspaceError(f"git {args[0]} failed: {detail[0][:200]}")
@@ -187,12 +207,12 @@ def _scan_git_dir(git_dir: Path, config: bytes) -> None:
     try:
         info = git_dir.lstat()
     except OSError as error:
-        raise WorkspaceError("the workspace has no Git directory") from error
+        raise WorkspaceRefused("the workspace has no Git directory") from error
     if not stat.S_ISDIR(info.st_mode):
-        raise WorkspaceError("the workspace Git directory is not a real directory")
+        raise WorkspaceRefused("the workspace Git directory is not a real directory")
     for name in _FORBIDDEN_IN_GIT_DIR:
         if os.path.lexists(git_dir / name):
-            raise WorkspaceError(f"the workspace Git directory holds {name}")
+            raise WorkspaceRefused(f"the workspace Git directory holds {name}")
     pending = [git_dir]
     while pending:
         try:
@@ -202,17 +222,17 @@ def _scan_git_dir(git_dir: Path, config: bytes) -> None:
                     if stat.S_ISDIR(entry_info.st_mode):
                         pending.append(Path(entry.path))
                     elif not stat.S_ISREG(entry_info.st_mode) or entry_info.st_nlink != 1:
-                        raise WorkspaceError(
+                        raise WorkspaceRefused(
                             "the workspace Git directory holds a link or a special file"
                         )
         except OSError as error:
-            raise WorkspaceError("the workspace Git directory cannot be read") from error
+            raise WorkspaceRefused("the workspace Git directory cannot be read") from error
     try:
         current = (git_dir / "config").read_bytes()
     except OSError as error:
-        raise WorkspaceError("the workspace Git config cannot be read") from error
+        raise WorkspaceRefused("the workspace Git config cannot be read") from error
     if current != config:
-        raise WorkspaceError("the workspace Git config was changed")
+        raise WorkspaceRefused("the workspace Git config was changed")
 
 
 @dataclass
@@ -242,11 +262,12 @@ class Workspace:
         return _git(*args, cwd=self.private, home=self.home, git_dir=self.private, work_tree=False)
 
     def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
-        try:
-            self._private_git("merge-base", "--is-ancestor", ancestor, descendant)
-        except WorkspaceError:
-            return False
-        return True
+        # Exit code 1 means "not an ancestor"; anything else is a Git failure.
+        code = _git_status("merge-base", "--is-ancestor", ancestor, descendant,
+                           cwd=self.private, home=self.home, git_dir=self.private)  # fmt: skip
+        if code not in (0, 1):
+            raise WorkspaceError("git merge-base failed")
+        return code == 0
 
     def bundle(self) -> bytes | None:
         """The task branch's new commits as a checked bundle; None if there are none."""
@@ -267,26 +288,26 @@ class Workspace:
         self.check_integrity()
         head = self._private_git("rev-parse", "--verify", f"{TASK_REF}^{{commit}}").strip()
         if not _SHA.match(head):
-            raise WorkspaceError("the task branch is missing")
+            raise WorkspaceRefused("the task branch is missing")
         if head == self.base:
             return None
         if not self._is_ancestor(self.base, head):
-            raise WorkspaceError("the task branch does not descend from the base")
+            raise WorkspaceRefused("the task branch does not descend from the base")
         # Its prerequisites are then the base or its ancestors, which the server has.
         span = f"{self.base}..{head}"
         count = self._private_git("rev-list", "--count", "--objects", span).strip()
         if not count.isdigit():
             raise WorkspaceError("cannot count the objects to send")
         if int(count) > MAX_BUNDLE_OBJECTS:
-            raise WorkspaceError("the work holds too many objects to send")
+            raise WorkspaceRefused("the work holds too many objects to send")
         with tempfile.TemporaryDirectory(prefix="swairm-bundle-") as scratch:
             out = Path(scratch) / "work.bundle"
             self._private_git("bundle", "create", "--quiet", str(out), f"{self.base}..{TASK_REF}")
             if out.stat().st_size > MAX_BUNDLE_BYTES:
-                raise WorkspaceError("the work is too large to send")
+                raise WorkspaceRefused("the work is too large to send")
             heads = self._private_git("bundle", "list-heads", str(out)).splitlines()
             if heads != [f"{head} {TASK_REF}"]:
-                raise WorkspaceError("the bundle carries more than the task branch")
+                raise WorkspaceRefused("the bundle carries more than the task branch")
             self._private_git("bundle", "verify", "--quiet", str(out))
             return out.read_bytes()
 
@@ -346,7 +367,10 @@ class Workspaces:
     def check(self) -> None:
         """Refuse an unsafe workspace root or state directory."""
         check_root(self.root, self.home)
-        self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError as error:
+            raise WorkspaceError(f"cannot create {self.state.parent}") from error
         _private_dir(self.state)
         if self.state.stat().st_mode & 0o077:
             raise WorkspaceError(f"{self.state} must be private to you: chmod 700 it")
@@ -359,7 +383,7 @@ class Workspaces:
         The task branch starts at the bundle's one branch. The workspace has no
         remote, no hooks, and a local config the daemon wrote and remembers.
         """
-        if not AUTHOR_NAME.match(author_name) or not AUTHOR_EMAIL.match(author_email):
+        if not AUTHOR_NAME.fullmatch(author_name) or not AUTHOR_EMAIL.fullmatch(author_email):
             raise WorkspaceError("invalid author identity")
         self.check()
         with self._lock:
@@ -424,6 +448,11 @@ class Workspaces:
             config=config.read_bytes(),
             home=home,
         )
+
+    def open_tasks(self) -> list[uuid.UUID]:
+        """The tasks whose workspace the daemon currently serves."""
+        with self._lock:
+            return list(self._open)
 
     def get(self, task_id: uuid.UUID) -> Workspace:
         with self._lock:

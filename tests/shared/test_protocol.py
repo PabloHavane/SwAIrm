@@ -75,3 +75,47 @@ def test_oversized_frames_are_refused_before_parsing() -> None:
     padding = " " * protocol.MAX_MESSAGE_BYTES
     with pytest.raises(ProtocolError, match="too large"):
         parse_daemon_message('{"type": "ping"}' + padding)
+
+
+def test_task_offers_round_trip() -> None:
+    offer = protocol.TaskOffer(
+        task_id=uuid.uuid4(), agent_name="worker-1", agent_email="worker-1@agents.example"
+    )
+    assert parse_server_message(protocol.encode(offer)) == offer
+
+
+@pytest.mark.parametrize(
+    ("name", "email"),
+    [
+        ("worker\n[core]", "w@agents.example"),
+        ("worker", "w@agents.example\n[core]"),
+        ("worker", "W@Agents.Example"),
+        ("", "w@agents.example"),
+        ("worker", "no-at-sign"),
+        ('worker"', "w@agents.example"),
+    ],
+)
+def test_task_offers_with_an_unsafe_identity_are_refused(name: str, email: str) -> None:
+    frame = json.dumps(
+        {
+            "type": "task_offer",
+            "task_id": str(uuid.uuid4()),
+            "agent_name": name,
+            "agent_email": email,
+        }
+    )
+    with pytest.raises(ProtocolError):
+        parse_server_message(frame)
+
+
+def test_a_task_offer_is_not_a_daemon_message() -> None:
+    frame = json.dumps(
+        {
+            "type": "task_offer",
+            "task_id": str(uuid.uuid4()),
+            "agent_name": "w",
+            "agent_email": "w@a",
+        }
+    )
+    with pytest.raises(ProtocolError):
+        parse_daemon_message(frame)

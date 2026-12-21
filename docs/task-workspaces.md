@@ -2,7 +2,7 @@
 
 The daemon gives each task a fresh Git workspace on the operator's machine. The agent works and commits there. The daemon builds bundles of that work and checks them before they leave ([ADR 0003](decisions/0003-agents-git-identity.md), [ADR 0005](decisions/0005-attached-agent-model.md)). This page describes the layout and the checks. The daemon cannot confine the agent's own shell and file tools: see [Limits](#limits).
 
-**Status.** The workspace code and its checks are in place (issue #81). Task offers from the server, the base bundle download, sending bundles, and deleting the workspace at the end of a task come with issues #82 and #83. Until then, the daemon creates no workspace.
+**Status.** Workspaces, their checks and the transfers are in place (issues #81, #82). The base bundles come from the forge connector (#32), and the agent submits its work with the `submit_work` tool (#83). Until #32, the server has no base bundle, so the daemon refuses tasks with `workspace_unavailable`.
 
 ## Layout
 
@@ -15,7 +15,7 @@ The daemon gives each task a fresh Git workspace on the operator's machine. The 
   <task id>.git                the daemon's private copy, where it checks and bundles the work
 ```
 
-The agent and the daemon run under the same OS user, because the task directories are private to that user. To keep the agent away from your personal files, run both under a dedicated OS user, not your own account (the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)).
+The agent and the daemon run under the same OS user, because the task directories are private to that user. To keep the agent away from your personal files, run both under a dedicated OS user, not your own account (the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)). Confine the agent to its task workspace: it must not reach the daemon's state directory (`~/.local/state/swairm`) or configuration (`~/.config/swairm`) either.
 
 - `workspace_root` comes from the [local policy](daemon-policy.md#the-policy-file). The daemon creates it if it is missing. It refuses to use it, and serves no tool, when it:
   - lies inside the operator's home directory, or contains it;
@@ -24,7 +24,7 @@ The agent and the daemon run under the same OS user, because the task directorie
 
 ## Creating a workspace
 
-When the daemon accepts a task, the server will send a **base bundle** (issue #82): one branch (for example `develop`) with its history. The daemon:
+When the daemon accepts a task, it downloads the task's **base bundle** from the server ([Bundles](daemon-protocol.md#bundles)): one branch (for example `develop`) with its history. The daemon:
 
 1. checks that the bundle is a regular file of at most 512 MiB carrying exactly one branch;
 2. creates its private copy (a bare repository) and the workspace repository, both with no template, so no hook is installed, and brings the bundle's branch into both;
@@ -36,7 +36,7 @@ The daemon remembers the base commit and the exact content of the local config. 
 
 ## How the daemon runs Git
 
-The workspace is written by the agent, which may be prompt-injected, and Git itself warns that running Git inside an untrusted `.git` directory is unsafe (`git help git`, section SECURITY). So the daemon never runs its Git commands in the workspace. It only **fetches the `task` branch from the workspace into its private copy**. That fetch reads the workspace through `upload-pack`, which limits what a repository can make Git do. Every other command runs in the private copy:
+The workspace is written by the agent, which may be prompt-injected, and Git itself warns that running Git inside an untrusted `.git` directory is unsafe (`git help git`, section SECURITY). So, once the agent has the workspace, the daemon never runs its Git commands there. It only **fetches the `task` branch from the workspace into its private copy**. That fetch reads the workspace through `upload-pack`, which limits what a repository can make Git do. Every other command runs in the private copy:
 
 - Git runs with a fresh environment: no inherited `GIT_*` variable, no system or global configuration (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`), no replacement objects, and no search for a repository above the working directory.
 - Hooks, the file system monitor and the pager are turned off on the command line. Only the local file transport is allowed, and missing objects are never fetched lazily.
@@ -46,7 +46,7 @@ The workspace is written by the agent, which may be prompt-injected, and Git its
   - the local config differs from the one the daemon wrote;
   - any of these files exist: `hooks`, `commondir`, `shallow`, `config.worktree`, `info/attributes`, `info/grafts`, `objects/info/alternates`, `objects/info/http-alternates`.
 
-The agent must not change the workspace's Git configuration. If it does, the daemon refuses to send its work.
+The agent must not change the workspace's Git configuration. If it does, the daemon refuses to send its work, and the task ends for good ([Work in progress](daemon-protocol.md#work-in-progress)).
 
 ## Bundles of the agent's work
 
@@ -73,7 +73,7 @@ Each step of the path is opened relative to the previous one without following l
 
 ## End of a task
 
-- **Task finished** (work submitted, or withdrawn after its work in progress was sent; issues #82 and #83): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
+- **Task finished** (work submitted with `submit_work`, issue #83; or withdrawn after its work in progress was sent): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
 - **Emergency stop**: the daemon stops serving the workspace and never touches it again. The workspace and the private copy stay on disk for the operator to inspect, and their paths are logged. Delete them yourself once you are done.
 
 ## Limits

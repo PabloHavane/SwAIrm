@@ -13,12 +13,14 @@ from swairm_daemon import cli
 from swairm_daemon.config import ConfigError, Settings
 from swairm_daemon.control import LocalControl, Refused, State
 from swairm_daemon.policy import CHECKLIST_VERSION, Policy
+from swairm_daemon.transfer import Transfer
 
 POLICY = Policy(
     isolation_checklist=CHECKLIST_VERSION,
     workspace_root="/srv/tasks",
     allowed_tools=frozenset({"submit_work"}),
 )
+TRANSFER = Transfer("swairm.example.org", None, "swd_x")
 SETTINGS = Settings(url="wss://swairm.example.org/api/daemon/connect", token="swd_x")  # noqa: S106
 
 
@@ -129,8 +131,11 @@ def test_a_workspace_root_inside_home_fails_closed(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     policy = POLICY.model_copy(update={"workspace_root": str(home / "tasks")})
-    control = cli.local_control(policy, home=home, state=tmp_path / "state" / "tasks")
+    control, tasks = cli.local_control(
+        policy, TRANSFER, home=home, state=tmp_path / "state" / "tasks"
+    )
     assert control.policy is None
+    assert tasks is None
     with pytest.raises(Refused):
         control.check_tool("submit_work")
 
@@ -139,9 +144,11 @@ def test_a_safe_workspace_root_wires_the_emergency_stop(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     policy = POLICY.model_copy(update={"workspace_root": str(tmp_path / "tasks")})
-    control = cli.local_control(policy, home=home, state=tmp_path / "state" / "tasks")
+    control, tasks = cli.local_control(
+        policy, TRANSFER, home=home, state=tmp_path / "state" / "tasks"
+    )
     assert control.policy is policy
     assert (tmp_path / "tasks").is_dir()
-    abandon = control.abandon_workspace
-    assert getattr(abandon, "__self__", None) is not None
-    assert abandon.__func__ is cli.Workspaces.abandon  # type: ignore[attr-defined]
+    assert tasks is not None
+    assert control.abandon_workspace == tasks.workspaces.abandon
+    assert control.send_work_in_progress == tasks.mark_withdrawn

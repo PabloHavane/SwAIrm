@@ -9,7 +9,7 @@ import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
-from swairm_server import daemon_link
+from swairm_server import bundles, daemon_link
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings, current_session
 from swairm_server.projects import RIGHTS, Permission, allowed
@@ -63,12 +63,29 @@ def test_every_project_route_declares_its_action() -> None:
         assert len(checks) == 1, route.path
 
 
+DAEMON_TOKEN = {bundles.BASE_PATH, bundles.WORK_PATH}
+
+
 def test_every_other_api_route_needs_an_operator_session() -> None:
     """Agents never hold an operator session, so they reach none of these routes."""
     for route in _routes():
-        if route.path in PUBLIC:
+        if route.path in PUBLIC | DAEMON_TOKEN:
             continue
         assert current_session in list(_calls(route.dependant)), route.path
+
+
+def test_bundle_routes_need_a_daemon_assigned_to_the_task() -> None:
+    """Authenticated by the daemon token, scoped to the daemon's own tasks (bundles)."""
+    routes = [route for route in _routes() if route.path in DAEMON_TOKEN]
+    assert {route.path for route in routes} == DAEMON_TOKEN
+    for route in routes:
+        calls = list(_calls(route.dependant))
+        assert current_session not in calls, route.path
+        assert any(
+            getattr(call, "__module__", None) == bundles.__name__
+            and getattr(call, "__name__", None) == "assigned"
+            for call in calls
+        ), route.path
 
 
 def test_the_only_websocket_route_is_the_daemons_one() -> None:

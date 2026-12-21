@@ -52,7 +52,7 @@ The default stays well below agents' tool timeouts. On a timeout the result is `
 }
 ```
 
-A session that already holds a task gets the same task again.
+A session that already holds a task gets the same task again. Overdue tasks (past `max_task_minutes`) and tasks being submitted are never handed out.
 
 ### `submit_work`
 
@@ -67,7 +67,8 @@ Commit first: the daemon sends the commits of the `task` branch ([Bundles of the
 - the task is not bound to this session;
 - the `task` branch has no new commit;
 - the work could not be sent yet (network, server busy): the task stays, its work in progress is still sent on the timer, and the agent may call `submit_work` again;
-- the task has ended (its work was refused, or the daemon stopped).
+- the task has ended (its work was refused, or the daemon stopped);
+- the gate refuses it, for example because the task is overdue.
 
 ## Untrusted content
 
@@ -86,4 +87,4 @@ The server records them in the audit log. Like every report, they are capped and
 ## Limits
 
 - The daemon serves SwAIrm's tools only. The agent's own shell and file tools are out of its reach: confine them through the agent's configuration ([Attaching Claude Code](claude-code.md)) and a dedicated OS user, VM or container.
-- An upload that has already started when an emergency stop comes is not cut (follow-up #86).
+- An upload that has already started when an emergency stop comes is not cut. Sessions have no idle deadline, and tool traces share the daemon's report queue with task events. Hardening is tracked in #86.

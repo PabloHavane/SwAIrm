@@ -219,6 +219,12 @@ class LocalControl:
         with self._lock:
             return task_id in self._tasks
 
+    def is_live(self, task_id: uuid.UUID) -> bool:
+        """Held and not overdue: a task the agent may still be handed."""
+        with self._lock:
+            task = self._tasks.get(task_id)
+            return task is not None and not task.overdue
+
     def finish_task(self, task_id: uuid.UUID) -> None:
         with self._lock:
             self._tasks.pop(task_id, None)

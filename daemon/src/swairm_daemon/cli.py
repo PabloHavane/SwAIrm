@@ -20,7 +20,6 @@ from typing import Final
 
 import anyio
 
-from swairm_daemon import mcp_bridge
 from swairm_daemon.agent_socket import AgentSocket, AgentSocketError, socket_path
 from swairm_daemon.config import ConfigError, Settings, connect_url, read_private_file, read_token
 from swairm_daemon.control import LocalControl, Outbox
@@ -280,6 +279,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "run":
             return _run(args)
         if args.command == "mcp":
+            # Imported here only: the MCP SDK's stack never loads in the daemon itself.
+            from swairm_daemon import mcp_bridge
+
             anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE))
             return 0
         print(send_command(args.command))

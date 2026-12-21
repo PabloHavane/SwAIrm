@@ -396,3 +396,30 @@ async def test_waiting_ends_on_a_task_a_timeout_or_a_stop(world: World) -> None:
     assert await world.tasks.wait_for(session, 5, lambda: False) is None
     accepted(world)
     assert await world.tasks.wait_for(session, 5, lambda: True) is not None
+
+
+def test_an_overdue_task_is_skipped_for_the_next_one(world: World) -> None:
+    late, _ = accepted(world)
+    world.control.clock = lambda: 10.0**9
+    world.control.check_overdue()
+    fresh, _ = accepted(world)  # the quota no longer counts the overdue task
+    claimed = world.tasks.claim(object())
+    assert claimed is not None and claimed[0].task_id == fresh
+    assert late != fresh
+
+
+def test_a_task_being_submitted_is_never_handed_out(world: World) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    world.tasks.claim(owner := object())
+    world.tasks.release(owner)  # the agent hung up during the submission
+    seen: list[object] = []
+    upload = world.transfer.upload_work
+
+    def watch(task: uuid.UUID, bundle: bytes, final: bool) -> None:
+        seen.append(world.tasks.claim(object()))
+        upload(task, bundle, final)
+
+    world.transfer.upload_work = watch  # type: ignore[method-assign, assignment]
+    assert world.tasks.submit(task_id) is True
+    assert seen == [None]

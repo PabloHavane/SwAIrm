@@ -121,7 +121,9 @@ class TaskOffer(_Message):
     agent_name: str = Field(pattern=AGENT_NAME_PATTERN)
     agent_email: str = Field(max_length=318, pattern=AGENT_EMAIL_PATTERN)
     # Written by another agent: untrusted data, shown to the agent as such.
-    title: str = Field(min_length=1, max_length=MAX_TASK_TITLE_CHARS)
+    title: str = Field(
+        min_length=1, max_length=MAX_TASK_TITLE_CHARS, pattern=r"^[^\x00-\x1f\x7f]+$"
+    )
     description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS)
 
 

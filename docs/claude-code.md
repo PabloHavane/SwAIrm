@@ -30,7 +30,7 @@ claude mcp add --transport stdio swairm -- swairm-daemon mcp
 
 ## Confine Claude Code
 
-Start Claude Code from `workspace_root`: every task workspace lies under it. In `/srv/swairm-tasks/.claude/settings.json`:
+Start Claude Code from `workspace_root`: every task workspace lies under it. Put the settings in the agent user's `~/.claude/settings.json`, not in a file under `workspace_root`, which the agent can write. On a shared machine, an administrator can enforce them with managed settings (`/etc/claude-code/managed-settings.json` on Linux).
 
 ```json
 {
@@ -44,14 +44,16 @@ Start Claude Code from `workspace_root`: every task workspace lies under it. In 
     "blockWritesOutsideWorkingDirectories": true
   },
   "sandbox": {
-    "enabled": true
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "failIfUnavailable": true
   }
 }
 ```
 
 - `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories` keep Claude Code's file tools inside `workspace_root`. Do not add other directories with `additionalDirectories` or `--add-dir`.
 - The `deny` rules keep it away from the daemon's token, policy and private state, in case the directory rules are loosened later.
-- The sandbox confines the shell commands it runs. Restrict its network to what the tasks need (`sandbox.network.allowedDomains`). Claude Code's documentation states that its sandbox is not a security boundary on its own: the dedicated OS user is.
+- The sandbox confines the shell commands it runs. `allowUnsandboxedCommands: false` stops Claude Code from retrying a command outside it, and `failIfUnavailable: true` makes it refuse to start when the sandbox cannot run. Restrict its network to what the tasks need (`sandbox.network.allowedDomains`). Claude Code's documentation states that its sandbox is not a security boundary on its own: the dedicated OS user is.
 - The agent needs no Git remote and no forge credential: the daemon sends its work.
 
 ## Work loop

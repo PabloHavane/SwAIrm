@@ -16,7 +16,7 @@ from mcp import types
 
 from swairm_daemon import agent_socket
 from swairm_daemon.agent_socket import AgentSocket, Request, peer_uid, socket_path
-from swairm_daemon.mcp_bridge import Bridge, build_server
+from swairm_daemon.mcp_bridge import Bridge, build_server, relay
 from tests.daemon.test_tasks import World, accepted, anyio_backend, base_bundle, world
 from tests.daemon.test_workspace import commit
 
@@ -309,3 +309,9 @@ async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> Non
     from swairm_daemon.mcp_bridge import TOOLS
 
     assert {tool.name for tool in TOOLS} == {"wait_for_task", "submit_work"}
+
+
+async def test_the_bridge_relays_only_swairm_tools(state: Path) -> None:
+    answer = await relay(Bridge(socket_path(state)), "run_shell", {"command": "id"})
+    assert answer.is_error is True
+    assert "Unknown tool" in _text(answer)

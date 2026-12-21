@@ -57,6 +57,7 @@ class Tasks:
     # Accepted tasks with their offer, oldest first, and the agent session each is bound to.
     _ready: dict[uuid.UUID, TaskOffer] = field(default_factory=dict)
     _bound: dict[uuid.UUID, object] = field(default_factory=dict)
+    _submitting: set[uuid.UUID] = field(default_factory=set)
     _sent: dict[uuid.UUID, str] = field(default_factory=dict)
     _withdrawn: set[uuid.UUID] = field(default_factory=set)
     _locks: dict[uuid.UUID, threading.Lock] = field(default_factory=dict)
@@ -113,8 +114,10 @@ class Tasks:
             for task_id in [t for t in self._ready if not self.control.has_task(t)]:
                 self._ready.pop(task_id)
                 self._bound.pop(task_id, None)
-            mine = [t for t, owner in self._bound.items() if owner is session]
-            free = [t for t in self._ready if t not in self._bound]
+            # Overdue tasks get no more tool calls; a task being submitted is going.
+            live = [t for t in self._ready if self.control.is_live(t) and t not in self._submitting]
+            mine = [t for t in live if self._bound.get(t) is session]
+            free = [t for t in live if t not in self._bound]
             for task_id in mine or free[:1]:
                 if task_id not in self.workspaces.open_tasks():
                     continue
@@ -224,7 +227,14 @@ class Tasks:
 
         Raises ``NothingToSubmit`` when the task branch has no new commit.
         """
-        if not self.send_work(task_id, final=True):
+        with self._lock:
+            self._submitting.add(task_id)
+        try:
+            sent = self.send_work(task_id, final=True)
+        finally:
+            with self._lock:
+                self._submitting.discard(task_id)
+        if not sent:
             return False
         self.control.finish_task(task_id)
         self._forget(task_id)

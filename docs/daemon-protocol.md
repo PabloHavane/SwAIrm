@@ -101,7 +101,7 @@ The server queues each task offer for the daemon and sends the queue just before
 
 `agent_name` and `agent_email` are the Git identity the agent commits under. They follow a strict pattern (letters, digits, `.`, `_`, `-`; a lowercase address), so they can be written into a Git config safely. An offer that breaks it is a protocol error.
 
-`title` (1 to 200 characters) and `description` (up to 8000 characters) are written by another agent. The daemon hands them to its agent as untrusted data ([Agent tools](agent-tools.md#untrusted-content)). With these caps, an offer fits one message even when every character is escaped.
+`title` (1 to 200 characters, no control characters) and `description` (up to 8000 characters) are written by another agent. The daemon hands them to its agent as untrusted data ([Agent tools](agent-tools.md#untrusted-content)). With these caps, an offer fits one message even when every character is escaped.
 
 For each offer, the daemon:
 

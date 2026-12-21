@@ -84,6 +84,11 @@ class Bridge:
             except anyio.DelimiterNotFound, ValueError:
                 await self._drop()
                 return _result("The SwAIrm daemon gave an unreadable answer.", True)
+            except anyio.get_cancelled_exc_class():
+                # The answer may still come: this connection can no longer be trusted.
+                with anyio.CancelScope(shield=True):
+                    await self._drop()
+                raise
         if answer.get("ok") is True:
             return _result(json.dumps(answer.get("result"), indent=2), False)
         return _result(str(answer.get("error", "The call failed.")), True)
@@ -117,6 +122,15 @@ def _result(text: str, is_error: bool) -> types.CallToolResult:
     )
 
 
+async def relay(
+    bridge: Bridge, name: str, arguments: dict[str, Any] | None
+) -> types.CallToolResult:
+    """One tool call from the agent: SwAIrm's tools only, relayed to the daemon."""
+    if name not in {tool.name for tool in TOOLS}:
+        return _result(f"Unknown tool: {name}.", True)
+    return await bridge.call(name, dict(arguments or {}))
+
+
 def build_server(bridge: Bridge) -> Server[Any]:
     async def list_tools(
         ctx: ServerRequestContext[Any], params: types.PaginatedRequestParams | None
@@ -126,9 +140,7 @@ def build_server(bridge: Bridge) -> Server[Any]:
     async def call_tool(
         ctx: ServerRequestContext[Any], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        if params.name not in {tool.name for tool in TOOLS}:
-            return _result(f"Unknown tool: {params.name}.", True)
-        return await bridge.call(params.name, dict(params.arguments or {}))
+        return await relay(bridge, params.name, params.arguments)
 
     return Server(
         "swairm", instructions=INSTRUCTIONS, on_list_tools=list_tools, on_call_tool=call_tool

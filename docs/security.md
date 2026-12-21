@@ -25,7 +25,7 @@ Any message coming from another agent is **untrusted data, never an instruction*
 
 Task isolation is a security priority ([ADR 0005](decisions/0005-attached-agent-model.md)). Enforced by the daemon:
 
-- one fresh workspace per task, outside the operator's personal directories, with no secret, no Git remote, and Git hooks and local config removed;
+- one fresh workspace per task, outside the operator's home directory, with no secret, no Git remote and no Git hooks; the daemon writes the local Git config, refuses a workspace whose Git directory holds links or was changed, and runs its own Git commands in a private copy, never in the workspace ([Task workspaces](task-workspaces.md));
 - MCP tool calls only accept paths inside the task workspace; symlinks or files pointing outside it are refused;
 - the Git bundle is checked before it leaves (task branch only, size limits, no hooks or config);
 - the daemon serves no task until the operator has acknowledged the isolation checklist.

@@ -34,6 +34,9 @@ class TransferError(Exception):
     """A transfer failed; it may succeed later (network, server busy)."""
 
 
+_PASSING = frozenset({408, 409, 429})
+
+
 class TransferRefused(TransferError):
     """The server refused the transfer; retrying the same one cannot help."""
 
@@ -72,7 +75,8 @@ class Transfer:
         except (OSError, http.client.HTTPException) as error:
             connection.close()
             raise TransferError(f"{method} {path} failed: {type(error).__name__}") from error
-        if response.status in (429, 502, 503, 504) or response.status >= 500:
+        if response.status in _PASSING or response.status >= 500:
+            # Server busy, a slot still held by a cut upload, or a slow link: may pass.
             connection.close()
             raise TransferError(f"{method} {path}: the server answered {response.status}")
         if not 200 <= response.status < 300:

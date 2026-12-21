@@ -126,11 +126,11 @@ The daemon sends its token to the configured server only. It uses HTTPS with cer
 
 ### Work in progress
 
-A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload (network, server busy) or a bundling failure that may pass (a Git command that failed to run, a full disk) is retried at the next tick.
+A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload (network, server busy, `408`, `409` or `429` answer) or a bundling failure that may pass (a Git command that failed to run, a full disk) is retried at the next tick.
 
 On a withdrawal, the daemon sends each task's work once more, for up to 2 minutes, then deletes the workspaces. A workspace whose work could not be sent is left on disk, and its path is logged.
 
-If the daemon refuses to bundle a workspace (a tampered Git directory, history that does not descend from the base, work over the caps), the task ends for good. The same goes when the server refuses the work (any `4xx` answer: task no longer the daemon's, too large, not a bundle). The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused` or `work_refused`. It never retries.
+If the daemon refuses to bundle a workspace (a tampered Git directory, history that does not descend from the base, work over the caps), the task ends for good. The same goes when the server refuses the work (any other `4xx` answer: task no longer the daemon's, too large, not a bundle). The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused` or `work_refused`. It never retries.
 
 ## Heartbeat
 

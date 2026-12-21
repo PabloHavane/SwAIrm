@@ -88,7 +88,15 @@ def test_the_base_bundle_is_saved_to_a_new_private_file(
 
 @pytest.mark.parametrize(
     ("status", "error"),
-    [(404, TransferRefused), (401, TransferRefused), (429, TransferError), (503, TransferError)],
+    [
+        (404, TransferRefused),
+        (401, TransferRefused),
+        (413, TransferRefused),
+        (408, TransferError),
+        (409, TransferError),
+        (429, TransferError),
+        (503, TransferError),
+    ],
 )
 def test_failures_say_whether_a_retry_can_help(
     server: tuple[Scripted, Transfer], tmp_path: Path, status: int, error: type[Exception]

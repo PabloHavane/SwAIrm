@@ -116,7 +116,7 @@ Git bundles are larger than a WebSocket frame, so they travel over HTTPS, on the
 
 - A daemon reaches only the tasks assigned to one of its agents, while they are `assigned` or `in_progress`. An unknown or revoked token, another daemon's task and a task in another state all get the same `404`, so a daemon learns nothing about other tasks. Each of these `404` counts as an authentication attempt ([Authentication](authentication.md)).
 - Requests with an `Origin` header are refused (`403`): browsers cannot use these routes.
-- Each daemon may make 12 transfers a minute (`429` past that), on top of the server's per-address limit.
+- Each daemon may make 12 transfers a minute (`429` past that), on top of the server's per-address limit. At most one upload per task (`409` for a second one) and two per daemon (`429`) may be in progress at once, and each must finish within 5 minutes (`408`). A cut upload leaves nothing on disk.
 - An upload is a Git bundle (`Content-Type: application/x-git-bundle`, `415` otherwise) of at most 50 MiB, with a `Content-Length` (`411` without, `413` over). The server streams it to disk within that length, checks the bundle signature (`422`), and checks again, at the end, that the task is still the daemon's.
 - The server keeps the **latest bundle per task**, readable by the server only. Each accepted upload is recorded in the audit log as `task.work_received`, on behalf of the agent, with `final`, the size in bytes and the SHA-256. The forge connector (#32) checks a bundle fully before pushing it ([ADR 0003](decisions/0003-agents-git-identity.md)).
 - The base bundle comes from the forge connector (#32), one per project. Until then, the route answers `404` and the daemon refuses tasks with `workspace_unavailable`.
@@ -126,11 +126,11 @@ The daemon sends its token to the configured server only. It uses HTTPS with cer
 
 ### Work in progress
 
-A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload is retried at the next tick.
+A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload (network, server busy) or a bundling failure that may pass (a Git command that failed to run, a full disk) is retried at the next tick.
 
 On a withdrawal, the daemon sends each task's work once more, for up to 2 minutes, then deletes the workspaces. A workspace whose work could not be sent is left on disk, and its path is logged.
 
-If the daemon refuses to bundle a workspace, the task ends for good. The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused`. It never retries.
+If the daemon refuses to bundle a workspace (a tampered Git directory, history that does not descend from the base, work over the caps), the task ends for good. The same goes when the server refuses the work (any `4xx` answer: task no longer the daemon's, too large, not a bundle). The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused` or `work_refused`. It never retries.
 
 ## Heartbeat
 

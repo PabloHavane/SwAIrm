@@ -5,8 +5,10 @@ from typing import Any
 
 import anyio
 import pytest
+from fastapi import HTTPException
 
 from swairm_server import daemon_link
+from swairm_server.bundles import UploadSlots
 from swairm_server.daemons import MAX_PENDING_OFFERS, LiveConnections
 from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, TaskOffer
 
@@ -97,3 +99,20 @@ def test_offers_are_capped_per_daemon() -> None:
         assert live.offer(daemon_id, _task_offer()) is True
     assert live.offer(daemon_id, _task_offer()) is False
     assert len(live.take_offers(daemon_id)) == MAX_PENDING_OFFERS
+
+
+def test_uploads_in_progress_are_one_per_task_and_two_per_daemon() -> None:
+    slots = UploadSlots()
+    daemon, other = uuid.uuid4(), uuid.uuid4()
+    first, second, third = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    slots.acquire(daemon, first)
+    with pytest.raises(HTTPException) as same_task:
+        slots.acquire(daemon, first)
+    assert same_task.value.status_code == 409
+    slots.acquire(daemon, second)
+    with pytest.raises(HTTPException) as too_many:
+        slots.acquire(daemon, third)
+    assert too_many.value.status_code == 429
+    slots.acquire(other, third)  # another daemon has its own slots
+    slots.release(daemon, first)
+    slots.acquire(daemon, third)

@@ -65,6 +65,7 @@ ReportReason = Literal[
     "stopped",
     "workspace_unavailable",
     "workspace_refused",
+    "work_refused",
 ]
 TOOL_NAME_PATTERN: Final = r"^[a-z][a-z0-9_]{0,63}$"
 

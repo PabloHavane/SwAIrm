@@ -266,3 +266,70 @@ def test_the_emergency_stop_abandons_the_workspace(world: World) -> None:
         world.tasks.workspaces.get(task_id)
     assert world.tasks.send_work(task_id) is False
     assert world.transfer.uploads == []
+
+
+# --- after review of #85 ------------------------------------------------------
+
+
+def test_work_the_server_refuses_ends_the_task_for_good(world: World) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    world.transfer.fail_upload = TransferRefused("404")
+    assert world.tasks.send_work(task_id) is False
+    assert world.reports() == [("task_abandoned", "work_refused")]
+    assert not world.control.has_task(task_id)
+    world.transfer.fail_upload = None
+    assert world.tasks.send_work(task_id) is False
+    assert world.transfer.uploads == []
+
+
+@pytest.mark.parametrize("failure", [WorkspaceError("git failed to run"), OSError("disk full")])
+def test_passing_bundle_failures_are_retried(
+    world: World, monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    workspace = world.tasks.workspaces.get(task_id)
+    real = workspace.bundle
+
+    def broken() -> bytes | None:
+        raise failure
+
+    monkeypatch.setattr(workspace, "bundle", broken)
+    assert world.tasks.send_work(task_id) is False
+    assert world.reports() == []
+    assert world.control.has_task(task_id)
+    monkeypatch.setattr(workspace, "bundle", real)
+    assert world.tasks.send_work(task_id) is True
+    assert len(world.transfer.uploads) == 1
+
+
+def test_an_emergency_stop_during_bundling_sends_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    workspace = world.tasks.workspaces.get(task_id)
+    real = workspace.bundle
+
+    def stopped_meanwhile() -> bytes | None:
+        data = real()
+        world.control.emergency_stop()
+        return data
+
+    monkeypatch.setattr(workspace, "bundle", stopped_meanwhile)
+    assert world.tasks.send_work(task_id) is False
+    assert world.transfer.uploads == []
+
+
+@pytest.mark.anyio
+async def test_a_withdrawal_during_workspace_creation_reports_no_refusal(world: World) -> None:
+    world.transfer.during_download.append(world.control.withdraw)
+    task = offer()
+    assert world.tasks.accept(task) is False
+    await world.tasks.send_withdrawn(10)
+    events = world.reports()
+    assert ("task_abandoned", "workspace_refused") not in events
+    assert ("task_accepted", None) not in events
+    with pytest.raises(WorkspaceError):
+        world.tasks.workspaces.get(task.task_id)

@@ -97,7 +97,7 @@ The daemon sends each refusal, command and task event to the server as a `report
 | `task_accepted` | A task offer is accepted and its workspace created |
 | `task_refused` | A task is refused (details: `reason`, `task_id`); `workspace_unavailable` when its workspace cannot be created |
 | `task_overdue` | A task runs past `max_task_minutes` |
-| `task_abandoned` | An emergency stop abandons a task's workspace (`stopped`), or the daemon refuses to bundle it (`workspace_refused`) |
+| `task_abandoned` | An emergency stop abandons a task's workspace (`stopped`), the daemon refuses to bundle it (`workspace_refused`), or the server refuses its work (`work_refused`) |
 | `emergency_stop`, `paused`, `resumed`, `withdrawn` | The operator's commands |
 
 Reasons are fixed codes, never free text from the daemon.

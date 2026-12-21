@@ -1,6 +1,8 @@
 """Bundle transfers between daemons and the server, against the development database."""
 
 import hashlib
+import threading
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -244,3 +246,46 @@ def test_without_storage_the_routes_answer_503(
             headers={"Authorization": f"Bearer {daemon['token']}"},
         )
         assert response.status_code == 503
+
+
+def _stalled_put(
+    setup: Setup, task_id: uuid.UUID, release: threading.Event, codes: list[int]
+) -> None:
+    """An upload that sends its first bytes, then waits for ``release``."""
+
+    def body() -> Iterator[bytes]:
+        # The test client reads this on the app's event loop: wait in short steps,
+        # so that other requests are served meanwhile.
+        yield BUNDLE[:10]
+        for _ in range(500):
+            if release.is_set():
+                break
+            time.sleep(0.02)
+            yield b""
+        yield BUNDLE[10:]
+
+    response = setup.client.put(
+        f"/api/daemon/tasks/{task_id}/work",
+        content=body(),
+        headers={
+            "Authorization": f"Bearer {setup.token}",
+            "Content-Type": BUNDLE_MEDIA_TYPE,
+            "Content-Length": str(len(BUNDLE)),
+        },
+    )
+    codes.append(response.status_code)
+
+
+def test_a_stalled_upload_is_cut_and_leaves_nothing(
+    setup: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bundles, "UPLOAD_SECONDS", 0.2)
+    release, codes = threading.Event(), list[int]()
+    stalled = threading.Thread(target=_stalled_put, args=(setup, setup.task_id, release, codes))
+    stalled.start()
+    time.sleep(1)
+    release.set()
+    stalled.join(10)
+    assert codes == [408]
+    assert list(setup.store.work(setup.task_id).parent.iterdir()) == []
+    assert _put(setup) == 204  # the task is free again

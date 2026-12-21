@@ -24,7 +24,7 @@ The agent and the daemon run under the same OS user, because the task directorie
 
 ## Creating a workspace
 
-When the daemon accepts a task, the server will send a **base bundle** (issue #82): one branch (for example `develop`) with its history. The daemon:
+When the daemon accepts a task, it downloads the task's **base bundle** from the server ([Bundles](daemon-protocol.md#bundles)): one branch (for example `develop`) with its history. The daemon:
 
 1. checks that the bundle is a regular file of at most 512 MiB carrying exactly one branch;
 2. creates its private copy (a bare repository) and the workspace repository, both with no template, so no hook is installed, and brings the bundle's branch into both;
@@ -73,7 +73,7 @@ Each step of the path is opened relative to the previous one without following l
 
 ## End of a task
 
-- **Task finished** (work submitted, or withdrawn after its work in progress was sent; issues #82 and #83): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
+- **Task finished** (work submitted with `submit_work`, issue #83; or withdrawn after its work in progress was sent): the daemon deletes the workspace and its private copy. The deletion never follows symbolic links out of it.
 - **Emergency stop**: the daemon stops serving the workspace and never touches it again. The workspace and the private copy stay on disk for the operator to inspect, and their paths are logged. Delete them yourself once you are done.
 
 ## Limits

@@ -8,8 +8,9 @@
   workspace and sends the work if it changed, without relying on the agent.
   A withdrawal sends it once more before the daemon exits.
 - A workspace the daemon refuses to bundle (a tampered Git directory, foreign
-  history) ends its task for good: the daemon abandons it and reports
-  ``task_abandoned`` (``workspace_refused``). It never retries quietly.
+  history) or work the server refuses ends its task for good: the daemon abandons
+  it and reports ``task_abandoned`` (``workspace_refused`` or ``work_refused``).
+  It never retries quietly.
 """
 
 import hashlib
@@ -27,9 +28,9 @@ import anyio
 import anyio.to_thread
 
 from swairm_daemon.control import LocalControl, Refused
-from swairm_daemon.transfer import Transfer, TransferError
-from swairm_daemon.workspace import WorkspaceError, Workspaces
-from swairm_shared.protocol import TaskOffer
+from swairm_daemon.transfer import Transfer, TransferError, TransferRefused
+from swairm_daemon.workspace import WorkspaceError, WorkspaceRefused, Workspaces
+from swairm_shared.protocol import ReportReason, TaskOffer
 
 # The server queues at most this many; more are dropped and offered again later.
 MAX_PENDING_OFFERS: Final = 32
@@ -99,39 +100,55 @@ class Tasks:
         with self._lock:
             return self._locks.setdefault(task_id, threading.Lock())
 
+    def _served(self, task_id: uuid.UUID) -> bool:
+        """Whether the daemon still serves the task: not stopped, refused or ended."""
+        served = self.control.has_task(task_id) or task_id in self._withdrawn
+        return served and task_id in self.workspaces.open_tasks()
+
     def send_work(self, task_id: uuid.UUID, final: bool = False) -> bool:
         """Bundle the task workspace and send the work if it changed; True once sent.
 
-        A workspace the daemon refuses to bundle ends the task for good.
+        A workspace the daemon refuses to bundle, or work the server refuses, ends
+        the task for good. Other failures (network, a Git command that failed to
+        run, a full disk) are retried at the next tick.
         """
         with self._task_lock(task_id):
+            # Checked again under the lock: an emergency stop may have come first.
+            if not self._served(task_id):
+                return False
             try:
-                workspace = self.workspaces.get(task_id)
-                bundle = workspace.bundle()
-            except WorkspaceError as error:
-                self._refuse(task_id, error)
+                bundle = self.workspaces.get(task_id).bundle()
+            except WorkspaceRefused as error:
+                self._end(task_id, "workspace_refused", error)
+                return False
+            except (WorkspaceError, OSError) as error:
+                _log.warning("Bundling the work of task %s failed (%s).", task_id, error)
                 return False
             if bundle is None:
                 return True
             digest = hashlib.sha256(bundle).hexdigest()
             if not final and self._sent.get(task_id) == digest:
                 return True
+            if not self._served(task_id):
+                return False
             try:
                 self.transfer.upload_work(task_id, bundle, final)
+            except TransferRefused as error:
+                self._end(task_id, "work_refused", error)
+                return False
             except TransferError as error:
                 _log.warning("Sending the work of task %s failed (%s).", task_id, error)
                 return False
             self._sent[task_id] = digest
             return True
 
-    def _refuse(self, task_id: uuid.UUID, error: WorkspaceError) -> None:
-        if task_id not in self._withdrawn and not self.control.has_task(task_id):
-            return  # no longer ours: stopped, or already refused
-        _log.error("Task %s abandoned: its workspace was refused (%s).", task_id, error)
+    def _end(self, task_id: uuid.UUID, reason: ReportReason, error: Exception) -> None:
+        """End a task for good: abandon its workspace and report why. Never retried."""
+        _log.error("Task %s abandoned (%s): %s", task_id, reason, error)
         self.workspaces.abandon(task_id)
         self.control.finish_task(task_id)
         self._withdrawn.discard(task_id)
-        self.control.report("task_abandoned", "workspace_refused", task_id)
+        self.control.report("task_abandoned", reason, task_id)
 
     async def run_work_in_progress(
         self, minutes: int, sleep: Callable[[float], Awaitable[None]] = anyio.sleep

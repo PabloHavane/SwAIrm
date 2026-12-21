@@ -17,6 +17,7 @@ progress. Uploads are capped in size and rate; browsers are refused.
 
 import hashlib
 import os
+import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,10 @@ BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
 WORK_PATH: Final = "/api/daemon/tasks/{task_id}/work"
 # A daemon sends work in progress every few minutes per task: far more is abuse.
 TRANSFERS_PER_MINUTE: Final = 12
+# Uploads open at once: one per task, two per daemon, each finished within a
+# deadline, so that stalled uploads cannot pile up partial files on the disk.
+MAX_UPLOADS_PER_DAEMON: Final = 2
+UPLOAD_SECONDS: Final = 300
 ACTIVE_STATUSES: Final = ("assigned", "in_progress")
 # Every Git bundle starts with one of these signatures (gitformat-bundle(5)).
 _SIGNATURES: Final = (b"# v2 git bundle\n", b"# v3 git bundle\n")
@@ -96,9 +101,36 @@ def _assignment(db: Session, token: str, task_id: uuid.UUID) -> Assignment | Non
     return Assignment(daemon.id, task_id, row[0], row[1], row[2])
 
 
+class UploadSlots:
+    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon."""
+
+    def __init__(self) -> None:
+        self._tasks: dict[uuid.UUID, set[uuid.UUID]] = {}
+        self._lock = threading.Lock()
+
+    def acquire(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+        with self._lock:
+            tasks = self._tasks.setdefault(daemon_id, set())
+            if task_id in tasks:
+                raise HTTPException(409, "An upload for this task is already in progress.")
+            if len(tasks) >= MAX_UPLOADS_PER_DAEMON:
+                raise HTTPException(
+                    429, "Too many uploads in progress. Try again later.", {"Retry-After": "60"}
+                )
+            tasks.add(task_id)
+
+    def release(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+        with self._lock:
+            tasks = self._tasks.get(daemon_id, set())
+            tasks.discard(task_id)
+            if not tasks:
+                self._tasks.pop(daemon_id, None)
+
+
 def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
     router = APIRouter()
     per_daemon = SlidingWindowLimiter(TRANSFERS_PER_MINUTE, 60)
+    slots = UploadSlots()
 
     def storage() -> BundleStore:
         if store is None:
@@ -152,8 +184,13 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
             raise HTTPException(413, "The bundle is too large.")
         target = storage().work(assignment.task_id)
         part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
+        slots.acquire(assignment.daemon_id, assignment.task_id)
         try:
-            size, digest = await _receive(request, part, int(length))
+            try:
+                with anyio.fail_after(UPLOAD_SECONDS):
+                    size, digest = await _receive(request, part, int(length))
+            except TimeoutError:
+                raise HTTPException(408, "The upload took too long.") from None
             factory: sessionmaker[Session] = request.app.state.sessions
             _, _, token = request.headers.get("authorization", "").partition(" ")
             await anyio.to_thread.run_sync(
@@ -161,6 +198,7 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
             )
         finally:
             part.unlink(missing_ok=True)
+            slots.release(assignment.daemon_id, assignment.task_id)
         return Response(status_code=204)
 
     return router

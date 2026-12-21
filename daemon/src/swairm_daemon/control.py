@@ -152,6 +152,15 @@ class LocalControl:
         valid_tool = tool if tool is not None and re.fullmatch(TOOL_NAME_PATTERN, tool) else None
         self.outbox.put(Report(event=event, reason=reason, task_id=task_id, tool=valid_tool))
 
+    def report(
+        self,
+        event: ReportEvent,
+        reason: ReportReason | None = None,
+        task_id: uuid.UUID | None = None,
+    ) -> None:
+        """Report a task event that happened outside the gate (workspace, transfer)."""
+        self._report(event, reason, task_id)
+
     # --- Checks ----------------------------------------------------------------------
 
     def _general_refusal(self) -> ReportReason | None:
@@ -196,6 +205,10 @@ class LocalControl:
                 self._report("task_refused", reason, task_id)
                 raise Refused(reason)
             self._tasks[task_id] = _Task(started=self.clock())
+
+    def has_task(self, task_id: uuid.UUID) -> bool:
+        with self._lock:
+            return task_id in self._tasks
 
     def finish_task(self, task_id: uuid.UUID) -> None:
         with self._lock:

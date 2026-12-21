@@ -444,6 +444,11 @@ class Workspaces:
             home=home,
         )
 
+    def open_tasks(self) -> list[uuid.UUID]:
+        """The tasks whose workspace the daemon currently serves."""
+        with self._lock:
+            return list(self._open)
+
     def get(self, task_id: uuid.UUID) -> Workspace:
         with self._lock:
             workspace = self._open.get(task_id)

@@ -66,7 +66,13 @@ def test_close_others_keeps_only_the_given_connection() -> None:
 
 
 def _task_offer() -> TaskOffer:
-    return TaskOffer(task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example")
+    return TaskOffer(
+        task_id=uuid.uuid4(),
+        agent_name="worker-1",
+        agent_email="w@agents.example",
+        title="Fix the login form",
+        description="",
+    )
 
 
 async def _noop() -> None:

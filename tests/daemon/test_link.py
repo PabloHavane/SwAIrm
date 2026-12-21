@@ -319,7 +319,13 @@ def test_the_daemon_code_never_serves() -> None:
 
 def _offer() -> str:
     return protocol.encode(
-        TaskOffer(task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example")
+        TaskOffer(
+        task_id=uuid.uuid4(),
+        agent_name="worker-1",
+        agent_email="w@agents.example",
+        title="Fix the login form",
+        description="",
+    )
     )
 
 

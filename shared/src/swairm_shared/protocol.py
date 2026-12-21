@@ -28,6 +28,9 @@ CLOSE_POLICY_VIOLATION: Final = 1008
 # Git bundles travel over HTTPS, outside the WebSocket (docs/daemon-protocol.md).
 # Technical caps, applied by both sides: a work bundle the daemon sends, and the
 # base bundle it downloads to create a task workspace.
+# A task offer fits one message (MAX_MESSAGE_BYTES), even with every character escaped.
+MAX_TASK_TITLE_CHARS: Final = 200
+MAX_TASK_DESCRIPTION_CHARS: Final = 8_000
 MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
 MAX_BASE_BUNDLE_BYTES: Final = 512 * 1024 * 1024
 BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
@@ -117,6 +120,9 @@ class TaskOffer(_Message):
     task_id: uuid.UUID
     agent_name: str = Field(pattern=AGENT_NAME_PATTERN)
     agent_email: str = Field(max_length=318, pattern=AGENT_EMAIL_PATTERN)
+    # Written by another agent: untrusted data, shown to the agent as such.
+    title: str = Field(min_length=1, max_length=MAX_TASK_TITLE_CHARS)
+    description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS)
 
 
 class Welcome(_Message):

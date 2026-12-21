@@ -379,7 +379,11 @@ def test_task_offers_go_out_before_the_next_pong(client: TestClient) -> None:
     _, daemon = _daemon(client)
     live: LiveConnections = client.app.state.live_connections  # type: ignore[attr-defined]
     offer = protocol.TaskOffer(
-        task_id=uuid.uuid4(), agent_name="worker-1", agent_email="w@agents.example"
+        task_id=uuid.uuid4(),
+        agent_name="worker-1",
+        agent_email="w@agents.example",
+        title="Fix the login form",
+        description="",
     )
 
     with client.websocket_connect(PATH, headers=_auth(daemon["token"])) as ws:

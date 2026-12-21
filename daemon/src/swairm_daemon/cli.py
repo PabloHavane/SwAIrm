@@ -23,7 +23,7 @@ from swairm_daemon.config import ConfigError, Settings, connect_url, read_privat
 from swairm_daemon.control import LocalControl, Outbox
 from swairm_daemon.link import Stopped, open_channel, run
 from swairm_daemon.policy import Policy, load_policy
-from swairm_daemon.workspace import WorkspaceError, Workspaces, check_root
+from swairm_daemon.workspace import WorkspaceError, Workspaces
 
 CONFIG_DIR: Final = Path.home() / ".config" / "swairm"
 STATE_DIR: Final = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
@@ -160,16 +160,22 @@ async def supervise(settings: Settings, control: LocalControl) -> None:
             group.cancel_scope.cancel()
 
 
-def local_control(policy: Policy | None, home: Path | None = None) -> LocalControl:
+def local_control(
+    policy: Policy | None, home: Path | None = None, state: Path | None = None
+) -> LocalControl:
     """The local control, with the task workspaces wired to the emergency stop.
 
     A workspace root that is unsafe to use fails closed, like an invalid policy.
     """
     if policy is None:
         return LocalControl(None)
-    workspaces = Workspaces(Path(policy.workspace_root), home=home or Path.home())
+    workspaces = Workspaces(
+        Path(policy.workspace_root),
+        state=state or STATE_DIR / "swairm" / "tasks",
+        home=home or Path.home(),
+    )
     try:
-        check_root(workspaces.root, workspaces.home)
+        workspaces.check()
     except WorkspaceError as error:
         _log.error("%s: no tool will be served until it is fixed.", error)
         return LocalControl(None)

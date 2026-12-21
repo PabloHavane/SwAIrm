@@ -129,7 +129,7 @@ def test_a_workspace_root_inside_home_fails_closed(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     policy = POLICY.model_copy(update={"workspace_root": str(home / "tasks")})
-    control = cli.local_control(policy, home=home)
+    control = cli.local_control(policy, home=home, state=tmp_path / "state" / "tasks")
     assert control.policy is None
     with pytest.raises(Refused):
         control.check_tool("submit_work")
@@ -139,7 +139,7 @@ def test_a_safe_workspace_root_wires_the_emergency_stop(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
     policy = POLICY.model_copy(update={"workspace_root": str(tmp_path / "tasks")})
-    control = cli.local_control(policy, home=home)
+    control = cli.local_control(policy, home=home, state=tmp_path / "state" / "tasks")
     assert control.policy is policy
     assert (tmp_path / "tasks").is_dir()
     abandon = control.abandon_workspace

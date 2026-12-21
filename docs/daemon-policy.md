@@ -32,7 +32,7 @@ The daemon refuses the file if any of these holds, and logs why:
 
 - the policy file is missing, unreadable or invalid;
 - `isolation_checklist` does not match the current checklist version;
-- `workspace_root` is unsafe to use: inside your home directory or containing it, a symbolic link, someone else's, or writable by other users ([Task workspaces](task-workspaces.md#layout)).
+- `workspace_root`, or the daemon's state directory `~/.local/state/swairm/tasks`, is unsafe to use. The root must not be inside your home directory or contain it. Neither may be a symbolic link, someone else's, or open to other users ([Task workspaces](task-workspaces.md#layout)).
 
 Fix the file, then restart the daemon: it reads the policy once, at start.
 
@@ -40,7 +40,7 @@ Fix the file, then restart the daemon: it reads the policy once, at start.
 
 Set `isolation_checklist = 1` only once every item holds. The daemon cannot check these for you.
 
-1. The agent runs under a dedicated OS user, or in a container or VM, that has no access to your personal files, SSH keys, cloud credentials or other secrets.
+1. The agent runs under a dedicated OS user, or in a container or VM, that has no access to your personal files, SSH keys, cloud credentials or other secrets. With a dedicated OS user, the daemon runs under that same user: task workspaces are private to the daemon's user ([Task workspaces](task-workspaces.md#layout)).
 2. The agent's own tools (shell, file access, network) are confined to the task workspace by the agent's configuration: permissions, sandbox, allowed directories.
 3. `workspace_root` is a directory outside your personal directories, used for nothing else.
 4. You know that the daemon checks the paths given to SwAIrm's tools, but cannot stop the agent's own tools from reading outside the workspace.

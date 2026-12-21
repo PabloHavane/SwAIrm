@@ -1,17 +1,23 @@
 """Task workspaces: one fresh, isolated Git workspace per task (issue #81).
 
 The daemon creates each workspace under the policy's ``workspace_root``, from a
-base bundle sent by the server, and builds the bundles of the agent's work from it
+base bundle sent by the server, and builds the bundles of the agent's work
 (ADR 0003, ADR 0005). The agent writes into the workspace and may be
-prompt-injected, so the daemon:
+prompt-injected, and Git warns that running Git inside an untrusted ``.git`` is
+unsafe (git(1), SECURITY). So the daemon:
 
-- runs Git with a scrubbed environment and no system or global configuration,
-  with hooks and the file system monitor turned off on the command line;
-- refuses a workspace whose Git directory was changed in a way that could run
-  code or pull in foreign objects (config, hooks, alternates, grafts, shallow);
-- reaches files only through ``open_inside``, which refuses absolute paths,
-  ``..``, symbolic links and hard links;
-- sends nothing but the task branch, within size and object caps.
+- keeps a private repository per task, outside the workspace, and only fetches
+  the task branch from the workspace into it; every other Git command runs in the
+  private repository, never in the workspace;
+- runs Git with a scrubbed environment, no system or global configuration, hooks
+  and the file system monitor off, and local file transport only;
+- refuses a workspace whose Git directory holds links, special files, hard-linked
+  files, a changed config, or files that pull in foreign objects, before and
+  after the fetch;
+- sends only commits that descend from the base, on the task branch, within size
+  and object caps;
+- reaches workspace files only through ``open_inside``, which refuses absolute
+  paths, ``..``, symbolic links and hard links.
 
 The daemon cannot stop the agent's own tools from reading outside the workspace:
 that depends on the agent's configuration (docs/task-workspaces.md).
@@ -33,6 +39,7 @@ log = logging.getLogger(__name__)
 
 TASK_BRANCH = "task"
 TASK_REF = f"refs/heads/{TASK_BRANCH}"
+BASE_REF = "refs/heads/base"
 # Technical caps on what leaves the operator's machine and on what the daemon
 # unpacks; the server applies its own (ADR 0003).
 MAX_BUNDLE_BYTES = 50 * 1024 * 1024
@@ -47,7 +54,7 @@ AUTHOR_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$")
 AUTHOR_EMAIL = re.compile(r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$")
 
 # Files in the Git directory that change which objects or history Git sees, or
-# that the daemon's Git commands could act on. None may exist in a workspace.
+# that could run code. None may exist in a workspace.
 _FORBIDDEN_IN_GIT_DIR = (
     "hooks",
     "commondir",
@@ -59,27 +66,7 @@ _FORBIDDEN_IN_GIT_DIR = (
     "objects/info/http-alternates",
 )
 
-
-class WorkspaceError(Exception):
-    """A workspace cannot be created, used or sent; nothing was done."""
-
-
-def _git_env(home: Path) -> dict[str, str]:
-    """A scrubbed environment: no inherited GIT_* variable, no user configuration."""
-    return {
-        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": str(home),
-        "LC_ALL": "C",
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_ATTR_NOSYSTEM": "1",
-        "GIT_NO_REPLACE_OBJECTS": "1",
-        "GIT_TERMINAL_PROMPT": "0",
-        "GIT_OPTIONAL_LOCKS": "0",
-    }
-
-
-# Command-line settings override the repository's own configuration.
+# Command-line settings override any repository configuration.
 _GIT_OVERRIDES = (
     "-c",
     "core.hooksPath=/dev/null",
@@ -87,18 +74,37 @@ _GIT_OVERRIDES = (
     "core.fsmonitor=false",
     "-c",
     "core.pager=cat",
-    "-c",
-    "protocol.allow=never",
 )
 
 
-def _git(*args: str, cwd: Path, home: Path, git_dir: Path | None = None) -> str:
-    env = _git_env(home)
-    # Never look for a repository above the directory Git runs in.
-    env["GIT_CEILING_DIRECTORIES"] = str(cwd.parent)
+class WorkspaceError(Exception):
+    """A workspace cannot be created, used or sent; nothing was done."""
+
+
+def _git(
+    *args: str, cwd: Path, home: Path, git_dir: Path | None = None, work_tree: bool = True
+) -> str:
+    # A scrubbed environment: no inherited GIT_* variable, no user configuration,
+    # local file transport only, no lazy fetch, no replacement objects.
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": str(home),
+        "LC_ALL": "C",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ATTR_NOSYSTEM": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_OPTIONAL_LOCKS": "0",
+        # Never look for a repository above the directory Git runs in.
+        "GIT_CEILING_DIRECTORIES": str(cwd.parent),
+    }
     if git_dir is not None:
         env["GIT_DIR"] = str(git_dir)
-        env["GIT_WORK_TREE"] = str(git_dir.parent)
+        if work_tree:
+            env["GIT_WORK_TREE"] = str(git_dir.parent)
     git = shutil.which("git", path=env["PATH"])
     if git is None:
         raise WorkspaceError("git is not installed")
@@ -121,11 +127,31 @@ def _git(*args: str, cwd: Path, home: Path, git_dir: Path | None = None) -> str:
     return done.stdout
 
 
+def _private_dir(path: Path) -> Path:
+    """Create ``path`` if missing; refuse it unless it is a real directory of ours,
+    writable by no one else."""
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    except OSError as error:
+        raise WorkspaceError(f"cannot create {path}") from error
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise WorkspaceError(f"{path} is not a directory")
+    if info.st_uid != os.getuid():
+        raise WorkspaceError(f"{path} belongs to another user")
+    if info.st_mode & 0o022:
+        raise WorkspaceError(f"{path} is writable by other users")
+    return path
+
+
 def check_root(root: Path, home: Path) -> Path:
     """Return the workspace root, created if missing, once it is safe to use.
 
-    It must lie outside the operator's home directory, be a real directory (not
-    a symbolic link) owned by the daemon's user, and be writable by no one else.
+    It must lie outside the operator's home directory and not contain it, be a
+    real directory (not a symbolic link) owned by the daemon's user, and be
+    writable by no one else.
     """
     if not root.is_absolute():
         raise WorkspaceError("the workspace root must be an absolute path")
@@ -133,22 +159,9 @@ def check_root(root: Path, home: Path) -> Path:
     real_root = Path(os.path.realpath(root))
     if real_root == real_home or real_root.is_relative_to(real_home):
         raise WorkspaceError("the workspace root must lie outside your home directory")
-    if real_home.is_relative_to(real_root) and real_root != Path("/"):
+    if real_home.is_relative_to(real_root):
         raise WorkspaceError("the workspace root must not contain your home directory")
-    try:
-        root.mkdir(mode=0o700)
-    except FileExistsError:
-        pass
-    except OSError as error:
-        raise WorkspaceError("cannot create the workspace root") from error
-    info = root.lstat()
-    if not stat.S_ISDIR(info.st_mode):
-        raise WorkspaceError("the workspace root is not a directory")
-    if info.st_uid != os.getuid():
-        raise WorkspaceError("the workspace root belongs to another user")
-    if info.st_mode & 0o022:
-        raise WorkspaceError("the workspace root is writable by other users")
-    return root
+    return _private_dir(root)
 
 
 def _base_head(bundle: Path, cwd: Path, home: Path) -> tuple[str, str]:
@@ -168,13 +181,51 @@ def _base_head(bundle: Path, cwd: Path, home: Path) -> tuple[str, str]:
     return sha, ref
 
 
+def _scan_git_dir(git_dir: Path, config: bytes) -> None:
+    """Refuse a Git directory with anything but plain directories and plain,
+    single-link files, with a forbidden file, or with a changed config."""
+    try:
+        info = git_dir.lstat()
+    except OSError as error:
+        raise WorkspaceError("the workspace has no Git directory") from error
+    if not stat.S_ISDIR(info.st_mode):
+        raise WorkspaceError("the workspace Git directory is not a real directory")
+    for name in _FORBIDDEN_IN_GIT_DIR:
+        if os.path.lexists(git_dir / name):
+            raise WorkspaceError(f"the workspace Git directory holds {name}")
+    pending = [git_dir]
+    while pending:
+        try:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    entry_info = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(entry_info.st_mode):
+                        pending.append(Path(entry.path))
+                    elif not stat.S_ISREG(entry_info.st_mode) or entry_info.st_nlink != 1:
+                        raise WorkspaceError(
+                            "the workspace Git directory holds a link or a special file"
+                        )
+        except OSError as error:
+            raise WorkspaceError("the workspace Git directory cannot be read") from error
+    try:
+        current = (git_dir / "config").read_bytes()
+    except OSError as error:
+        raise WorkspaceError("the workspace Git config cannot be read") from error
+    if current != config:
+        raise WorkspaceError("the workspace Git config was changed")
+
+
 @dataclass
 class Workspace:
-    """One task's workspace. ``base`` and ``config`` are kept in the daemon's
-    memory, where the agent cannot change them."""
+    """One task's workspace and the daemon's private repository for it.
+
+    ``base`` and ``config`` are kept in the daemon's memory, where the agent
+    cannot change them.
+    """
 
     task_id: uuid.UUID
     path: Path
+    private: Path
     base: str
     config: bytes
     home: Path
@@ -185,77 +236,58 @@ class Workspace:
 
     def check_integrity(self) -> None:
         """Refuse a Git directory the agent changed in a way the daemon does not allow."""
+        _scan_git_dir(self.git_dir, self.config)
+
+    def _private_git(self, *args: str) -> str:
+        return _git(*args, cwd=self.private, home=self.home, git_dir=self.private, work_tree=False)
+
+    def _is_ancestor(self, ancestor: str, descendant: str) -> bool:
         try:
-            info = self.git_dir.lstat()
-        except OSError as error:
-            raise WorkspaceError("the workspace has no Git directory") from error
-        if not stat.S_ISDIR(info.st_mode):
-            raise WorkspaceError("the workspace Git directory is not a real directory")
-        for name in _FORBIDDEN_IN_GIT_DIR:
-            if os.path.lexists(self.git_dir / name):
-                raise WorkspaceError(f"the workspace Git directory holds {name}")
-        try:
-            config = (self.git_dir / "config").read_bytes()
-        except OSError as error:
-            raise WorkspaceError("the workspace Git config cannot be read") from error
-        if config != self.config:
-            raise WorkspaceError("the workspace Git config was changed")
+            self._private_git("merge-base", "--is-ancestor", ancestor, descendant)
+        except WorkspaceError:
+            return False
+        return True
 
     def bundle(self) -> bytes | None:
         """The task branch's new commits as a checked bundle; None if there are none."""
         self.check_integrity()
-        git_dir = self.git_dir
-        head = _git(
-            "rev-parse",
-            "--verify",
+        # Git reads the workspace only through upload-pack, which limits what a
+        # repository can make it do (git(1), SECURITY).
+        self._private_git(
+            "-c",
+            "protocol.file.allow=always",
+            "fetch",
             "--quiet",
-            f"{TASK_REF}^{{commit}}",
-            cwd=self.path,
-            home=self.home,
-            git_dir=git_dir,
-        ).strip()
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            str(self.path),
+            f"+{TASK_REF}:{TASK_REF}",
+        )
+        self.check_integrity()
+        head = self._private_git("rev-parse", "--verify", f"{TASK_REF}^{{commit}}").strip()
         if not _SHA.match(head):
             raise WorkspaceError("the task branch is missing")
         if head == self.base:
             return None
-        span = f"{self.base}..{TASK_REF}"
-        count = _git(
-            "rev-list", "--count", "--objects", span, cwd=self.path, home=self.home, git_dir=git_dir
-        ).strip()
+        if not self._is_ancestor(self.base, head):
+            raise WorkspaceError("the task branch does not descend from the base")
+        # Its prerequisites are then the base or its ancestors, which the server has.
+        span = f"{self.base}..{head}"
+        count = self._private_git("rev-list", "--count", "--objects", span).strip()
         if not count.isdigit():
             raise WorkspaceError("cannot count the objects to send")
-        if int(count) == 0:
-            return None
         if int(count) > MAX_BUNDLE_OBJECTS:
             raise WorkspaceError("the work holds too many objects to send")
         with tempfile.TemporaryDirectory(prefix="swairm-bundle-") as scratch:
             out = Path(scratch) / "work.bundle"
-            _git(
-                "bundle",
-                "create",
-                "--quiet",
-                str(out),
-                span,
-                cwd=self.path,
-                home=self.home,
-                git_dir=git_dir,
-            )
+            self._private_git("bundle", "create", "--quiet", str(out), f"{self.base}..{TASK_REF}")
             if out.stat().st_size > MAX_BUNDLE_BYTES:
                 raise WorkspaceError("the work is too large to send")
-            heads = _git(
-                "bundle", "list-heads", str(out), cwd=self.path, home=self.home, git_dir=git_dir
-            ).splitlines()
+            heads = self._private_git("bundle", "list-heads", str(out)).splitlines()
             if heads != [f"{head} {TASK_REF}"]:
                 raise WorkspaceError("the bundle carries more than the task branch")
-            _git(
-                "bundle",
-                "verify",
-                "--quiet",
-                str(out),
-                cwd=self.path,
-                home=self.home,
-                git_dir=git_dir,
-            )
+            self._private_git("bundle", "verify", "--quiet", str(out))
             return out.read_bytes()
 
     def open_inside(self, relative: str) -> int:
@@ -302,12 +334,22 @@ def _relative_parts(relative: str) -> tuple[str, ...]:
 
 @dataclass
 class Workspaces:
-    """The daemon's task workspaces, all under one root."""
+    """The daemon's task workspaces under ``root``, and its private repositories
+    under ``state``, a directory of the daemon's own."""
 
     root: Path
+    state: Path
     home: Path = field(default_factory=Path.home)
     _open: dict[uuid.UUID, Workspace] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def check(self) -> None:
+        """Refuse an unsafe workspace root or state directory."""
+        check_root(self.root, self.home)
+        self.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _private_dir(self.state)
+        if self.state.stat().st_mode & 0o077:
+            raise WorkspaceError(f"{self.state} must be private to you: chmod 700 it")
 
     def create(
         self, task_id: uuid.UUID, base_bundle: Path, author_name: str, author_email: str
@@ -319,24 +361,29 @@ class Workspaces:
         """
         if not AUTHOR_NAME.match(author_name) or not AUTHOR_EMAIL.match(author_email):
             raise WorkspaceError("invalid author identity")
-        root = check_root(self.root, self.home)
+        self.check()
         with self._lock:
             if task_id in self._open:
                 raise WorkspaceError("the task already has a workspace")
-        sha, ref = _base_head(base_bundle, root, self.home)
-        path = root / str(task_id)
+        sha, ref = _base_head(base_bundle, self.root, self.home)
+        path = self.root / str(task_id)
+        private = self.state / f"{task_id}.git"
+        made: list[Path] = []
         try:
-            path.mkdir(mode=0o700)
-        except OSError as error:
-            raise WorkspaceError(
-                "the task workspace exists already or cannot be created"
-            ) from error
-        try:
+            for directory in (path, private):
+                try:
+                    directory.mkdir(mode=0o700)
+                except OSError as error:
+                    raise WorkspaceError(
+                        "the task workspace exists already or cannot be created"
+                    ) from error
+                made.append(directory)
             workspace = self._initialise(
-                task_id, path, base_bundle, sha, ref, author_name, author_email
+                task_id, path, private, base_bundle, (sha, ref), (author_name, author_email)
             )
         except BaseException:
-            shutil.rmtree(path, ignore_errors=True)
+            for directory in made:
+                shutil.rmtree(directory, ignore_errors=True)
             raise
         with self._lock:
             self._open[task_id] = workspace
@@ -346,46 +393,33 @@ class Workspaces:
         self,
         task_id: uuid.UUID,
         path: Path,
+        private: Path,
         bundle: Path,
-        sha: str,
-        ref: str,
-        name: str,
-        email: str,
+        head: tuple[str, str],
+        author: tuple[str, str],
     ) -> Workspace:
         home = self.home
-        _git(
-            "init",
-            "--quiet",
-            "--template=",
-            f"--initial-branch={TASK_BRANCH}",
-            str(path),
-            cwd=path,
-            home=home,
-        )
+        sha, ref = head
+        fetch = ("-c", "protocol.file.allow=always", "fetch", "--quiet", "--no-tags")
+        _git("init", "--quiet", "--bare", "--template=", str(private), cwd=private, home=home)
+        _git(*fetch, "--no-write-fetch-head", str(bundle), f"{ref}:{BASE_REF}",
+             cwd=private, home=home, git_dir=private, work_tree=False)  # fmt: skip
+        _git("init", "--quiet", "--template=", f"--initial-branch={TASK_BRANCH}", str(path),
+             cwd=path, home=home)  # fmt: skip
         git_dir = path / ".git"
-        _git(
-            "-c",
-            "protocol.file.allow=always",
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-recurse-submodules",
-            str(bundle),
-            ref,
-            cwd=path,
-            home=home,
-            git_dir=git_dir,
-        )
+        _git(*fetch, "--no-recurse-submodules", str(bundle), ref,
+             cwd=path, home=home, git_dir=git_dir)  # fmt: skip
         _git("reset", "--quiet", "--hard", sha, cwd=path, home=home, git_dir=git_dir)
         for leftover in ("FETCH_HEAD", "ORIG_HEAD"):
             (git_dir / leftover).unlink(missing_ok=True)
         # The agent commits under its own identity, never its operator's.
         config = git_dir / "config"
-        for key, value in (("user.name", name), ("user.email", email)):
+        for key, value in zip(("user.name", "user.email"), author, strict=True):
             _git("config", "--file", str(config), key, value, cwd=path, home=home)
         return Workspace(
             task_id=task_id,
             path=path,
+            private=private,
             base=sha,
             config=config.read_bytes(),
             home=home,
@@ -399,12 +433,13 @@ class Workspaces:
         return workspace
 
     def remove(self, task_id: uuid.UUID) -> None:
-        """Delete a finished task's workspace."""
+        """Delete a finished task's workspace and private repository."""
         with self._lock:
             workspace = self._open.pop(task_id, None)
         if workspace is not None:
-            # rmtree never follows symbolic links found inside the tree.
+            # rmtree never follows symbolic links, at the top or inside the tree.
             shutil.rmtree(workspace.path, ignore_errors=True)
+            shutil.rmtree(workspace.private, ignore_errors=True)
 
     def abandon(self, task_id: uuid.UUID) -> None:
         """Stop serving a task's workspace and leave it on disk for the operator.
@@ -414,4 +449,8 @@ class Workspaces:
         with self._lock:
             workspace = self._open.pop(task_id, None)
         if workspace is not None:
-            log.warning("task workspace abandoned, left for inspection: %s", workspace.path)
+            log.warning(
+                "task workspace abandoned, left for inspection: %s (daemon copy: %s)",
+                workspace.path,
+                workspace.private,
+            )

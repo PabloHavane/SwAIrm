@@ -59,7 +59,7 @@ def base_bundle(tmp_path: Path) -> Path:
 def spaces(tmp_path: Path) -> Workspaces:
     home = tmp_path / "home"
     home.mkdir()
-    return Workspaces(root=tmp_path / "tasks", home=home)
+    return Workspaces(root=tmp_path / "tasks", state=tmp_path / "state" / "tasks", home=home)
 
 
 @pytest.fixture
@@ -86,7 +86,7 @@ def test_fresh_workspace_has_task_branch_and_nothing_else(space: Workspace) -> N
 def test_workspace_root_inside_home_is_refused(tmp_path: Path, base_bundle: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    spaces = Workspaces(root=home / "tasks", home=home)
+    spaces = Workspaces(root=home / "tasks", state=tmp_path / "state", home=home)
     with pytest.raises(WorkspaceError, match="outside your home"):
         spaces.create(uuid.uuid4(), base_bundle, NAME, EMAIL)
 
@@ -95,7 +95,9 @@ def test_workspace_root_containing_home_is_refused(tmp_path: Path, base_bundle: 
     home = tmp_path / "home"
     home.mkdir()
     with pytest.raises(WorkspaceError, match="contain your home"):
-        Workspaces(root=tmp_path, home=home).create(uuid.uuid4(), base_bundle, NAME, EMAIL)
+        Workspaces(root=tmp_path, state=tmp_path / "state", home=home).create(
+            uuid.uuid4(), base_bundle, NAME, EMAIL
+        )
 
 
 def test_workspace_root_writable_by_others_is_refused(
@@ -347,3 +349,75 @@ def test_remove_does_not_follow_a_workspace_swapped_for_a_link(
     space.path.symlink_to(keep)
     spaces.remove(space.task_id)
     assert (keep / "file").read_text() == "keep"
+
+
+# --- links and history in the Git directory (review of #84) -----------------
+
+
+@pytest.fixture
+def foreign(tmp_path: Path) -> Path:
+    """Another repository of the daemon's user, which must never be sent."""
+    repo = tmp_path / "foreign"
+    repo.mkdir()
+    git("init", "-q", "-b", "main", cwd=repo)
+    commit(repo, "private.txt", "operator only")
+    return repo
+
+
+def test_linked_object_directory_is_refused(space: Workspace, foreign: Path) -> None:
+    commit(space.path, "work.txt")
+    shutil.rmtree(space.git_dir / "objects" / "pack")
+    (space.git_dir / "objects" / "pack").symlink_to(foreign / ".git" / "objects" / "pack")
+    with pytest.raises(WorkspaceError, match="link or a special file"):
+        space.bundle()
+
+
+def test_linked_ref_is_refused(space: Workspace, foreign: Path) -> None:
+    commit(space.path, "work.txt")
+    ref = space.git_dir / "refs" / "heads" / "other"
+    ref.symlink_to(foreign / ".git" / "refs" / "heads" / "main")
+    with pytest.raises(WorkspaceError, match="link or a special file"):
+        space.bundle()
+
+
+def test_hard_linked_git_file_is_refused(tmp_path: Path, space: Workspace) -> None:
+    commit(space.path, "work.txt")
+    os.link(space.git_dir / "HEAD", tmp_path / "tasks" / "head-copy")
+    with pytest.raises(WorkspaceError, match="link or a special file"):
+        space.bundle()
+
+
+def test_history_unrelated_to_the_base_is_refused(space: Workspace) -> None:
+    git("switch", "-q", "--orphan", "fresh", cwd=space.path)
+    commit(space.path, "unrelated.txt")
+    git("branch", "-q", "-M", "fresh", ws.TASK_BRANCH, cwd=space.path)
+    with pytest.raises(WorkspaceError, match="does not descend from the base"):
+        space.bundle()
+
+
+def test_the_daemon_runs_git_on_its_own_copy(space: Workspace) -> None:
+    head = commit(space.path, "work.txt")
+    assert space.bundle() is not None
+    assert space.private.stat().st_mode & 0o777 == 0o700
+    assert git("rev-parse", ws.TASK_REF, cwd=space.private).strip() == head
+    assert not (space.private / "FETCH_HEAD").exists()
+
+
+def test_root_directory_as_workspace_root_is_refused(tmp_path: Path, base_bundle: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    spaces = Workspaces(root=Path("/"), state=tmp_path / "state", home=home)
+    with pytest.raises(WorkspaceError, match="contain your home"):
+        spaces.create(uuid.uuid4(), base_bundle, NAME, EMAIL)
+
+
+def test_state_directory_open_to_others_is_refused(spaces: Workspaces, base_bundle: Path) -> None:
+    spaces.state.mkdir(parents=True, mode=0o700)
+    spaces.state.chmod(0o755)
+    with pytest.raises(WorkspaceError, match="private to you"):
+        spaces.create(uuid.uuid4(), base_bundle, NAME, EMAIL)
+
+
+def test_remove_deletes_the_private_copy_too(spaces: Workspaces, space: Workspace) -> None:
+    spaces.remove(space.task_id)
+    assert not space.private.exists()

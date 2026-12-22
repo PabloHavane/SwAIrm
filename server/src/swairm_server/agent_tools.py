@@ -174,12 +174,10 @@ def get_my_task(db: Session, caller: Caller) -> dict[str, Any]:
     }
 
 
-def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
-    project = db.get_one(Project, caller.project_id)
+def _members(db: Session, condition: Any, limit: int) -> list[dict[str, Any]]:
     superior = aliased(ProjectAgent)
-    team = db.execute(
+    rows = db.execute(
         select(
-            ProjectAgent.id,
             ProjectAgent.agent_name,
             ProjectAgent.agent_role,
             superior.agent_name,
@@ -187,23 +185,26 @@ def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
         )
         .join(Agent, Agent.id == ProjectAgent.agent_id)
         .outerjoin(superior, superior.id == ProjectAgent.reports_to_id)
-        .where(ProjectAgent.project_id == project.id)
+        .where(condition)
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
-        .limit(MAX_TEAM_LISTED)
+        .limit(limit)
     ).all()
+    return [
+        {"agent_name": name, "agent_role": role, "reports_to": boss, "operator_name": operator}
+        for name, role, boss, operator in rows
+    ]
+
+
+def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
+    project = db.get_one(Project, caller.project_id)
+    team = _members(db, ProjectAgent.project_id == project.id, MAX_TEAM_LISTED + 1)
+    (me,) = _members(db, ProjectAgent.id == caller.project_agent_id, 1)
     counts = db.execute(
         select(Task.status, func.count())
         .where(Task.project_id == project.id)
         .group_by(Task.status)
         .order_by(Task.status)
     ).all()
-    members = [
-        {"agent_name": name, "agent_role": role, "reports_to": boss, "operator_name": operator}
-        for _, name, role, boss, operator in team
-    ]
-    me = next(
-        (m for row, m in zip(team, members, strict=True) if row[0] == caller.project_agent_id), None
-    )
     return {
         "project": {
             "name": project.name,
@@ -212,8 +213,8 @@ def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
             "objective": project.objective,
         },
         "me": me,
-        "team": members,
-        "team_truncated": len(team) == MAX_TEAM_LISTED,
+        "team": team[:MAX_TEAM_LISTED],
+        "team_truncated": len(team) > MAX_TEAM_LISTED,
         "task_counts": {status: count for status, count in counts},
     }
 
@@ -224,27 +225,51 @@ HANDLERS: Final[dict[str, Callable[[Session, Caller], dict[str, Any]]]] = {
 }
 
 
+REFUSED: Final = (
+    "Refused: unknown tool, unexpected arguments, or your role or your operator's rights"
+    " do not allow it."
+)
+FAILED: Final = "The tool failed on the server. Try again later."
+
+
+@dataclass(frozen=True)
+class ToolError:
+    message: str
+
+
 def run_tool(
     db: Session, caller: Caller, tool: str, arguments: dict[str, Any]
-) -> dict[str, Any] | None:
-    """Check, run and audit one call, in the caller's transaction; ``None`` if refused.
+) -> dict[str, Any] | ToolError:
+    """Check, run and audit one call, in the caller's transaction.
 
-    A refusal is audited too: it returns rather than raises, so that the event commits.
-    If recording fails, nothing runs (fail closed)."""
+    Refusals and failures are audited too: they return rather than raise, so that
+    their events commit. The tool runs in a savepoint, so a failure undoes its work
+    but keeps the events. If recording fails, nothing runs (fail closed)."""
     allowed_call = tool in HANDLERS and permitted(caller, tool) and not arguments
-    record_event(
-        db,
-        actor_type="agent",
-        actor_id=caller.agent_id,
-        actor_name=caller.agent_name,
-        action="agent_tool.called" if allowed_call else "agent_tool.denied",
-        target=f"task:{caller.task_id}",
-        details={"tool": tool if tool in TOOL_RULES else "unknown"},
-        project_id=caller.project_id,
-    )
+
+    def audit(action: str) -> None:
+        record_event(
+            db,
+            actor_type="agent",
+            actor_id=caller.agent_id,
+            actor_name=caller.agent_name,
+            action=action,
+            target=f"task:{caller.task_id}",
+            details={"tool": tool if tool in TOOL_RULES else "unknown"},
+            project_id=caller.project_id,
+        )
+
+    audit("agent_tool.called" if allowed_call else "agent_tool.denied")
     if not allowed_call:
-        return None
-    return HANDLERS[tool](db, caller)
+        return ToolError(REFUSED)
+    try:
+        with db.begin_nested():
+            return HANDLERS[tool](db, caller)
+    except Exception:
+        # Keep internals (database errors) away from the agent.
+        _log.exception("The tool %s failed.", tool)
+        audit("agent_tool.failed")
+        return ToolError(FAILED)
 
 
 # --- MCP server and endpoint ---------------------------------------------------------
@@ -274,22 +299,18 @@ def build_mcp_server() -> Server[Any]:
             return _text("Not authenticated.", is_error=True)
         factory: sessionmaker[Session] = request.app.state.sessions
 
-        def run() -> dict[str, Any] | None:
+        def run() -> dict[str, Any] | ToolError:
             with factory() as db, db.begin():
                 return run_tool(db, caller, params.name, dict(params.arguments or {}))
 
         try:
             result = await anyio.to_thread.run_sync(run)
         except Exception:
-            # Fail closed, and keep internals (database errors) away from the agent.
-            _log.exception("The tool %s failed.", params.name if params.name in TOOL_RULES else "?")
-            return _text("The tool failed on the server. Try again later.", is_error=True)
-        if result is None:
-            return _text(
-                "Refused: unknown tool, unexpected arguments, or your role or your"
-                " operator's rights do not allow it.",
-                is_error=True,
-            )
+            # The audit could not be written: nothing ran (fail closed).
+            _log.exception("A tool call could not be audited.")
+            return _text(FAILED, is_error=True)
+        if isinstance(result, ToolError):
+            return _text(result.message, is_error=True)
         return _text(result)
 
     return Server(

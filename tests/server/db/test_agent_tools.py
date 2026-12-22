@@ -4,6 +4,7 @@ import json
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +20,12 @@ from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings
 from swairm_server.bundles import BundleStore
 from swairm_server.db.models import (
+    Agent,
     AuditEvent,
     Daemon,
     Membership,
     Project,
+    ProjectAgent,
     Task,
     TaskDependency,
 )
@@ -267,5 +270,61 @@ def test_a_failing_tool_answers_a_generic_error(
     result = _call(setup, "get_my_task")
     assert result["isError"] is True
     assert "secret" not in result["content"][0]["text"]
-    # The audit event rolled back with the failed call.
-    assert _audit(engine, setup.project_id) == []
+    assert _audit(engine, setup.project_id) == [
+        ("agent_tool.called", {"tool": "get_my_task"}),
+        ("agent_tool.failed", {"tool": "get_my_task"}),
+    ]
+
+
+def test_a_call_that_cannot_be_audited_does_not_run(
+    setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fail closed: no audit event, no tool."""
+    ran: list[str] = []
+
+    def unaudited(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("audit log unavailable")
+
+    def tool(db: Session, caller: agent_tools.Caller) -> dict[str, Any]:
+        ran.append("tool")
+        return {}
+
+    monkeypatch.setattr(agent_tools, "record_event", unaudited)
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", tool)
+    result = _call(setup, "get_my_task")
+    assert result["isError"] is True
+    assert ran == []
+
+
+def test_the_team_is_capped_and_the_caller_always_listed(
+    setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_tools, "MAX_TEAM_LISTED", 1)
+    with Session(engine) as db, db.begin():
+        mine = db.scalars(
+            select(ProjectAgent).where(ProjectAgent.project_id == setup.project_id)
+        ).one()
+        agent = db.get_one(Agent, mine.agent_id)
+        # An older teammate: the caller falls beyond the cap.
+        other = Agent(
+            operator_id=agent.operator_id,
+            operator_name=agent.operator_name,
+            daemon_id=agent.daemon_id,
+            name="director",
+            runtime="claude-code",
+        )
+        db.add(other)
+        db.flush()
+        db.add(
+            ProjectAgent(
+                project_id=setup.project_id,
+                agent_id=other.id,
+                agent_name="director",
+                agent_role="director",
+                created_at=mine.created_at - timedelta(days=1),
+            )
+        )
+    data = _data(_call(setup, "get_project_state"))
+    assert [m["agent_name"] for m in data["team"]] == ["director"]
+    assert data["team_truncated"] is True
+    assert data["me"]["agent_name"] == "worker-1"

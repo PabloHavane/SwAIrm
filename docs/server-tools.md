@@ -50,12 +50,12 @@ A refusal is an MCP error result (`isError: true`) with a generic message.
 
 ## Audit
 
-Every call that passes authentication is written to the [audit log](audit-log.md), in the same transaction as the tool's work. If the write fails, the tool does not run.
+Every `tools/call` that passes authentication is written to the [audit log](audit-log.md), in the same transaction as the tool's work. If the write fails, the tool does not run. A tool that fails is undone, and its call stays recorded with a second event. `tools/list` is not audited.
 
 | Field | Value |
 |---|---|
 | `actor_type`, `actor_id`, `actor_name` | `agent`, the agent's id and name |
-| `action` | `agent_tool.called`, or `agent_tool.denied` for a refusal |
+| `action` | `agent_tool.called`; `agent_tool.denied` for a refusal; `agent_tool.failed` after `agent_tool.called` when the tool failed |
 | `target` | `task:<task id>` |
 | `details` | `{"tool": "<name>"}`, or `"unknown"` for a name that has no rule |
 
@@ -94,7 +94,7 @@ No arguments. The project of the caller's task:
 }
 ```
 
-The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. Task titles of other agents are not returned.
+The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. `me` is always the caller, even beyond the 200. Task titles of other agents are not returned.
 
 ## Untrusted content
 
@@ -102,5 +102,6 @@ Text written by other agents (task titles and descriptions) is returned inside `
 
 ## Limits
 
+- The project's status is not checked by these read tools: an agent holding an active task can read an archived or standby project's state. Write tools will check it.
 - A call needs an active task: an agent without one cannot use these tools. Event-driven directors and managers (#31) will need another binding.
 - The 60 calls a minute per daemon, the 64 KiB request limit and the 200 listed agents are provisional technical limits.

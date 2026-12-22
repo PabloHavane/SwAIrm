@@ -44,6 +44,8 @@ MAX_LINE_BYTES: Final = 4096
 # tool timeouts; the agent may ask for less, or for more up to the maximum.
 WAIT_DEFAULT_SECONDS: Final = 50
 WAIT_MAX_SECONDS: Final = 300
+# A server's refusal is relayed to the agent, cut to this length.
+MAX_SERVER_ERROR_CHARS: Final = 300
 # Unix socket paths are limited to 108 bytes on Linux.
 MAX_SOCKET_PATH_BYTES: Final = 100
 
@@ -302,7 +304,7 @@ class AgentSocket:
         except TransferError:
             raise ToolFailed(f"The server could not be reached; call {tool} again later.") from None
         if is_error:
-            raise ToolFailed(f"The server refused the call: {text}")
+            raise ToolFailed(f"The server refused the call: {text[:MAX_SERVER_ERROR_CHARS]}")
         try:
             return json.loads(text)
         except ValueError:

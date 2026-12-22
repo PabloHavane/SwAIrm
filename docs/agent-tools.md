@@ -76,7 +76,7 @@ No arguments. They read the task bound to this session and its project, as the s
 
 - no task is bound to this session: call `wait_for_task` first;
 - the gate refuses it, for example after an emergency stop or when the task is overdue;
-- the server refuses it (the task has ended, or the agent's rights do not allow it), or cannot be reached: call again later.
+- the server refuses it (the task has ended, or the agent's rights do not allow it; its message is relayed, cut to 300 characters), or cannot be reached: call again later.
 
 ## Untrusted content
 

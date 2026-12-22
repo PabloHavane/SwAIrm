@@ -25,8 +25,10 @@ The alpha uses the **attached model**. The launched model may come back later as
 - The **operator starts and supervises their agent**, any MCP-capable agent, with its own configuration and model access. SwAIrm never launches it and never handles its credentials.
 - The **daemon serves SwAIrm's MCP tools locally**. The agent starts it as an stdio MCP server, which bridges to the running daemon over a local Unix socket. No network port is opened. The socket:
   - has mode `0600` in a `0700` directory owned by the daemon's user;
-  - checks the connecting process's credentials (`SO_PEERCRED`) and serves only the expected user;
-  - binds one agent session to one task at a time, and refuses any other local process.
+  - checks the connecting process's credentials (`SO_PEERCRED`) and refuses, without answering, any process running as another user;
+  - binds one agent session to one task at a time.
+
+  The socket cannot tell the agent apart from another process of the same user: the trust boundary is the OS user. Operators who run other software under that user give it the agent's reach; running the daemon and the agent under a dedicated user is recommended ([Agent tools](../agent-tools.md)).
 - The **daemon stays the gatekeeper**: every tool call goes through the local policy first, then the server. An agent can only act on the platform through these tools.
 - Waiting for work is a **blocking MCP tool** (for example `wait_for_task`) that returns on a new task or after a timeout shorter than the agent's tool timeout.
 - **Work is handed back through MCP** (for example `submit_deliverable`): the daemon builds the Git bundle from the task workspace and sends it to the server (ADR 0003). Independently of the agent, a daemon-side timer regularly bundles the commits in the workspace, so withdrawing an agent never loses committed work.

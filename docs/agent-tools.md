@@ -1,6 +1,6 @@
 # Agent tools
 
-The operator's agent reaches SwAIrm through four MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task` and `get_project_state`, which the daemon relays to the [server](server-tools.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
+The operator's agent reaches SwAIrm through five MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task`, `get_project_state` and `report_failure`, which the daemon relays to the [server](server-tools.md). How a task moves between statuses is in [Task lifecycle](task-lifecycle.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
 
 ## How a call travels
 
@@ -77,6 +77,16 @@ No arguments. They read the task bound to this session and its project, as the s
 - no task is bound to this session: call `wait_for_task` first;
 - the gate refuses it, for example after an emergency stop or when the task is overdue;
 - the server refuses it (the task has ended, or the agent's rights do not allow it; its message is relayed, cut to 300 characters), or cannot be reached: call again later.
+
+### `report_failure`
+
+Gives up on the task bound to this session.
+
+| Argument | Type | Limits |
+|---|---|---|
+| `reason` | string | 1 to 1000 characters |
+
+The daemon first sends the committed work as work in progress, then relays the call to the server. The server counts the failure: the task goes back to the pool, or to `failed` once its attempts are used up ([Task lifecycle](task-lifecycle.md#working-submitting-failing)). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. If the server refuses or cannot be reached, the task stays with the session.
 
 ## Untrusted content
 

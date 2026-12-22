@@ -9,7 +9,9 @@ registers the connection, so that a revocation can close it, and checks the toke
 again, so that a revocation committed in between is not missed (docs/daemons.md).
 
 Every frame is validated against ``swairm_shared.protocol``; anything else closes
-the connection.
+the connection. At each heartbeat the server assigns ready tasks to the daemon's idle
+workers and offers them; the daemon's ``task_accepted`` and ``task_refused`` reports
+answer those offers, and change nothing else (docs/task-lifecycle.md).
 """
 
 import time
@@ -24,10 +26,16 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server.audit import record_event
+from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, LiveConnections, authenticate_daemon
 from swairm_server.db.models import Daemon
+from swairm_server.task_lifecycle import (
+    OfferBook,
+    assign_for_daemon,
+    daemon_answered,
+    expire_offers,
+)
 from swairm_shared import protocol
 from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping, Report
 
@@ -55,8 +63,11 @@ def _check_token(factory: sessionmaker[Session], token: str) -> uuid.UUID | None
         return daemon.id if daemon is not None else None
 
 
-def _record_report(factory: sessionmaker[Session], daemon_id: uuid.UUID, report: Report) -> None:
-    """Audit a local policy report, on behalf of the daemon's operator."""
+def _record_report(
+    factory: sessionmaker[Session], daemon_id: uuid.UUID, report: Report, book: OfferBook
+) -> None:
+    """Audit a local policy report, on behalf of the daemon's operator; an answer to an
+    offer also moves the offered task, if it is one of this daemon's."""
     with factory() as db, db.begin():
         daemon = db.get(Daemon, daemon_id)
         if daemon is None or daemon.revoked_at is not None:
@@ -79,6 +90,20 @@ def _record_report(factory: sessionmaker[Session], daemon_id: uuid.UUID, report:
             target=f"daemon:{daemon_id}",
             details=details,
         )
+        if report.event in ("task_accepted", "task_refused") and report.task_id is not None:
+            daemon_answered(db, daemon_id, report.task_id, report.event == "task_accepted", book)
+
+
+def _offers(
+    factory: sessionmaker[Session], daemon_id: uuid.UUID, book: OfferBook
+) -> list[protocol.TaskOffer]:
+    """Expire unanswered offers, then assign and offer ready tasks to the daemon."""
+    with factory() as db, db.begin():
+        # The audit chain first, then task rows (lock_chain). This also serializes
+        # assignment, so two connections cannot both see a worker idle.
+        lock_chain(db)
+        expire_offers(db)
+        return assign_for_daemon(db, daemon_id, book)
 
 
 class _Refused(Exception):
@@ -113,6 +138,7 @@ def build_router() -> APIRouter:
             return
 
         live: LiveConnections = state.live_connections
+        book: OfferBook = state.offer_book
 
         async def close() -> None:
             await _close(websocket)
@@ -132,8 +158,8 @@ def build_router() -> APIRouter:
                 websocket,
                 daemon_id,
                 lambda: _check_token(factory, token),
-                lambda report: _record_report(factory, daemon_id, report),
-                lambda: live.take_offers(daemon_id),
+                lambda report: _record_report(factory, daemon_id, report, book),
+                lambda: live.take_offers(daemon_id) + _offers(factory, daemon_id, book),
             )
         finally:
             forget()
@@ -201,13 +227,13 @@ async def _serve(
                 reports += 1
                 if reports > MAX_REPORTS_PER_MINUTE:
                     raise _Refused("unexpected_message")
-                # Recorded only: a report never makes the server act for the daemon.
+                # Recorded; an answer to an offer moves only that daemon's offered task.
                 await anyio.to_thread.run_sync(record, message)
                 continue
             last_ping = now
             # Task offers go out just before the pong: the daemon reads them while
             # it waits for it, so each side only ever sends in turn.
-            for offer in take_offers():
+            for offer in await anyio.to_thread.run_sync(take_offers):
                 await websocket.send_text(protocol.encode(offer))
             await websocket.send_text(protocol.encode(protocol.Pong()))
     except WebSocketDisconnect:

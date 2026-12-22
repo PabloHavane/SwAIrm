@@ -29,11 +29,13 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server.audit import record_event
+from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
-from swairm_server.db.models import Agent, ProjectAgent, Task
+from swairm_server.db.models import Agent, Membership, ProjectAgent, Task
+from swairm_server.projects import RIGHTS
 from swairm_server.ratelimit import SlidingWindowLimiter
+from swairm_server.task_lifecycle import WORK_RIGHT, Actor, submitted, transition
 from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BUNDLE_BYTES
 
 BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
@@ -81,24 +83,48 @@ class Assignment:
     agent_name: str
 
 
-def _assignment(db: Session, token: str, task_id: uuid.UUID) -> Assignment | None:
-    """The task, if the token's daemon runs the agent it is assigned to, in progress."""
+def _assignment(
+    db: Session, token: str, task_id: uuid.UUID, lock: bool = False
+) -> Assignment | None:
+    """The task, if the token's daemon runs the agent it is assigned to, in progress,
+    and the agent's operator still has the right to work on the project's tasks;
+    with ``lock``, the task row stays locked until the end of the transaction."""
     daemon = authenticate_daemon(db, token)
     if daemon is None:
         return None
-    row = db.execute(
+    query = (
         select(Task.project_id, Agent.id, Agent.name)
         .join(ProjectAgent, ProjectAgent.id == Task.assignee_id)
         .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .join(
+            Membership,
+            (Membership.project_id == Task.project_id)
+            & (Membership.operator_id == Agent.operator_id),
+        )
         .where(
             Task.id == task_id,
             Task.status.in_(ACTIVE_STATUSES),
             Agent.daemon_id == daemon.id,
+            # An agent never has more rights than its operator.
+            Membership.role.in_(sorted(RIGHTS[WORK_RIGHT])),
         )
-    ).one_or_none()
+    )
+    if lock:
+        query = query.with_for_update(of=Task)
+    row = db.execute(query).one_or_none()
     if row is None:
         return None
     return Assignment(daemon.id, task_id, row[0], row[1], row[2])
+
+
+def _submitted(db: Session, assignment: Assignment) -> None:
+    """The final work moves the task to review; accepted first if the daemon's
+    acceptance has not arrived yet."""
+    task = db.get_one(Task, assignment.task_id, with_for_update=True)
+    actor = Actor("agent", assignment.agent_id, assignment.agent_name)
+    if task.status == "assigned":
+        transition(db, task, "in_progress", actor, "accepted")
+    submitted(db, task, actor)
 
 
 class UploadSlots:
@@ -238,10 +264,14 @@ def _keep(
     final, size, digest = received
     with factory() as db, db.begin():
         # The upload took time: the daemon may have been revoked, or the task
-        # reassigned, in the meantime.
-        if _assignment(db, token, assignment.task_id) != assignment:
+        # reassigned, in the meantime. Checked under the task's lock, taken after
+        # the audit chain's (lock_chain), so the task cannot move until commit.
+        lock_chain(db)
+        if _assignment(db, token, assignment.task_id, lock=True) != assignment:
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)
+        if final:
+            _submitted(db, assignment)
         record_event(
             db,
             actor_type="agent",

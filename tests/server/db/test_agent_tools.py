@@ -108,7 +108,7 @@ def _audit(engine: Engine, project_id: uuid.UUID) -> list[tuple[str, Any]]:
 def test_the_tools_are_listed(setup: Setup) -> None:
     response = _post(setup, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     names = [tool["name"] for tool in response.json()["result"]["tools"]]
-    assert names == ["get_my_task", "get_project_state"]
+    assert names == ["get_my_task", "get_project_state", "report_failure"]
 
 
 def test_get_my_task_returns_the_task_as_untrusted_data(setup: Setup, engine: Engine) -> None:
@@ -263,10 +263,10 @@ def test_oversized_requests_are_refused(setup: Setup) -> None:
 def test_a_failing_tool_answers_a_generic_error(
     setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(db: Session, caller: agent_tools.Caller) -> dict[str, Any]:
+    def broken(db: Session, caller: agent_tools.Caller, arguments: object) -> dict[str, Any]:
         raise RuntimeError("secret database detail")
 
-    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", broken)
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (agent_tools._Arguments, broken))
     result = _call(setup, "get_my_task")
     assert result["isError"] is True
     assert "secret" not in result["content"][0]["text"]
@@ -285,12 +285,12 @@ def test_a_call_that_cannot_be_audited_does_not_run(
     def unaudited(*args: object, **kwargs: object) -> None:
         raise RuntimeError("audit log unavailable")
 
-    def tool(db: Session, caller: agent_tools.Caller) -> dict[str, Any]:
+    def tool(db: Session, caller: agent_tools.Caller, arguments: object) -> dict[str, Any]:
         ran.append("tool")
         return {}
 
     monkeypatch.setattr(agent_tools, "record_event", unaudited)
-    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", tool)
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (agent_tools._Arguments, tool))
     result = _call(setup, "get_my_task")
     assert result["isError"] is True
     assert ran == []

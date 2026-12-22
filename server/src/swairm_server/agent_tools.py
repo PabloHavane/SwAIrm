@@ -26,6 +26,7 @@ import anyio.to_thread
 from mcp import types
 from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 from starlette.requests import Request
@@ -39,6 +40,8 @@ from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
 from swairm_server.db.models import Agent, Membership, Project, ProjectAgent, Task, TaskDependency
 from swairm_server.projects import allowed
 from swairm_server.ratelimit import SlidingWindowLimiter
+from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor, transition
+from swairm_server.task_lifecycle import report_failure as lifecycle_report_failure
 from swairm_shared.protocol import MAX_MCP_REQUEST_BYTES, MCP_TASK_HEADER
 
 # Tool calls per daemon and per minute, on top of the per-address limit.
@@ -68,7 +71,10 @@ ALL_AGENT_ROLES: Final = frozenset({"director", "manager", "worker"})
 TOOL_RULES: Final[dict[str, ToolRule]] = {
     "get_my_task": ToolRule(ALL_AGENT_ROLES, "project.read"),
     "get_project_state": ToolRule(ALL_AGENT_ROLES, "project.read"),
+    "report_failure": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT),
 }
+# What an agent may write when it gives up: kept in the audit log as untrusted text.
+MAX_FAILURE_REASON_CHARS: Final = 1000
 
 _NO_ARGUMENTS: Final = {"type": "object", "properties": {}, "additionalProperties": False}
 TOOLS: Final = [
@@ -88,7 +94,31 @@ TOOLS: Final = [
         ),
         input_schema=_NO_ARGUMENTS,
     ),
+    types.Tool(
+        name="report_failure",
+        description=(
+            "Give up on your current task, saying why. The task goes back to the pool for"
+            " another attempt, or fails once its attempts are used up. Your daemon sends"
+            " your committed work first, then closes the task workspace."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "reason": {"type": "string", "minLength": 1, "maxLength": MAX_FAILURE_REASON_CHARS}
+            },
+            "required": ["reason"],
+            "additionalProperties": False,
+        },
+    ),
 ]
+
+
+class _Arguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class ReportFailureArguments(_Arguments):
+    reason: str = Field(min_length=1, max_length=MAX_FAILURE_REASON_CHARS)
 
 
 @dataclass(frozen=True)
@@ -151,7 +181,7 @@ def permitted(caller: Caller, tool: str) -> bool:
 # --- Tools -------------------------------------------------------------------------
 
 
-def get_my_task(db: Session, caller: Caller) -> dict[str, Any]:
+def get_my_task(db: Session, caller: Caller, arguments: _Arguments) -> dict[str, Any]:
     task = db.get_one(Task, caller.task_id)
     manager = db.get(ProjectAgent, task.manager_id) if task.manager_id else None
     dependencies = db.execute(
@@ -195,7 +225,7 @@ def _members(db: Session, condition: Any, limit: int) -> list[dict[str, Any]]:
     ]
 
 
-def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
+def get_project_state(db: Session, caller: Caller, arguments: _Arguments) -> dict[str, Any]:
     project = db.get_one(Project, caller.project_id)
     team = _members(db, ProjectAgent.project_id == project.id, MAX_TEAM_LISTED + 1)
     (me,) = _members(db, ProjectAgent.id == caller.project_agent_id, 1)
@@ -219,22 +249,52 @@ def get_project_state(db: Session, caller: Caller) -> dict[str, Any]:
     }
 
 
-HANDLERS: Final[dict[str, Callable[[Session, Caller], dict[str, Any]]]] = {
-    "get_my_task": get_my_task,
-    "get_project_state": get_project_state,
-}
-
-
 REFUSED: Final = (
     "Refused: unknown tool, unexpected arguments, or your role or your operator's rights"
     " do not allow it."
 )
 FAILED: Final = "The tool failed on the server. Try again later."
+NOT_YOURS: Final = "Refused: this task is no longer yours (submitted, or given to another worker)."
 
 
 @dataclass(frozen=True)
 class ToolError:
     message: str
+
+
+def report_failure(
+    db: Session, caller: Caller, arguments: _Arguments
+) -> dict[str, Any] | ToolError:
+    assert isinstance(arguments, ReportFailureArguments)  # noqa: S101 (set by HANDLERS)
+    task = db.get_one(Task, caller.task_id, with_for_update=True)
+    # Checked again under the lock: the task may have been submitted, or released and
+    # given to another worker, since the caller was resolved.
+    if task.assignee_id != caller.project_agent_id or task.status not in HELD:
+        return ToolError(NOT_YOURS)
+    actor = Actor("agent", caller.agent_id, caller.agent_name)
+    record_event(
+        db,
+        actor_type="agent",
+        actor_id=caller.agent_id,
+        actor_name=caller.agent_name,
+        action="task.failure_reported",
+        target=f"task:{task.id}",
+        # Written by the agent: untrusted text.
+        details={"message": arguments.reason},
+        project_id=task.project_id,
+    )
+    if task.status == "assigned":
+        transition(db, task, "in_progress", actor, "accepted")
+    status = lifecycle_report_failure(db, task, actor)
+    return {"task_id": str(task.id), "status": status, "attempt_count": task.attempt_count}
+
+
+Handler = Callable[[Session, Caller, _Arguments], dict[str, Any] | ToolError]
+HANDLERS: Final[dict[str, tuple[type[_Arguments], Handler]]] = {
+    "get_my_task": (_Arguments, get_my_task),
+    "get_project_state": (_Arguments, get_project_state),
+    "report_failure": (ReportFailureArguments, report_failure),
+}
 
 
 def run_tool(
@@ -245,7 +305,13 @@ def run_tool(
     Refusals and failures are audited too: they return rather than raise, so that
     their events commit. The tool runs in a savepoint, so a failure undoes its work
     but keeps the events. If recording fails, nothing runs (fail closed)."""
-    allowed_call = tool in HANDLERS and permitted(caller, tool) and not arguments
+    parsed: _Arguments | None = None
+    if tool in HANDLERS and permitted(caller, tool):
+        try:
+            parsed = HANDLERS[tool][0].model_validate(arguments)
+        except ValidationError:
+            parsed = None
+    allowed_call = parsed is not None
 
     def audit(action: str) -> None:
         record_event(
@@ -260,11 +326,11 @@ def run_tool(
         )
 
     audit("agent_tool.called" if allowed_call else "agent_tool.denied")
-    if not allowed_call:
+    if parsed is None:
         return ToolError(REFUSED)
     try:
         with db.begin_nested():
-            return HANDLERS[tool](db, caller)
+            return HANDLERS[tool][1](db, caller, parsed)
     except Exception:
         # Keep internals (database errors) away from the agent.
         _log.exception("The tool %s failed.", tool)

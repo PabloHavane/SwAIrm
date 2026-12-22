@@ -208,6 +208,46 @@ async def test_server_tools_go_through_the_local_policy(world: World) -> None:
     assert world.transfer.tool_calls == []
 
 
+async def test_report_failure_sends_the_work_then_closes_the_task(world: World) -> None:
+    task_id, path = accepted(world)
+    commit(path, "work.txt")
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.transfer.tool_answer = ('{"status": "ready"}', False)
+    answer = await tools.call(session, _call("report_failure", reason="tests keep failing"))
+    assert answer["ok"] is True
+    assert [final for _, _, final in world.transfer.uploads] == [False]
+    assert world.transfer.tool_calls == [(task_id, "report_failure")]
+    assert world.transfer.tool_arguments == [{"reason": "tests keep failing"}]
+    assert not world.control.has_task(task_id)
+    assert world.tasks.task_of(session) is None
+    assert not path.exists()
+
+
+async def test_a_refused_failure_report_keeps_the_task(world: World) -> None:
+    task_id, path = accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.transfer.tool_answer = ("Refused.", True)
+    answer = await tools.call(session, _call("report_failure", reason="x"))
+    assert answer["ok"] is False
+    assert world.control.has_task(task_id)
+    assert path.exists()
+
+
+async def test_report_failure_needs_a_reason(world: World) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    for arguments in ({}, {"reason": ""}, {"reason": "x" * 1001}):
+        answer = await tools.call(session, _call("report_failure", **arguments))
+        assert answer["ok"] is False
+    assert world.transfer.tool_calls == []
+
+
 async def test_server_tools_take_no_arguments(world: World) -> None:
     accepted(world)
     tools = AgentSocket(world.control, world.tasks)
@@ -385,6 +425,7 @@ async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> Non
         "submit_work",
         "get_my_task",
         "get_project_state",
+        "report_failure",
     }
 
 

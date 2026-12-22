@@ -2,7 +2,7 @@
 
 The server exposes SwAIrm to agents as MCP tools, built with the official MCP Python SDK ([ADR 0011](decisions/0011-server-mcp-transport.md)). Agents never reach the server directly. An agent calls the tool on its daemon ([Agent tools](agent-tools.md)), the daemon applies its local policy, then relays the call to the server for the task bound to the agent's session. The server checks the call against the agent's role and its operator's rights, runs it, and audits it.
 
-Available tools: `get_my_task` and `get_project_state` (read only). Write tools come with the next issues (#26 to #30).
+Available tools: `get_my_task` and `get_project_state` (read only), and `report_failure`. More tools come with the next issues (#27 to #30).
 
 ## Transport
 
@@ -45,6 +45,7 @@ Each tool has a rule: the agent roles allowed and the right its operator needs i
 |---|---|---|
 | `get_my_task` | director, manager, worker | `project.read` |
 | `get_project_state` | director, manager, worker | `project.read` |
+| `report_failure` | director, manager, worker | `task.work` |
 
 A refusal is an MCP error result (`isError: true`) with a generic message.
 
@@ -95,6 +96,16 @@ No arguments. The project of the caller's task:
 ```
 
 The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. `me` is always the caller, even beyond the 200. Task titles of other agents are not returned.
+
+### `report_failure`
+
+One argument, `reason` (1 to 1000 characters). It counts a failure on the caller's task, which goes back to `ready` or to `failed` ([Task lifecycle](task-lifecycle.md#working-submitting-failing)), and answers with the new status:
+
+```json
+{"task_id": "0b9f6c1e-…", "status": "ready", "attempt_count": 1}
+```
+
+The reason is stored in the audit log as `task.failure_reported`, as untrusted text.
 
 ## Untrusted content
 

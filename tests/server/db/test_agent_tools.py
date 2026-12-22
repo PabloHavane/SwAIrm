@@ -255,3 +255,17 @@ def test_calls_are_rate_limited_per_daemon(setup: Setup) -> None:
 def test_oversized_requests_are_refused(setup: Setup) -> None:
     payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"x": "a" * 70_000}}
     assert _post(setup, payload).status_code == 413
+
+
+def test_a_failing_tool_answers_a_generic_error(
+    setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(db: Session, caller: agent_tools.Caller) -> dict[str, Any]:
+        raise RuntimeError("secret database detail")
+
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", broken)
+    result = _call(setup, "get_my_task")
+    assert result["isError"] is True
+    assert "secret" not in result["content"][0]["text"]
+    # The audit event rolled back with the failed call.
+    assert _audit(engine, setup.project_id) == []

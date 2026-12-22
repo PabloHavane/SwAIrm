@@ -84,6 +84,20 @@ TOOLS.extend(
             ),
             input_schema=_NO_ARGUMENTS,
         ),
+        types.Tool(
+            name="report_failure",
+            description=(
+                "Give up on your current task, saying why: when you cannot complete it. The"
+                " daemon sends your committed work first, then the task goes back to the"
+                " pool for another attempt, or fails once its attempts are used up."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {"reason": {"type": "string", "minLength": 1, "maxLength": 1000}},
+                "required": ["reason"],
+                "additionalProperties": False,
+            },
+        ),
     ]
 )
 

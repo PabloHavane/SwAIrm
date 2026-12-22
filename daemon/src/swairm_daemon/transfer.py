@@ -152,14 +152,16 @@ class Transfer:
         )
         connection.close()
 
-    def call_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
+    def call_tool(
+        self, task_id: uuid.UUID, tool: str, arguments: dict[str, object] | None = None
+    ) -> tuple[str, bool]:
         """Run one of the server's tools for the agent working on ``task_id``: its
         text answer, and whether it is an error. The server's text is relayed as is."""
         request = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "tools/call",
-            "params": {"name": tool, "arguments": {}},
+            "params": {"name": tool, "arguments": arguments or {}},
         }
         connection, response = self._request(
             "POST",

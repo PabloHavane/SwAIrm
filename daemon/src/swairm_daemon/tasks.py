@@ -147,9 +147,32 @@ class Tasks:
         with self._lock:
             return next((t for t, owner in self._bound.items() if owner is session), None)
 
-    def call_server_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
-        """Relay a call to one of the server's tools, for the agent working on the task."""
-        return self.transfer.call_tool(task_id, tool)
+    def call_server_tool(
+        self,
+        task_id: uuid.UUID,
+        tool: str,
+        arguments: dict[str, object] | None = None,
+        after: Callable[[], None] | None = None,
+    ) -> tuple[str, bool]:
+        """Relay a call to one of the server's tools, for the agent working on the task;
+        ``after`` runs once the server accepted it."""
+        text, is_error = self.transfer.call_tool(task_id, tool, arguments)
+        if not is_error and after is not None:
+            after()
+        return text, is_error
+
+    def close_failed(self, task_id: uuid.UUID, work_sent: bool) -> None:
+        """The server took the agent's failure report: the task is no longer ours.
+
+        The workspace is deleted once its work was sent; otherwise it stays on disk for
+        the operator, as after an emergency stop."""
+        with self._task_lock(task_id):
+            self.control.finish_task(task_id)
+            self._forget(task_id)
+            if work_sent:
+                self.workspaces.remove(task_id)
+            else:
+                self.workspaces.abandon(task_id)
 
     def release(self, session: object) -> None:
         """The session ended: its task stays the daemon's, free for the next session."""

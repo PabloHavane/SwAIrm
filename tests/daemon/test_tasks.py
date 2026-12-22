@@ -28,9 +28,13 @@ class FakeTransfer:
     during_download: list[object] = field(default_factory=list)
     tool_answer: tuple[str, bool] | Exception = ('{"task": {}}', False)
     tool_calls: list[tuple[uuid.UUID, str]] = field(default_factory=list)
+    tool_arguments: list[dict[str, object]] = field(default_factory=list)
 
-    def call_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
+    def call_tool(
+        self, task_id: uuid.UUID, tool: str, arguments: dict[str, object] | None = None
+    ) -> tuple[str, bool]:
         self.tool_calls.append((task_id, tool))
+        self.tool_arguments.append(arguments or {})
         if isinstance(self.tool_answer, Exception):
             raise self.tool_answer
         return self.tool_answer
@@ -77,7 +81,7 @@ def world(tmp_path: Path, base_bundle: Path) -> World:
         isolation_checklist=CHECKLIST_VERSION,
         workspace_root=str(tmp_path / "tasks"),
         allowed_tools=frozenset(
-            {"wait_for_task", "submit_work", "get_my_task", "get_project_state"}
+            {"wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure"}
         ),
     )
     spaces = Workspaces(root=tmp_path / "tasks", state=tmp_path / "state", home=home)

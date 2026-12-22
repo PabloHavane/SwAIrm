@@ -146,6 +146,78 @@ async def test_a_submit_that_cannot_send_keeps_the_task(world: World) -> None:
     assert world.control.has_task(task_id)
 
 
+async def test_server_tools_are_relayed_for_the_sessions_task(world: World) -> None:
+    task_id, _ = accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.control.outbox.take()
+    world.transfer.tool_answer = ('{"task": {"status": "in_progress"}}', False)
+    answer = await tools.call(session, _call("get_my_task"))
+    assert answer == {"id": 1, "ok": True, "result": {"task": {"status": "in_progress"}}}
+    assert world.transfer.tool_calls == [(task_id, "get_my_task")]
+    reports = world.control.outbox.take()
+    assert [(r.event, r.tool, r.task_id) for r in reports] == [
+        ("tool_called", "get_my_task", task_id)
+    ]
+
+
+async def test_server_tools_need_a_bound_task(world: World) -> None:
+    accepted(world)
+    answer = await AgentSocket(world.control, world.tasks).call(
+        object(), _call("get_project_state")
+    )
+    assert answer["ok"] is False
+    assert "wait_for_task" in str(answer["error"])
+    assert world.transfer.tool_calls == []
+
+
+@pytest.mark.parametrize(
+    ("server_answer", "message"),
+    [
+        (("Refused: no.", True), "Refused: no."),
+        ("not json", "malformed"),
+    ],
+)
+async def test_server_refusals_and_bad_answers_fail_the_call(
+    world: World, server_answer: tuple[str, bool] | str, message: str
+) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.control.outbox.take()
+    world.transfer.tool_answer = (
+        server_answer if isinstance(server_answer, tuple) else (server_answer, False)
+    )
+    answer = await tools.call(session, _call("get_my_task"))
+    assert answer["ok"] is False
+    assert message in str(answer["error"])
+    assert _reports(world) == [("tool_failed", None, "get_my_task")]
+
+
+async def test_server_tools_go_through_the_local_policy(world: World) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.control.emergency_stop()
+    world.control.outbox.take()
+    answer = await tools.call(session, _call("get_my_task"))
+    assert answer["ok"] is False
+    assert world.transfer.tool_calls == []
+
+
+async def test_server_tools_take_no_arguments(world: World) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    answer = await tools.call(session, _call("get_my_task", task_id="someone-else"))
+    assert answer["ok"] is False
+    assert world.transfer.tool_calls == []
+
+
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
@@ -308,7 +380,12 @@ async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> Non
     assert server.create_initialization_options().server_name == "swairm"
     from swairm_daemon.mcp_bridge import TOOLS
 
-    assert {tool.name for tool in TOOLS} == {"wait_for_task", "submit_work"}
+    assert {tool.name for tool in TOOLS} == {
+        "wait_for_task",
+        "submit_work",
+        "get_my_task",
+        "get_project_state",
+    }
 
 
 async def test_the_bridge_relays_only_swairm_tools(state: Path) -> None:

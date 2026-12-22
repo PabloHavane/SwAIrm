@@ -142,6 +142,15 @@ class Tasks:
         with self._lock:
             return self._bound.get(task_id) is session
 
+    def task_of(self, session: object) -> uuid.UUID | None:
+        """The task bound to an agent session, if any."""
+        with self._lock:
+            return next((t for t, owner in self._bound.items() if owner is session), None)
+
+    def call_server_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
+        """Relay a call to one of the server's tools, for the agent working on the task."""
+        return self.transfer.call_tool(task_id, tool)
+
     def release(self, session: object) -> None:
         """The session ended: its task stays the daemon's, free for the next session."""
         with self._lock:

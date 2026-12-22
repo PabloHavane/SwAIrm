@@ -1,6 +1,7 @@
 """Bundle transfers from the daemon's side (issue #82)."""
 
 import http.client
+import json
 import threading
 import uuid
 from collections.abc import Iterator
@@ -12,7 +13,7 @@ import pytest
 
 from swairm_daemon import transfer as transfer_module
 from swairm_daemon.transfer import Transfer, TransferError, TransferRefused, server_of
-from swairm_shared.protocol import BUNDLE_MEDIA_TYPE
+from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MCP_PATH, MCP_TASK_HEADER
 
 TOKEN = "swd_secret"  # noqa: S105 (not a real token)
 BUNDLE = b"# v2 git bundle\nbody"
@@ -42,7 +43,7 @@ def server() -> Iterator[tuple[Scripted, Transfer]]:
             self.end_headers()
             self.wfile.write(script.body)
 
-        do_GET = do_PUT = _answer
+        do_GET = do_PUT = do_POST = _answer
 
         def log_message(self, *args: object) -> None:
             pass
@@ -147,3 +148,35 @@ def test_oversized_work_is_not_sent(
     with pytest.raises(TransferRefused):
         transfer.upload_work(uuid.uuid4(), BUNDLE, final=False)
     assert script.requests == []
+
+
+def test_a_server_tool_call_is_one_mcp_request(server: tuple[Scripted, Transfer]) -> None:
+    script, transfer = server
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{}"}]}}
+    script.body = json.dumps(answer).encode()
+    task_id = uuid.uuid4()
+    assert transfer.call_tool(task_id, "get_my_task") == ("{}", False)
+    ((method, path, headers, body),) = script.requests
+    assert (method, path) == ("POST", MCP_PATH)
+    assert headers[MCP_TASK_HEADER] == str(task_id)
+    assert headers["Authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(body)["params"] == {"name": "get_my_task", "arguments": {}}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (404, b"", TransferRefused),
+        (429, b"", TransferError),
+        (200, b"not json", TransferRefused),
+        (200, b'{"jsonrpc": "2.0", "id": 1, "error": {"code": -1}}', TransferRefused),
+        (200, b"x" * (transfer_module.MAX_TOOL_ANSWER_BYTES + 1), TransferRefused),
+    ],
+)
+def test_bad_tool_answers_are_refused(
+    server: tuple[Scripted, Transfer], status: int, body: bytes, error: type[Exception]
+) -> None:
+    script, transfer = server
+    script.status, script.body = status, body
+    with pytest.raises(error):
+        transfer.call_tool(uuid.uuid4(), "get_my_task")

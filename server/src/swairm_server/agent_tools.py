@@ -40,7 +40,7 @@ from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
 from swairm_server.db.models import Agent, Membership, Project, ProjectAgent, Task, TaskDependency
 from swairm_server.projects import allowed
 from swairm_server.ratelimit import SlidingWindowLimiter
-from swairm_server.task_lifecycle import WORK_RIGHT, Actor, transition
+from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor, transition
 from swairm_server.task_lifecycle import report_failure as lifecycle_report_failure
 from swairm_shared.protocol import MAX_MCP_REQUEST_BYTES, MCP_TASK_HEADER
 
@@ -249,9 +249,28 @@ def get_project_state(db: Session, caller: Caller, arguments: _Arguments) -> dic
     }
 
 
-def report_failure(db: Session, caller: Caller, arguments: _Arguments) -> dict[str, Any]:
+REFUSED: Final = (
+    "Refused: unknown tool, unexpected arguments, or your role or your operator's rights"
+    " do not allow it."
+)
+FAILED: Final = "The tool failed on the server. Try again later."
+NOT_YOURS: Final = "Refused: this task is no longer yours (submitted, or given to another worker)."
+
+
+@dataclass(frozen=True)
+class ToolError:
+    message: str
+
+
+def report_failure(
+    db: Session, caller: Caller, arguments: _Arguments
+) -> dict[str, Any] | ToolError:
     assert isinstance(arguments, ReportFailureArguments)  # noqa: S101 (set by HANDLERS)
     task = db.get_one(Task, caller.task_id, with_for_update=True)
+    # Checked again under the lock: the task may have been submitted, or released and
+    # given to another worker, since the caller was resolved.
+    if task.assignee_id != caller.project_agent_id or task.status not in HELD:
+        return ToolError(NOT_YOURS)
     actor = Actor("agent", caller.agent_id, caller.agent_name)
     record_event(
         db,
@@ -270,24 +289,12 @@ def report_failure(db: Session, caller: Caller, arguments: _Arguments) -> dict[s
     return {"task_id": str(task.id), "status": status, "attempt_count": task.attempt_count}
 
 
-Handler = Callable[[Session, Caller, _Arguments], dict[str, Any]]
+Handler = Callable[[Session, Caller, _Arguments], dict[str, Any] | ToolError]
 HANDLERS: Final[dict[str, tuple[type[_Arguments], Handler]]] = {
     "get_my_task": (_Arguments, get_my_task),
     "get_project_state": (_Arguments, get_project_state),
     "report_failure": (ReportFailureArguments, report_failure),
 }
-
-
-REFUSED: Final = (
-    "Refused: unknown tool, unexpected arguments, or your role or your operator's rights"
-    " do not allow it."
-)
-FAILED: Final = "The tool failed on the server. Try again later."
-
-
-@dataclass(frozen=True)
-class ToolError:
-    message: str
 
 
 def run_tool(

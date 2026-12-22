@@ -375,3 +375,34 @@ def test_the_final_work_moves_the_task_to_review(
     assert (task.status, task.assignee_id) == ("in_review", team.worker_id)
     # No longer held: more work for it is refused.
     assert client.put(path, content=BUNDLE, headers=headers).status_code == 404
+
+
+def test_a_demoted_operators_agent_cannot_send_work(client: TestClient, engine: Engine) -> None:
+    """An agent never has more rights than its operator: once observer, no more work."""
+    team = _team(engine, _daemon(client, "obs@example.org"), role="observer")
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    headers = {"Authorization": f"Bearer {team.token}", "Content-Type": protocol.BUNDLE_MEDIA_TYPE}
+    path = f"/api/daemon/tasks/{task_id}/work?final=true"
+    assert client.put(path, content=BUNDLE, headers=headers).status_code == 404
+    assert _status(engine, task_id).status == "in_progress"
+
+
+def test_report_failure_rechecks_the_task_under_its_lock(engine: Engine, team: Team) -> None:
+    from swairm_server import agent_tools
+
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    with Session(engine) as db, db.begin():
+        caller = agent_tools.resolve_caller(db, team.token, task_id)
+    assert caller is not None
+    # Meanwhile the work was submitted.
+    with Session(engine) as db, db.begin():
+        db.execute(update(Task).where(Task.id == task_id).values(status="in_review"))
+    with Session(engine) as db, db.begin():
+        result = agent_tools.run_tool(db, caller, "report_failure", {"reason": "late"})
+    assert result == agent_tools.ToolError(agent_tools.NOT_YOURS)
+    task = _status(engine, task_id)
+    assert (task.status, task.attempt_count) == ("in_review", 0)

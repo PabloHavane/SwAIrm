@@ -110,6 +110,15 @@ def _check_json(value: object, depth: int = 0) -> None:
     raise ValueError(f"details may not hold {type(value).__name__} values")
 
 
+def lock_chain(session: Session) -> None:
+    """Take the audit chain's lock for the rest of the transaction.
+
+    ``record_event`` takes it anyway. A transaction that will also lock task rows
+    takes it first, so that every transaction locks in the same order: the chain,
+    then the rows. Without this, two transactions could deadlock."""
+    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CHAIN_LOCK_KEY})
+
+
 def record_event(
     session: Session,
     *,
@@ -135,7 +144,7 @@ def record_event(
         raise ValueError("actor_id is required, except for the system")
     _check_json(details)
 
-    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": CHAIN_LOCK_KEY})
+    lock_chain(session)
     previous_hash = session.scalar(select(AuditEvent.hash).order_by(AuditEvent.id.desc()).limit(1))
     # Microseconds: what PostgreSQL stores.
     created_at = datetime.now(UTC)

@@ -84,6 +84,7 @@ The offer carries the Git identity the agent commits under. Its name is the agen
 
 ## Working, submitting, failing
 
+- **Right to work**: the `task.work` right is checked again on every bundle transfer. If an operator becomes an observer or leaves the project, their agent can no longer download, send or submit work for its task.
 - **Submitting**: `submit_work` sends the final bundle ([Bundles](daemon-protocol.md#bundles)). Once the server keeps it, the task goes to `in_review`. The base bundle and work-in-progress routes then refuse the task, so the worker's daemon stops sending work.
 - **Failing**: `report_failure` (a reason, 1 to 1000 characters) is served by the server ([Server tools](server-tools.md)). The daemon first sends the committed work as work in progress, then relays the call. The server increments `attempt_count` and `failure_count`. The task goes back to `ready`, or to `failed` once `attempt_count` reaches the project's `max_attempts` (3 by default). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. The reason is kept in the audit log (`task.failure_reported`) as untrusted text.
 - `attempt_count` is reset when the task is done, and `failure_count` is never reset ([ADR 0007](decisions/0007-provisional-default-values.md)). Escalations at `max_failures` come with #29.

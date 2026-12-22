@@ -26,7 +26,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server.audit import record_event
+from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, LiveConnections, authenticate_daemon
 from swairm_server.db.models import Daemon
@@ -99,6 +99,9 @@ def _offers(
 ) -> list[protocol.TaskOffer]:
     """Expire unanswered offers, then assign and offer ready tasks to the daemon."""
     with factory() as db, db.begin():
+        # The audit chain first, then task rows (lock_chain). This also serializes
+        # assignment, so two connections cannot both see a worker idle.
+        lock_chain(db)
         expire_offers(db)
         return assign_for_daemon(db, daemon_id, book)
 

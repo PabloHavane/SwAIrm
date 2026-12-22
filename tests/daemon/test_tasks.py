@@ -26,6 +26,14 @@ class FakeTransfer:
     fail_upload: Exception | None = None
     uploads: list[tuple[uuid.UUID, bytes, bool]] = field(default_factory=list)
     during_download: list[object] = field(default_factory=list)
+    tool_answer: tuple[str, bool] | Exception = ('{"task": {}}', False)
+    tool_calls: list[tuple[uuid.UUID, str]] = field(default_factory=list)
+
+    def call_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
+        self.tool_calls.append((task_id, tool))
+        if isinstance(self.tool_answer, Exception):
+            raise self.tool_answer
+        return self.tool_answer
 
     def download_base(self, task_id: uuid.UUID, destination: Path) -> None:
         for action in self.during_download:
@@ -68,7 +76,9 @@ def world(tmp_path: Path, base_bundle: Path) -> World:
     policy = Policy(
         isolation_checklist=CHECKLIST_VERSION,
         workspace_root=str(tmp_path / "tasks"),
-        allowed_tools=frozenset({"wait_for_task", "submit_work"}),
+        allowed_tools=frozenset(
+            {"wait_for_task", "submit_work", "get_my_task", "get_project_state"}
+        ),
     )
     spaces = Workspaces(root=tmp_path / "tasks", state=tmp_path / "state", home=home)
     control = LocalControl(policy, abandon_workspace=spaces.abandon)

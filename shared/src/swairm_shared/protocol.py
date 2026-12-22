@@ -35,6 +35,12 @@ MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
 MAX_BASE_BUNDLE_BYTES: Final = 512 * 1024 * 1024
 BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
 
+# The server's MCP endpoint (docs/server-tools.md): one stateless MCP request per
+# HTTP POST, with a JSON answer. The daemon names the task its agent is working on.
+MCP_PATH: Final = "/api/daemon/mcp"
+MCP_TASK_HEADER: Final = "SwAIrm-Task"
+MAX_MCP_REQUEST_BYTES: Final = 64 * 1024
+
 # The Git identity an agent commits under: checked before it reaches a Git config.
 AGENT_NAME_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$"
 AGENT_EMAIL_PATTERN: Final = r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,252}$"

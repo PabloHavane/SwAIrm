@@ -6,11 +6,15 @@ server, authenticated by the daemon token:
 - ``GET /api/daemon/tasks/{task_id}/base``: the base bundle a workspace starts from;
 - ``PUT /api/daemon/tasks/{task_id}/work``: the agent's work on the task branch.
 
+The same client relays the agent's calls to the server's tools (``call_tool``): one
+MCP ``tools/call`` request per HTTP POST (docs/server-tools.md).
+
 Like the WebSocket, the transfer goes out to the configured server only: HTTPS
 with certificate checks, no redirect followed, sizes capped.
 """
 
 import http.client
+import json
 import os
 import ssl
 import uuid
@@ -21,11 +25,21 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
 
-from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BASE_BUNDLE_BYTES, MAX_BUNDLE_BYTES
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from swairm_shared.protocol import (
+    BUNDLE_MEDIA_TYPE,
+    MAX_BASE_BUNDLE_BYTES,
+    MAX_BUNDLE_BYTES,
+    MCP_PATH,
+    MCP_TASK_HEADER,
+)
 
 TIMEOUT_SECONDS: Final = 60
 _CHUNK: Final = 64 * 1024
 _USER_AGENT: Final = f"swairm-daemon/{version('swairm-daemon')}"
+# A tool's answer is small: past this, it is refused.
+MAX_TOOL_ANSWER_BYTES: Final = 1024 * 1024
 
 Connect = Callable[[str, int | None], http.client.HTTPConnection]
 
@@ -39,6 +53,21 @@ _PASSING = frozenset({408, 409, 429})
 
 class TransferRefused(TransferError):
     """The server refused the transfer; retrying the same one cannot help."""
+
+
+class _Text(BaseModel):
+    type: str
+    text: str
+
+
+class _ToolResult(BaseModel):
+    content: list[_Text]
+    is_error: bool = Field(default=False, alias="isError")
+
+
+class _ToolAnswer(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    result: _ToolResult
 
 
 def _https(host: str, port: int | None) -> http.client.HTTPConnection:
@@ -63,9 +92,15 @@ class Transfer:
     connect: Connect = _https
 
     def _request(
-        self, method: str, path: str, body: bytes | None = None, content_type: str | None = None
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        content_type: str | None = None,
+        extra: dict[str, str] | None = None,
     ) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse]:
         headers = {"Authorization": f"Bearer {self.token}", "User-Agent": _USER_AGENT}
+        headers.update(extra or {})
         if content_type is not None:
             headers["Content-Type"] = content_type
         connection = self.connect(self.host, self.port)
@@ -116,3 +151,34 @@ class Transfer:
             "PUT", f"/api/daemon/tasks/{task_id}/work{query}", bundle, BUNDLE_MEDIA_TYPE
         )
         connection.close()
+
+    def call_tool(self, task_id: uuid.UUID, tool: str) -> tuple[str, bool]:
+        """Run one of the server's tools for the agent working on ``task_id``: its
+        text answer, and whether it is an error. The server's text is relayed as is."""
+        request = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": {}},
+        }
+        connection, response = self._request(
+            "POST",
+            MCP_PATH,
+            json.dumps(request).encode(),
+            "application/json",
+            {"Accept": "application/json, text/event-stream", MCP_TASK_HEADER: str(task_id)},
+        )
+        try:
+            body = response.read(MAX_TOOL_ANSWER_BYTES + 1)
+        except (OSError, http.client.HTTPException) as error:
+            raise TransferError(f"Calling {tool} failed: {type(error).__name__}") from error
+        finally:
+            connection.close()
+        if len(body) > MAX_TOOL_ANSWER_BYTES:
+            raise TransferRefused(f"The answer to {tool} is larger than the daemon accepts.")
+        try:
+            result = _ToolAnswer.model_validate_json(body).result
+        except ValidationError:
+            raise TransferRefused(f"The server's answer to {tool} is malformed.") from None
+        text = "\n".join(part.text for part in result.content if part.type == "text")
+        return text, result.is_error

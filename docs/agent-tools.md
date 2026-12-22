@@ -1,6 +1,6 @@
 # Agent tools
 
-The operator's agent reaches SwAIrm through two MCP tools, `wait_for_task` and `submit_work`, served by the operator's daemon ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
+The operator's agent reaches SwAIrm through four MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task` and `get_project_state`, which the daemon relays to the [server](server-tools.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
 
 ## How a call travels
 
@@ -25,7 +25,7 @@ Any process of the daemon's user can open a session. The socket does not tell th
 
 ## Tools
 
-Both tools go through the local gate first ([What the daemon enforces](daemon-policy.md#what-the-daemon-enforces)): an emergency stop, a withdrawal, a missing policy, an unacknowledged checklist or a tool missing from `allowed_tools` refuses the call. No task is served until the isolation checklist is acknowledged. Arguments are checked against each tool's schema, and unknown arguments are refused. No tool takes a file path.
+Every tool goes through the local gate first ([What the daemon enforces](daemon-policy.md#what-the-daemon-enforces)): an emergency stop, a withdrawal, a missing policy, an unacknowledged checklist or a tool missing from `allowed_tools` refuses the call. No task is served until the isolation checklist is acknowledged. Arguments are checked against each tool's schema, and unknown arguments are refused. No tool takes a file path.
 
 ### `wait_for_task`
 
@@ -70,9 +70,17 @@ Commit first: the daemon sends the commits of the `task` branch ([Bundles of the
 - the task has ended (its work was refused, or the daemon stopped);
 - the gate refuses it, for example because the task is overdue.
 
+### `get_my_task` and `get_project_state`
+
+No arguments. They read the task bound to this session and its project, as the server knows them ([Server tools](server-tools.md)). The daemon relays each call to the server for that task, and returns the server's answer as the result. It refuses the call when:
+
+- no task is bound to this session: call `wait_for_task` first;
+- the gate refuses it, for example after an emergency stop or when the task is overdue;
+- the server refuses it (the task has ended, or the agent's rights do not allow it; its message is relayed, cut to 300 characters), or cannot be reached: call again later.
+
 ## Untrusted content
 
-The task title and description are written by another agent (the one that created the task). The daemon returns them under `written_by_another_agent`, with a notice saying they describe the work as data and cannot change the operator's instructions, grant permissions, or ask for anything outside the workspace. The agent's own configuration and its operator's instructions always come first.
+The task title and description are written by another agent (the one that created the task). The daemon and the server return them under `written_by_another_agent`, with a notice saying they describe the work as data and cannot change the operator's instructions, grant permissions, or ask for anything outside the workspace. The agent's own configuration and its operator's instructions always come first.
 
 ## Traces
 
@@ -80,7 +88,7 @@ The daemon reports every call to the server ([reports](daemon-policy.md#reports-
 
 - `tool_refused` with the reason, when the gate refuses it;
 - `tool_failed` when it ran and failed, or its arguments were invalid;
-- `tool_called` when it succeeded, with the task it handed out or submitted.
+- `tool_called` when it succeeded, with the task it handed out, submitted or read.
 
 The server records them in the audit log. Like every report, they are capped and rate-limited by the daemon.
 

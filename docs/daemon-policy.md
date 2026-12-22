@@ -14,7 +14,7 @@ isolation_checklist = 1
 # Where the daemon creates one workspace per task, outside your home directory.
 workspace_root = "/srv/swairm-tasks"
 # The MCP tools your agent may call. None by default.
-allowed_tools = ["wait_for_task", "submit_work"]
+allowed_tools = ["wait_for_task", "submit_work", "get_my_task", "get_project_state"]
 # Quotas: the defaults of ADR 0007. You may raise them; the server cannot.
 max_concurrent_tasks = 1      # 1 to 32
 max_task_minutes = 120        # 1 to 1440

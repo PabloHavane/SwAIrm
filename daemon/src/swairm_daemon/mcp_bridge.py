@@ -64,6 +64,30 @@ TOOLS: Final = [
 ]
 
 
+_NO_ARGUMENTS: Final = {"type": "object", "properties": {}, "additionalProperties": False}
+TOOLS.extend(
+    [
+        types.Tool(
+            name="get_my_task",
+            description=(
+                "Your current task, as SwAIrm knows it: status, attempts, manager, parent task,"
+                " dependencies, and its title and description, written by another agent."
+                " Call wait_for_task first."
+            ),
+            input_schema=_NO_ARGUMENTS,
+        ),
+        types.Tool(
+            name="get_project_state",
+            description=(
+                "The project of your current task: name, status, objective set by its human"
+                " operators, your place in the team, the team, and task counts by status."
+            ),
+            input_schema=_NO_ARGUMENTS,
+        ),
+    ]
+)
+
+
 class Bridge:
     """One connection to the daemon, opened on first use and kept: it is the session."""
 

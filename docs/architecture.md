@@ -43,7 +43,7 @@ The alpha runs a single server worker with no shared message bus; several worker
 
 ### MCP server
 
-It exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io) tools: reading one's task, messaging one's team, creating subtasks, reviewing deliverables, requesting human approval… MCP tools are **the only way an agent acts on SwAIrm**. The server checks every call against the agent's role in the project and its operator's rights. This gives every agent its place in the hierarchy without modifying the agent.
+It exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io) tools: reading one's task, messaging one's team, creating subtasks, reviewing deliverables, requesting human approval… MCP tools are **the only way an agent acts on SwAIrm**. The server checks every call against the agent's role in the project and its operator's rights. This gives every agent its place in the hierarchy without modifying the agent. Agents reach it through their daemon, which relays their calls over HTTPS ([Server tools](server-tools.md), [ADR 0011](decisions/0011-server-mcp-transport.md)).
 
 No tool can merge into `main`, change human roles, change the goal or delete anything: these actions stay with operators, in the web interface.
 

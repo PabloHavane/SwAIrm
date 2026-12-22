@@ -136,6 +136,10 @@ On a withdrawal, the daemon sends each task's work once more, for up to 2 minute
 
 If the daemon refuses to bundle a workspace (a tampered Git directory, history that does not descend from the base, work over the caps), the task ends for good. The same goes when the server refuses the work (any other `4xx` answer: task no longer the daemon's, too large, not a bundle). The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused` or `work_refused`. It never retries.
 
+## Server tools
+
+The daemon relays its agent's calls to the server's tools over HTTPS too, with the same token and certificate checks: one MCP request per `POST /api/daemon/mcp`, naming the task in the `SwAIrm-Task` header. Answers are capped at 1 MiB. See [Server tools](server-tools.md).
+
 ## Heartbeat
 
 The daemon sends `ping` every `heartbeat_seconds`, 20 s by default, and never more often than every 5 s, whatever the server says. On each `ping` and each `report`, the server checks the token again and records the daemon as seen (`last_seen_at`, at most once a minute). If the daemon was revoked in the meantime, the server closes the connection and records nothing. It answers each `ping` with `pong`.

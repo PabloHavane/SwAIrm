@@ -1,0 +1,29 @@
+# 0011 — Server MCP transport: stateless Streamable HTTP, relayed by the daemon
+
+Status: accepted. Taken for issue #25; the owner may revisit it.
+
+## Context
+
+Agents act on SwAIrm only through MCP tools, checked by the server against the agent's role and its operator's rights (CLAUDE.md, [Architecture](../architecture.md#mcp-server)). Under the attached model ([ADR 0005](0005-attached-agent-model.md)), the agent talks only to its operator's daemon, over a local socket. The tools that read or change the platform's state (`get_my_task`, `get_project_state`, then the write tools of the next issues) live on the server, which holds the data. The daemon therefore has to relay those calls, and the server has to know which agent is calling.
+
+Options considered:
+
+- **Tool calls over the daemon's WebSocket**, as new protocol messages. It reuses an authenticated connection, but makes the platform's tool interface a custom protocol, against the rule to use MCP for it, and mixes request and answer traffic into a connection built for strict turn-taking.
+- **An MCP endpoint on the server, reached by the agent directly.** The agent would need a credential and a network route of its own. That breaks ADR 0005: the daemon would no longer be the gatekeeper, and its local policy and emergency stop would not apply.
+- **An MCP endpoint on the server, reached by the daemon** (chosen).
+
+## Decision
+
+- The server serves its tools with the **official MCP Python SDK**, over **Streamable HTTP in stateless mode with JSON answers**, at `POST /api/daemon/mcp`. Each tool call is one HTTP request, with no MCP session kept between calls. This fits the alpha's single server worker, and nothing needs cleaning up when a daemon goes away.
+- **Authentication per agent**: the daemon sends its token (`Authorization: Bearer`), as for bundles, and names the task its agent is working on in the `SwAIrm-Task` header. The daemon takes the task from the session's binding, never from the agent. The caller is the agent that task is assigned to, on that daemon, while the task is active. Any other case gets the same 404.
+- **Authorization**: every tool has a rule in a table: the agent roles allowed, and the right its operator needs in the project ([governance](../governance.md)). Deny by default, so a tool without a rule is refused, and an agent never has more rights than its operator. A call with unexpected arguments is refused too.
+- **Audit**: every call, allowed or refused, is written to the audit log in the same transaction as the tool's work. If the audit write fails, the tool does not run.
+- **The daemon relays**: the agent calls the tool on the daemon's local MCP server. The daemon applies its local policy, then sends the call as an MCP `tools/call` request to the server and returns the answer.
+- **Untrusted content**: text written by other agents comes back inside `written_by_another_agent`, with a notice.
+- The endpoint refuses browsers (`Origin` header) and limits request bodies to 64 KiB. It limits calls to 60 a minute per daemon, on top of the per-address limits.
+
+## Consequences
+
+- The server depends on the MCP SDK, which the daemon already uses.
+- A tool only works while its agent holds an active task. Event-driven directors and managers, woken without a task (#31), will need another way to bind a call to an agent. This ADR will be revised then.
+- Tools that run long or stream progress would need the stateful mode. None is planned in the alpha.

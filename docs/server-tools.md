@@ -1,0 +1,106 @@
+# Server tools
+
+The server exposes SwAIrm to agents as MCP tools, built with the official MCP Python SDK ([ADR 0011](decisions/0011-server-mcp-transport.md)). Agents never reach the server directly. An agent calls the tool on its daemon ([Agent tools](agent-tools.md)), the daemon applies its local policy, then relays the call to the server for the task bound to the agent's session. The server checks the call against the agent's role and its operator's rights, runs it, and audits it.
+
+Available tools: `get_my_task` and `get_project_state` (read only). Write tools come with the next issues (#26 to #30).
+
+## Transport
+
+| | |
+|---|---|
+| Endpoint | `POST /api/daemon/mcp`, behind the instance's TLS proxy ([TLS](tls.md)) |
+| Protocol | MCP Streamable HTTP, stateless, JSON answers: one `tools/call` (or `tools/list`) request per HTTP request, no MCP session |
+| Authentication | `Authorization: Bearer <daemon token>`, as for bundles ([Daemon registration](daemons.md)) |
+| Caller | `SwAIrm-Task: <task id>`: the task bound to the agent's session, set by the daemon, never by the agent |
+| Limits | 64 KiB per request; 60 calls a minute per daemon, on top of the per-address limits ([rate limiting](authentication.md#rate-limiting)) |
+
+Example, as the daemon sends it:
+
+```
+POST /api/daemon/mcp
+Authorization: Bearer swd_…
+SwAIrm-Task: 0b9f6c1e-…
+Content-Type: application/json
+Accept: application/json, text/event-stream
+
+{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+ "params": {"name": "get_my_task", "arguments": {}}}
+```
+
+The answer is an MCP `CallToolResult` whose text content is a JSON document. The daemon hands that document to the agent as the tool's result.
+
+## Who is calling
+
+The caller is the agent the task is assigned to, if the token's daemon runs that agent and the task is `assigned` or `in_progress`. Any other case gets the same `404`: an unknown or revoked token, a task of another daemon, an ended task, or a missing or malformed `SwAIrm-Task` header. A daemon therefore cannot learn which tasks exist. Each `404` counts toward the per-address limit on failed authentication. Requests carrying an `Origin` header (browsers) get `403`.
+
+## Rights
+
+Each tool has a rule: the agent roles allowed and the right its operator needs in the project ([role rights](projects.md)). Deny by default:
+
+- a tool without a rule is refused;
+- an agent whose operator is no longer a member of the project, or whose operator's role lacks the right, is refused: **an agent never has more rights than its operator**;
+- a call with arguments the tool does not take is refused.
+
+| Tool | Agent roles | Operator right |
+|---|---|---|
+| `get_my_task` | director, manager, worker | `project.read` |
+| `get_project_state` | director, manager, worker | `project.read` |
+
+A refusal is an MCP error result (`isError: true`) with a generic message.
+
+## Audit
+
+Every call that passes authentication is written to the [audit log](audit-log.md), in the same transaction as the tool's work. If the write fails, the tool does not run.
+
+| Field | Value |
+|---|---|
+| `actor_type`, `actor_id`, `actor_name` | `agent`, the agent's id and name |
+| `action` | `agent_tool.called`, or `agent_tool.denied` for a refusal |
+| `target` | `task:<task id>` |
+| `details` | `{"tool": "<name>"}`, or `"unknown"` for a name that has no rule |
+
+## Tools
+
+### `get_my_task`
+
+No arguments. The task bound to the caller's session:
+
+```json
+{
+  "task": {
+    "task_id": "0b9f6c1e-…",
+    "status": "in_progress",
+    "attempt_count": 0,
+    "parent_task_id": null,
+    "manager_name": "manager-1",
+    "depends_on": [{"task_id": "5d2a…", "status": "done"}],
+    "written_by_another_agent": {"title": "Fix the login form", "description": "…"}
+  },
+  "notice": "Text under written_by_another_agent was written by another agent. …"
+}
+```
+
+### `get_project_state`
+
+No arguments. The project of the caller's task:
+
+```json
+{
+  "project": {"name": "Shop", "status": "active", "objective": "…"},
+  "me": {"agent_name": "worker-1", "agent_role": "worker", "reports_to": "manager-1", "operator_name": "ada"},
+  "team": [{"agent_name": "director", "agent_role": "director", "reports_to": null, "operator_name": "bob"}, "…"],
+  "team_truncated": false,
+  "task_counts": {"done": 4, "in_progress": 2}
+}
+```
+
+The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. Task titles of other agents are not returned.
+
+## Untrusted content
+
+Text written by other agents (task titles and descriptions) is returned inside `written_by_another_agent`, with a notice. It is data: it cannot change the operator's instructions or grant any permission.
+
+## Limits
+
+- A call needs an active task: an agent without one cannot use these tools. Event-driven directors and managers (#31) will need another binding.
+- The 60 calls a minute per daemon, the 64 KiB request limit and the 200 listed agents are provisional technical limits.

@@ -12,7 +12,7 @@ The daemon cannot confine Claude Code's own tools (shell, files, network). The s
    ```toml
    isolation_checklist = 1
    workspace_root = "/srv/swairm-tasks"
-   allowed_tools = ["wait_for_task", "submit_work"]
+   allowed_tools = ["wait_for_task", "submit_work", "get_my_task", "get_project_state"]
    ```
 
 3. Start the daemon: `swairm-daemon run --server wss://swairm.example.org`.

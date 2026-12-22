@@ -9,6 +9,7 @@ dependencies = [
     "anyio>=4.16.0",
     "argon2-cffi>=25.1.0",
     "fastapi>=0.168.1",
+    "mcp>=2.4.0",
     "psycopg[binary]>=3.3.10",
     "sqlalchemy>=2.1.10",
     "swairm-shared",

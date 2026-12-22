@@ -7,10 +7,12 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from starlette.routing import Route
 
-from swairm_server import bundles, daemon_link, daemons, projects
+from swairm_server import agent_tools, bundles, daemon_link, daemons, projects
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
+from swairm_shared.protocol import MCP_PATH
 
 
 def create_app(
@@ -32,6 +34,9 @@ def create_app(
     """
 
     store = bundle_store or bundles.BundleStore.from_env()
+    auth_settings = settings or AuthSettings.from_env()
+    limiters = Limiters.from_settings(auth_settings)
+    mcp_endpoint = agent_tools.McpEndpoint(limiters)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -46,7 +51,8 @@ def create_app(
             with engine.connect() as connection:
                 check_server_role(connection, expected)
             app.state.sessions = sessionmaker(engine)
-            yield
+            async with mcp_endpoint.running():
+                yield
         finally:
             engine.dispose()
 
@@ -54,8 +60,6 @@ def create_app(
         title="SwAIrm", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
 
-    auth_settings = settings or AuthSettings.from_env()
-    limiters = Limiters.from_settings(auth_settings)
     install_protections(app, limiters)
     app.state.limiters = limiters
     app.include_router(build_router(auth_settings, limiters))
@@ -64,6 +68,8 @@ def create_app(
     app.include_router(daemon_link.build_router())
     app.include_router(bundles.build_router(store, limiters))
     app.include_router(projects.build_router())
+    # The agents' MCP tools, relayed by daemons (docs/server-tools.md).
+    app.router.routes.append(Route(MCP_PATH, mcp_endpoint, methods=["POST"]))
 
     @app.get("/health")
     def health() -> dict[str, str]:

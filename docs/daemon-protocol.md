@@ -97,7 +97,7 @@ A daemon speaking another protocol version gets `unsupported_protocol` and stops
 
 ## Task offers
 
-The server queues each task offer for the daemon and sends the queue just before its next `pong`. The daemon reads the offers while it waits for the `pong`, so each side only ever sends in turn. At most 32 offers wait per daemon. Past that, or when the daemon is offline, the server queues nothing and offers the task again later. Task assignment itself comes with issue #26.
+The server queues each task offer for the daemon and sends the queue just before its next `pong`. The daemon reads the offers while it waits for the `pong`, so each side only ever sends in turn. At most 32 offers wait per daemon. Past that, or when the daemon is offline, the server queues nothing and offers the task again later. At each heartbeat the server also assigns ready tasks to the daemon's idle workers and adds their offers ([Task lifecycle](task-lifecycle.md#how-a-task-reaches-a-worker)). A task is assigned to the agent before it is offered, so the daemon can download its base bundle.
 
 `agent_name` and `agent_email` are the Git identity the agent commits under. They follow a strict pattern (letters, digits, `.`, `_`, `-`; a lowercase address), so they can be written into a Git config safely. An offer that breaks it is a protocol error.
 

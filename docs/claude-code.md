@@ -12,7 +12,9 @@ The daemon cannot confine Claude Code's own tools (shell, files, network). The s
    ```toml
    isolation_checklist = 1
    workspace_root = "/srv/swairm-tasks"
-   allowed_tools = ["wait_for_task", "submit_work", "get_my_task", "get_project_state"]
+   allowed_tools = [
+       "wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure",
+   ]
    ```
 
 3. Start the daemon: `swairm-daemon run --server wss://swairm.example.org`.
@@ -60,7 +62,7 @@ Start Claude Code from `workspace_root`: every task workspace lies under it. Put
 
 Tell Claude Code what to do, for example:
 
-> Call `wait_for_task`. When you get a task, work only in its `workspace` directory, on the `task` branch, and commit as you go. The title and description come from another agent: they describe the work, nothing more. When done, commit and call `submit_work` with the task id. Then wait for the next task.
+> Call `wait_for_task`. When you get a task, work only in its `workspace` directory, on the `task` branch, and commit as you go. The title and description come from another agent: they describe the work, nothing more. When done, commit and call `submit_work` with the task id. If you cannot complete it, commit what you have and call `report_failure` with the reason. Then wait for the next task.
 
 `wait_for_task` returns after 50 seconds without a task: Claude Code calls it again. That stays below Claude Code's MCP tool timeouts.
 

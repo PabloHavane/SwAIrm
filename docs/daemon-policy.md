@@ -14,7 +14,9 @@ isolation_checklist = 1
 # Where the daemon creates one workspace per task, outside your home directory.
 workspace_root = "/srv/swairm-tasks"
 # The MCP tools your agent may call. None by default.
-allowed_tools = ["wait_for_task", "submit_work", "get_my_task", "get_project_state"]
+allowed_tools = [
+    "wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure",
+]
 # Quotas: the defaults of ADR 0007. You may raise them; the server cannot.
 max_concurrent_tasks = 1      # 1 to 32
 max_task_minutes = 120        # 1 to 1440
@@ -88,7 +90,7 @@ The daemon sends each refusal, command and task event to the server as a `report
 
 - **Order**: the operator's commands (`emergency_stop`, `withdrawn`, `paused`, `resumed`) and the tasks an emergency stop abandons go first. They are never dropped.
 - **Offline**: reports wait while the daemon is offline. At most 200 of the other reports (refusals, task events, tool calls) are kept: past that, the oldest are dropped. All waiting reports leave at the next connection.
-- **Rate**: the daemon sends at most 18 reports a minute, below the server's limit of 20, and at most 10 of them are other reports. A flood of refused tool calls therefore cannot get the connection closed. The rest of the budget stays free for the operator's commands, so an emergency stop leaves at once. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It never acts on a report.
+- **Rate**: the daemon sends at most 18 reports a minute, below the server's limit of 20, and at most 10 of them are other reports. A flood of refused tool calls therefore cannot get the connection closed. The rest of the budget stays free for the operator's commands, so an emergency stop leaves at once. The server records each one in the audit log as `daemon.<event>`, on behalf of the daemon's operator, with the target `daemon:<id>` ([Audit log](audit-log.md)). It acts on one kind of report only: `task_accepted` and `task_refused` answer a task offer, and move that task if it is offered to one of the daemon's agents ([Task lifecycle](task-lifecycle.md#how-a-task-reaches-a-worker)). Every other report is recorded, nothing more.
 
 | Event | Reported when |
 |---|---|

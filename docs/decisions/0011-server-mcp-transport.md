@@ -10,7 +10,8 @@ Options considered:
 
 - **Tool calls over the daemon's WebSocket**, as new protocol messages. It reuses an authenticated connection, but makes the platform's tool interface a custom protocol, against the rule to use MCP for it, and mixes request and answer traffic into a connection built for strict turn-taking.
 - **An MCP endpoint on the server, reached by the agent directly.** The agent would need a credential and a network route of its own. That breaks ADR 0005: the daemon would no longer be the gatekeeper, and its local policy and emergency stop would not apply.
-- **An MCP endpoint on the server, reached by the daemon** (chosen).
+- **MCP carried inside the WebSocket**, with a custom SDK transport. It is real MCP over one connection, but the transport would be ours to write and maintain on both sides, and the same turn-taking problem remains.
+- **An MCP endpoint on the server, reached by the daemon** (chosen), in one of two modes: stateless, one request per call, or stateful, one MCP session per agent session. The stateless mode is chosen; see below.
 
 ## Decision
 
@@ -22,8 +23,22 @@ Options considered:
 - **Untrusted content**: text written by other agents comes back inside `written_by_another_agent`, with a notice.
 - The endpoint refuses browsers (`Origin` header) and limits request bodies to 64 KiB. It limits calls to 60 a minute per daemon, on top of the per-address limits.
 
+### Why stateless rather than stateful
+
+A stateful MCP session would let the server push to the agent: notifications, progress of a long tool, streamed results, resumption. The alpha needs none of it.
+
+- **No planned tool needs it.** Every tool so far is a short request and answer: reading the task or the project, and later creating subtasks, messaging, requesting an approval.
+- **Pushing to the daemon already exists.** The WebSocket carries task offers and will carry wake-ups (#31). On the agent's side, waiting goes through `wait_for_task`, a blocking tool served by the daemon (ADR 0005).
+- **Less state, less attack surface.** A stateful server keeps sessions in memory. They must be capped, expired and cleaned up when a daemon goes away or is revoked, and their identifiers must be impossible to guess or reuse. A stateless server authenticates and authorizes every request from scratch, so a revoked token stops working at the next call.
+- **Ready for several workers.** Once the server runs several workers (beta), in-memory sessions would need session affinity or a shared bus. Any worker can serve a stateless call.
+- **Simpler daemon.** Each call is one POST through the existing HTTPS client (certificate checks, no redirects, capped sizes), with no session life cycle to manage.
+
+The cost is one authentication and a few database reads per call. That is small at the volumes allowed (60 calls a minute per daemon).
+
+**When to switch to the stateful mode**: when a tool must run long or report progress, or when the server must ask the agent something during a call (MCP sampling or elicitation). The change stays local: the SDK serves both modes, and the daemon would keep one session per agent session. The authentication, rights and audit rules stay the same.
+
 ## Consequences
 
 - The server depends on the MCP SDK, which the daemon already uses.
 - A tool only works while its agent holds an active task. Event-driven directors and managers, woken without a task (#31), will need another way to bind a call to an agent. This ADR will be revised then.
-- Tools that run long or stream progress would need the stateful mode. None is planned in the alpha.
+- Tools that run long or stream progress would need the stateful mode (see above). None is planned in the alpha.

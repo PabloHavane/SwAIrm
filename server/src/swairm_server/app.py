@@ -12,6 +12,7 @@ from starlette.routing import Route
 from swairm_server import agent_tools, bundles, daemon_link, daemons, projects
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
+from swairm_server.task_lifecycle import OfferBook
 from swairm_shared.protocol import MCP_PATH
 
 
@@ -64,6 +65,7 @@ def create_app(
     app.state.limiters = limiters
     app.include_router(build_router(auth_settings, limiters))
     app.state.live_connections = daemons.LiveConnections()
+    app.state.offer_book = OfferBook()
     app.include_router(daemons.build_router())
     app.include_router(daemon_link.build_router())
     app.include_router(bundles.build_router(store, limiters))

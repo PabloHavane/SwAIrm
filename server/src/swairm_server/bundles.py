@@ -34,6 +34,7 @@ from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
 from swairm_server.db.models import Agent, ProjectAgent, Task
 from swairm_server.ratelimit import SlidingWindowLimiter
+from swairm_server.task_lifecycle import Actor, submitted, transition
 from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BUNDLE_BYTES
 
 BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
@@ -99,6 +100,16 @@ def _assignment(db: Session, token: str, task_id: uuid.UUID) -> Assignment | Non
     if row is None:
         return None
     return Assignment(daemon.id, task_id, row[0], row[1], row[2])
+
+
+def _submitted(db: Session, assignment: Assignment) -> None:
+    """The final work moves the task to review; accepted first if the daemon's
+    acceptance has not arrived yet."""
+    task = db.get_one(Task, assignment.task_id, with_for_update=True)
+    actor = Actor("agent", assignment.agent_id, assignment.agent_name)
+    if task.status == "assigned":
+        transition(db, task, "in_progress", actor, "accepted")
+    submitted(db, task, actor)
 
 
 class UploadSlots:
@@ -242,6 +253,8 @@ def _keep(
         if _assignment(db, token, assignment.task_id) != assignment:
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)
+        if final:
+            _submitted(db, assignment)
         record_event(
             db,
             actor_type="agent",

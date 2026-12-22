@@ -27,6 +27,8 @@ EVERYONE: Final = frozenset({"owner", "maintainer", "developer", "observer"})
 # Which human roles may perform each action on a project. Anything else is refused.
 RIGHTS: Final[dict[str, frozenset[str]]] = {
     "project.read": EVERYONE,
+    # An agent works on tasks only if its operator's role allows it (docs/task-lifecycle.md).
+    "task.work": frozenset({"owner", "maintainer", "developer"}),
     "members.read": EVERYONE,
     "members.invite": frozenset({"owner", "maintainer"}),
     "members.invite_owner": frozenset({"owner"}),

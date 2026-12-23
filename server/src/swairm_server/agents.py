@@ -22,9 +22,9 @@ from sqlalchemy.orm import Session
 
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed
-from swairm_server.db.models import Agent, Daemon, Project, ProjectAgent, Task
-from swairm_server.projects import Permission, ProjectAccess, recheck
-from swairm_server.task_lifecycle import HELD
+from swairm_server.db.models import Agent, Daemon, Membership, Project, ProjectAgent, Task
+from swairm_server.projects import Permission, ProjectAccess, allowed, lock_access
+from swairm_server.task_lifecycle import HELD, WORK_RIGHT
 from swairm_shared.protocol import AGENT_NAME_PATTERN
 
 AgentRole = Literal["director", "manager", "worker"]
@@ -116,16 +116,6 @@ def _conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=409, detail=detail)
 
 
-def _lock(db: Session, access: ProjectAccess) -> Project:
-    """Serialize chart changes, then read the project and the caller's role again: they
-    may have changed since the route's check."""
-    lock_chain(db)
-    current = recheck(db, access)
-    if current is None:
-        raise HTTPException(status_code=403, detail="Your role does not allow this.")
-    return current
-
-
 def _find(db: Session, project_id: uuid.UUID, member_id: uuid.UUID) -> tuple[ProjectAgent, Agent]:
     row = db.execute(
         select(ProjectAgent, Agent)
@@ -136,6 +126,15 @@ def _find(db: Session, project_id: uuid.UUID, member_id: uuid.UUID) -> tuple[Pro
     if row is None:
         raise HTTPException(status_code=404, detail="No such agent in this project.")
     return row[0], row[1]
+
+
+def _may_work(db: Session, project_id: uuid.UUID, operator_id: uuid.UUID) -> bool:
+    role = db.scalar(
+        select(Membership.role).where(
+            Membership.project_id == project_id, Membership.operator_id == operator_id
+        )
+    )
+    return allowed(role, WORK_RIGHT)
 
 
 def check_place(
@@ -176,23 +175,23 @@ def _check_role_change(
     to: str,
 ) -> None:
     """The rules of a change of role; raises 403 or 409."""
-    if "director" in (member.agent_role, to):
-        # The director is the lead owner's agent, and theirs to designate (governance).
-        if access.operator_id != project.lead_owner_id:
-            raise HTTPException(status_code=403, detail="Only the lead owner may do this.")
-        if to == "director":
-            if agent.operator_id != project.lead_owner_id:
-                raise _conflict("The director must be one of the lead owner's agents.")
-            if project.interim_id == member.id:
-                raise _conflict("This agent is the interim director: designate another first.")
-            if db.scalar(
-                select(ProjectAgent.id).where(
-                    ProjectAgent.project_id == project.id, ProjectAgent.agent_role == "director"
-                )
-            ):
-                raise _conflict("The project already has a director.")
-    if to == "manager" and member.manager_consent_at is None:
-        raise _conflict("The agent's operator has not consented to its being a manager.")
+    if to == "director":
+        if agent.operator_id != project.lead_owner_id:
+            raise _conflict("The director must be one of the lead owner's agents.")
+        if project.interim_id == member.id:
+            raise _conflict("This agent is the interim director: designate another first.")
+        if db.scalar(
+            select(ProjectAgent.id).where(
+                ProjectAgent.project_id == project.id, ProjectAgent.agent_role == "director"
+            )
+        ):
+            raise _conflict("The project already has a director.")
+    if to == "manager":
+        if member.manager_consent_at is None:
+            raise _conflict("The agent's operator has not consented to its being a manager.")
+        # Consent outlives a demotion: the operator's role is what counts now.
+        if not _may_work(db, project.id, agent.operator_id):
+            raise _conflict("The agent's operator may not work on this project's tasks.")
     if to == "worker":
         if db.scalar(select(exists().where(ProjectAgent.reports_to_id == member.id))):
             raise _conflict("Other agents report to this one: move them first.")
@@ -271,7 +270,8 @@ def build_router() -> APIRouter:
     @router.post("/api/projects/{project_id}/agents", status_code=201)
     def attach(body: Attachment, access: CanAttach, db: Db) -> ProjectAgentInfo:
         """Attach one of the caller's own agents, as a worker without a superior."""
-        project = _lock(db, access)
+        access = lock_access(db, access)
+        project = access.project
         agent = db.scalar(
             select(Agent)
             .join(Daemon, Daemon.id == Agent.daemon_id)
@@ -307,11 +307,14 @@ def build_router() -> APIRouter:
         member_id: uuid.UUID, body: Consent, access: CanConsent, db: Db
     ) -> ProjectAgentInfo:
         """The agent's operator agrees, or no longer agrees, that it may be a manager."""
-        project = _lock(db, access)
+        access = lock_access(db, access)
+        project = access.project
         member, agent = _find(db, project.id, member_id)
         if agent.operator_id != access.operator_id:
             # Personal: nobody can give it in the operator's place (docs/governance.md).
             raise HTTPException(status_code=403, detail="Only the agent's operator may do this.")
+        if body.manager and not allowed(access.role, WORK_RIGHT):
+            raise HTTPException(status_code=403, detail="Your role does not allow this.")
         if not body.manager and member.agent_role == "manager":
             raise _conflict("This agent is a manager: have it placed as a worker first.")
         if body.manager != (member.manager_consent_at is not None):
@@ -323,8 +326,15 @@ def build_router() -> APIRouter:
     @router.put("/api/projects/{project_id}/agents/{member_id}")
     def place(member_id: uuid.UUID, body: Placement, access: CanPlace, db: Db) -> ProjectAgentInfo:
         """Set an agent's role and superior in the organization chart."""
-        project = _lock(db, access)
+        access = lock_access(db, access)
+        project = access.project
         member, agent = _find(db, project.id, member_id)
+        if (
+            "director" in (member.agent_role, body.agent_role)
+            and access.operator_id != project.lead_owner_id
+        ):
+            # The lead owner's agent, and theirs alone to designate or change (governance).
+            raise HTTPException(status_code=403, detail="Only the lead owner may do this.")
         if body.agent_role != member.agent_role:
             _check_role_change(db, access, project, member, agent, body.agent_role)
         if body.agent_role == "director" and body.reports_to_id is not None:

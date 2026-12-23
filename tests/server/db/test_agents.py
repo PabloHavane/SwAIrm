@@ -165,7 +165,10 @@ def test_only_the_lead_owner_designates_the_director_among_their_agents(
     assert world.place("mia", adas, "director") == 403
     assert world.place("ada", mias, "director") == 409
     assert world.place("ada", adas, "director") == 200
-    # Nobody else removes it, and there is only one.
+    # Nobody else removes it or changes anything about it, and there is only one.
+    url = f"/api/projects/{world.project}/agents/{adas}"
+    body = {"agent_role": "director", "reports_to_id": None, "domain": "sales"}
+    assert world.api.call(world.users["mia"], "PUT", url, body).status_code == 403
     assert world.place("mia", adas, "worker") == 403
     assert world.place("ada", world.attach("ada", "ada-2"), "director") == 409
     assert _row(engine, adas).agent_role == "director"
@@ -269,3 +272,17 @@ def test_the_callers_role_is_checked_again_under_the_lock(world: World, engine: 
     waiting.join(10)
     assert codes == [403]
     assert _row(engine, worker).reports_to_id is None
+
+
+def test_consent_does_not_outlive_the_operators_right_to_work(world: World, engine: Engine) -> None:
+    director = world.director()
+    member = world.attach("dan", "dan-1")
+    assert world.consent("dan", member) == 200
+    url = f"/api/projects/{world.project}/members/{world.users['dan'].id}"
+    demoted = world.api.call(world.users["ada"], "PATCH", url, {"role": "observer"})
+    assert demoted.status_code == 200
+    assert world.place("ada", member, "manager", director) == 409
+    # An observer takes consent back, but does not give it.
+    assert world.consent("dan", member, given=False) == 200
+    assert world.consent("dan", member) == 403
+    assert _row(engine, member).manager_consent_at is None

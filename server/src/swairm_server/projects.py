@@ -7,7 +7,7 @@ Agents never reach these routes: they need an operator's session.
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Annotated, Final, Literal
 
@@ -30,10 +30,11 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     # An agent works on tasks only if its operator's role allows it (docs/task-lifecycle.md).
     "task.work": frozenset({"owner", "maintainer", "developer"}),
     # Agents and the organization chart (docs/agents.md). Consent is further restricted
-    # to the agent's operator, and the director to the lead owner, in the routes.
+    # to the agent's operator, and the director to the lead owner, in the routes. Every
+    # member may take their consent back; giving it needs ``task.work``.
     "agents.read": EVERYONE,
     "agents.attach": frozenset({"owner", "maintainer", "developer"}),
-    "agents.consent": frozenset({"owner", "maintainer", "developer"}),
+    "agents.consent": EVERYONE,
     "agents.place": frozenset({"owner", "maintainer"}),
     "members.read": EVERYONE,
     "members.invite": frozenset({"owner", "maintainer"}),
@@ -91,18 +92,21 @@ class Permission:
         return ProjectAccess(project, role, current.operator_id, current.operator_name, self.action)
 
 
-def recheck(db: Session, access: ProjectAccess) -> Project | None:
-    """The project, read again, if the caller's role still allows the route's action.
+def lock_access(db: Session, access: ProjectAccess) -> ProjectAccess:
+    """Take the audit chain's lock, then check the caller's right again.
 
-    For routes that wait for a lock after ``Permission``'s check: the caller may have
-    been demoted or removed, and the project changed, in the meantime."""
+    For every change to a project's people and agents. The lock serializes them, and the
+    caller may have been demoted or removed, or the project changed, while waiting."""
+    lock_chain(db)
     row = db.execute(
         select(Project, Membership.role)
         .join(Membership, Membership.project_id == Project.id)
         .where(Project.id == access.project.id, Membership.operator_id == access.operator_id)
         .execution_options(populate_existing=True)
     ).first()
-    return row[0] if row is not None and allowed(row[1], access.action) else None
+    if row is None or not allowed(row[1], access.action):
+        raise HTTPException(status_code=403, detail="Your role does not allow this.")
+    return replace(access, project=row[0], role=row[1])
 
 
 # One annotated type per action: a route parameter of this type enforces the action.
@@ -299,6 +303,7 @@ def build_router() -> APIRouter:
         db: Db,
     ) -> MemberInfo:
         """Add an existing operator. Only owners may add owners."""
+        access = lock_access(db, access)
         if body.role == "owner" and not allowed(access.role, "members.invite_owner"):
             raise HTTPException(status_code=403, detail="Only an owner may add an owner.")
         operator = db.scalar(
@@ -333,7 +338,7 @@ def build_router() -> APIRouter:
         db: Db,
     ) -> MemberInfo:
         """The lead owner always stays an owner; the interim's operator stays eligible."""
-        lock_chain(db)  # before the rows, as every change to the project's people and agents
+        access = lock_access(db, access)
         if operator_id == access.project.lead_owner_id and body.role != "owner":
             raise HTTPException(status_code=409, detail="The lead owner stays an owner.")
         member = _member(db, access.project.id, operator_id)
@@ -367,7 +372,7 @@ def build_router() -> APIRouter:
         db: Db,
     ) -> None:
         """Remove a member, never the lead owner, nor one whose agent is in the project."""
-        lock_chain(db)
+        access = lock_access(db, access)
         if operator_id == access.project.lead_owner_id:
             raise HTTPException(status_code=409, detail="The lead owner cannot be removed.")
         member = _member(db, access.project.id, operator_id)
@@ -394,7 +399,7 @@ def build_router() -> APIRouter:
         db: Db,
     ) -> ProjectInfo:
         """The lead owner designates the interim director: an Owner's or Maintainer's agent."""
-        lock_chain(db)
+        access = lock_access(db, access)
         project = access.project
         if access.operator_id != project.lead_owner_id:
             raise HTTPException(status_code=403, detail="Only the lead owner may do this.")

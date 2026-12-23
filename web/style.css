@@ -132,3 +132,17 @@ dialog form[method="dialog"] { float: right; }
 dl { display: flex; flex-wrap: wrap; gap: .25rem 0; margin: .75rem 0; font-size: .9rem; }
 dt { flex: 0 0 8rem; color: var(--soft); }
 dd { flex: 1 0 calc(100% - 8rem); max-width: calc(100% - 8rem); overflow-wrap: anywhere; }
+
+/* Approvals: what the server knows and what agents wrote stay apart. */
+.stack { display: flex; flex-direction: column; gap: .75rem; }
+.stack > * { min-width: 0; }
+.agent { border-style: dashed; }
+.rules { display: flex; flex-direction: column; gap: .3rem; margin-bottom: 1rem; }
+.warn { color: var(--warn); }
+.buttons { display: flex; gap: .6rem; }
+.plan { display: flex; flex-direction: column; gap: .5rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; vertical-align: top; padding: .4rem .6rem .4rem 0; border-bottom: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 600; }
+details pre.untrusted { max-height: 65vh; }

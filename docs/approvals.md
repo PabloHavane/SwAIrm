@@ -93,7 +93,7 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 - `placements` repeats the changes shown by a reorganization (409 if an agent's place changed since).
 - A decision is final. A second one answers 409.
 - An emergency stop cancels the requests of the stopped agent ([Withdrawal](direction.md#withdrawal)): nothing they describe happens, and the work it had accepted goes back to `in_review`.
-- In answers, `you_may_not_approve` says why the caller is not the one to approve now, or is `null`. Approving may still answer 409 for a reason that concerns the request itself, such as a missing consent. `takeover_at` says when a maintainer may decide on a plan.
+- In answers, `you_may_not_approve` says why the caller is not the one to approve now, or is `null`. Approving may still answer 409 for a reason that concerns the request itself, such as a missing consent. `takeover_at` says when a maintainer may decide on a plan. For sensitive work, `approving_merges` says whether the server merges it once approved: not when it matches `S1`, nor without a connected repository.
 - For a pending reorganization, `placements` gives each change with the agent's name and operator, its `current` place and its `new` one: role, superior with its id and operator, and domain, as the server knows them. Trust it, not the names in the justification. A change without a domain clears the current one. It is `null` once the request is settled: the audit log says what was done.
 - `written_by_an_agent` holds the justification and the exact `payload` that an approval executes. It is untrusted text: read it before approving, and a user interface must show it as text only.
 
@@ -103,6 +103,6 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 
 ## Limits
 
-- The approver [downloads the diff](forge.md#reading-the-work) of the commit to decide on. The page that shows it comes with #34. Without a connected repository, the server has not read the work: the commit is the one the daemon announced.
-- Nobody is notified of a request yet: read the list. The approval queue page comes with #34.
+- The approver [downloads the diff](forge.md#reading-the-work) of the commit to decide on. The [approvals page](dashboard.md#approvals) shows it. Without a connected repository, the server has not read the work: the commit is the one the daemon announced.
+- Nobody is notified of a request yet: look at the [approvals page](dashboard.md#approvals).
 - A plan's tasks all belong to the director. Marking some of them sensitive in advance is not possible yet.

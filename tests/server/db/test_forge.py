@@ -35,6 +35,7 @@ from swairm_server.db.models import (
     Task,
     WakeRequest,
 )
+from swairm_server.deliveries import merges
 from swairm_server.direction import daemon_commanded
 from swairm_server.forge import Checks, ForgeError, Merge
 from swairm_server.repository import Identity, Remote
@@ -282,6 +283,9 @@ def test_sensitive_work_is_merged_once_a_human_approved_it(scene: Scene) -> None
     assert scene.accept(task_id)["status"] == "awaiting_approval"
     with Session(scene.engine) as db:
         approval = db.scalars(select(Approval)).one()
+        # What the human reads before they decide.
+        assert merges(db, approval.project_id, ["S2"]) is True
+        assert merges(db, approval.project_id, ["S1", "S2"]) is False
     assert (approval.commit_sha, approval.matched_rules) == (commit, ["S2"])
     assert (approval.analysis or {})["matches"] == {"S2": ["uv.lock"]}
     scene.tick(timedelta(minutes=5))

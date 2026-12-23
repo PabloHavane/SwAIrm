@@ -19,7 +19,8 @@ import anyio.to_thread
 from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, load_only, sessionmaker
 
 from swairm_server.auth import SESSION_COOKIE, Db, Limiters, client_key, peek_session
@@ -42,6 +43,7 @@ CLOSED: Final = ("done", "cancelled")
 
 # Provisional technical limits.
 LOOK_SECONDS: Final = 2.0
+LOOK_TIMEOUT_MS: Final = 3000
 SEND_TIMEOUT_SECONDS: Final = 10
 MAX_VIEWS_PER_OPERATOR: Final = 10
 MAX_VIEWS: Final = 100
@@ -50,6 +52,7 @@ MAX_OPEN_SHOWN: Final = 500
 MAX_CLOSED_SHOWN: Final = 50
 MAX_AGENTS_SHOWN: Final = 500
 MAX_LOGBOOK_SHOWN: Final = 30
+MAX_APPROVALS_SHOWN: Final = 50
 
 # Looks at the same time, so that open pages never take all the threads and connections.
 MAX_LOOKS: Final = 4
@@ -63,6 +66,12 @@ TASK_COLUMNS: Final = (
     Task.failure_count,
     Task.requires_human_approval,
     Task.updated_at,
+)
+
+APPROVAL_COLUMNS: Final = (
+    Approval.kind,
+    Approval.requested_by_name,
+    Approval.requested_at,
 )
 
 # WebSocket close codes: the page signs in again, or tries again later.
@@ -108,6 +117,14 @@ def view(db: Session, project: Project, role: str) -> dict[str, Any]:
         .order_by(Message.id.desc())
         .limit(MAX_LOGBOOK_SHOWN)
     )
+    pending = db.execute(
+        select(Approval, Task.title)
+        .options(load_only(*APPROVAL_COLUMNS))
+        .outerjoin(Task, Task.id == Approval.task_id)
+        .where(Approval.project_id == project.id, Approval.decision == "pending")
+        .order_by(Approval.requested_at, Approval.id)
+        .limit(MAX_APPROVALS_SHOWN)
+    ).all()
     waiting = select(func.count()).where(
         Approval.project_id == project.id, Approval.decision == "pending"
     )
@@ -126,6 +143,21 @@ def view(db: Session, project: Project, role: str) -> dict[str, Any]:
         },
         "role": role,
         "waiting_approvals": db.scalar(waiting) or 0,
+        "approvals": [
+            {
+                "id": str(approval.id),
+                "kind": approval.kind,
+                "requested_by_name": approval.requested_by_name,
+                "requested_at": approval.requested_at.isoformat(),
+                "takeover_at": (
+                    (approval.requested_at + project.approval_timeout).isoformat()
+                    if approval.kind == "plan"
+                    else None
+                ),
+                "task_title": title,
+            }
+            for approval, title in pending
+        ],
         "held_tasks": db.scalar(held) or 0,
         "task_counts": {status: count for status, count in counts},
         "agents": [
@@ -236,6 +268,8 @@ def _operator(factory: sessionmaker[Session], token: str | None) -> uuid.UUID | 
 def _look(factory: sessionmaker[Session], token: str | None, project_id: uuid.UUID) -> str:
     """The view as JSON, if the session and the membership still hold."""
     with factory() as db:
+        # A look that waits holds up everyone's: give up, the page tries again.
+        db.execute(text(f"SET LOCAL statement_timeout = {LOOK_TIMEOUT_MS}"))
         session = peek_session(db, token)
         if session is None:
             raise _Gone(CLOSE_SIGNED_OUT)
@@ -275,7 +309,7 @@ async def _serve(
             await _watch(websocket, project_id, token, looks)
         except _Gone as gone:
             code = gone.code
-        except TimeoutError, WebSocketDisconnect, RuntimeError:
+        except TimeoutError, OperationalError, WebSocketDisconnect, RuntimeError:
             code = 1011
         tasks.cancel_scope.cancel()
 

@@ -1,6 +1,8 @@
 """The web interface's files and their protection (issue #33)."""
 
 import re
+import sys
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -8,10 +10,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from swairm_server import pages
+from swairm_server.analysis import MAX_SHOWN
 from swairm_server.app import create_app
 from swairm_server.dashboard import MAX_VIEWS, MAX_VIEWS_PER_OPERATOR, Views, same_origin
+from swairm_server.db import values
 
 WEB = Path(__file__).parents[2] / "web"
+# Tab and line feed, then the format characters that fonts draw: Arabic, Syriac and Kaithi
+# number signs, and Egyptian joiners.
+SHOWN = {0x09, 0x0A, *range(0x600, 0x606), 0x6DD, 0x70F, 0x890, 0x891, 0x8E2, 0x110BD, 0x110CD}
+SHOWN |= {*range(0x13430, 0x13440)}
 SOURCES = sorted(path for path in WEB.rglob("*") if path.is_file())
 
 
@@ -75,6 +83,36 @@ def test_no_script_can_turn_text_into_html(source: Path) -> None:
         "sessionStorage",
     ):
         assert sink not in text, sink
+
+
+def test_the_approvals_page_explains_every_rule_and_kind() -> None:
+    text = (WEB / "js" / "approvals.js").read_text(encoding="utf-8")
+    tables = {
+        name: tuple(re.findall(r"^  (\w+): ", body, re.MULTILINE))
+        for name, body in re.findall(
+            r"^const (\w+) = \{\n(.*?)^\};", text, re.MULTILINE | re.DOTALL
+        )
+    }
+    assert tables["RULES"] == values.SENSITIVE_RULES
+    assert sorted(tables["KINDS"]) == sorted(tables["EFFECTS"]) == sorted(values.APPROVAL_KINDS)
+
+
+def test_the_approvals_page_says_when_paths_may_be_missing() -> None:
+    text = (WEB / "js" / "approvals.js").read_text(encoding="utf-8")
+    assert f"const MAX_PATHS = {MAX_SHOWN};" in text
+
+
+def test_characters_that_show_nothing_are_spelled_out() -> None:
+    text = (WEB / "js" / "dom.js").read_text(encoding="utf-8")
+    [source] = re.findall(r"^const HIDDEN = /(.+)/gu;$", text, re.MULTILINE)
+    hidden = re.compile(re.sub(r"\\u\{(\w+)\}", lambda m: f"\\U{m[1]:0>8}", source))
+    for code in range(sys.maxunicode + 1):
+        # Cc: controls, Cf: format characters, Zl and Zp: line and paragraph separators.
+        if unicodedata.category(chr(code)) in {"Cc", "Cf", "Zl", "Zp"} and code not in SHOWN:
+            assert hidden.fullmatch(chr(code)), f"U+{code:04X}"
+    for blank in "\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\ufe0f\uffa0\U000e0100":
+        assert hidden.fullmatch(blank), f"U+{ord(blank):04X}"
+    assert not hidden.search("Fix the form\tété 中文 🙂\n")
 
 
 def test_the_page_holds_nothing_inline_and_nothing_from_elsewhere() -> None:

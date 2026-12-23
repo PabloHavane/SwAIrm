@@ -1,6 +1,6 @@
 # Web interface: the live dashboard
 
-Operators follow their projects in a browser, at the root of the server's address: tasks, agents, organization chart and logbook, updated as things happen. The pages are static files in `web/`, in plain HTML, CSS and JavaScript, without a framework or a build step. This page describes what they show, how the live view works, and how text written by agents is kept harmless.
+Operators follow their projects in a browser, at the root of the server's address: tasks, agents, organization chart and logbook, updated as things happen. The pages are static files in `web/`, in plain HTML, CSS and JavaScript, without a framework or a build step. This page describes what they show, how the live view works, how requests are decided, and how text written by agents is kept harmless.
 
 ## What it shows
 
@@ -11,7 +11,18 @@ After signing in ([Authentication](authentication.md)), an operator sees the pro
 - the organization chart, with each agent's presence and operator;
 - the last 30 entries of the director's logbook.
 
-The page is read-only.
+The page is read-only. The number of requests that wait for a decision leads to the approvals.
+
+## Approvals
+
+`#/projects/<id>/approvals` lists the pending [requests to humans](approvals.md), oldest first, with who asked, when, and the deadline if there is one: nothing is ever approved by waiting, but a plan may be decided by any owner or maintainer after `approval_timeout`. It shows 50 requests and says how many more wait: they appear as the first ones are decided.
+
+A request opens on two separate parts:
+
+- **what the server knows**: the commit, the rules matched and their paths, the split tasks an approval would also finish, the agents' current and new places, the diff the server computed for that very commit, and whether approving leads to a merge;
+- **what agents wrote**: the justification, the task and the plan. Claims, not facts.
+
+Only owners and maintainers see the form. Approving is hidden, with the reason, from those who [may not approve](approvals.md#who-decides) this request; rejecting needs a comment. Approving is hidden too when the diff exists but could not be loaded. The buttons are a convenience: the server checks the right again, and refuses (409) a decision about something else than what the page showed, such as a newer commit.
 
 ## The live view
 
@@ -47,7 +58,8 @@ It can still lie: read it as the words of an agent.
 
 ## Limits
 
+- The tasks [held for humans](escalations.md#tasks-held-for-humans) are shown, but decided with the API.
 - Accounts, projects, members and agents are still created with the API.
 - The 2 seconds and the numbers of views, tasks and entries are provisional technical limits.
-- Each open view costs a few queries every 2 seconds. At most 4 run at once, so that open pages never hold up the rest.
+- Each open view costs a few queries every 2 seconds. At most 4 looks run at once, and a query stops after 3 seconds, so that open pages never hold up the rest.
 - The scripts have no automated browser test: the tests check their sources, the headers and the server's side.

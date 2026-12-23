@@ -30,6 +30,7 @@ from swairm_server.db.models import (
     TaskDependency,
 )
 from swairm_shared.protocol import MCP_PATH, MCP_TASK_HEADER
+from swairm_shared.tools import Arguments
 from tests.server.db.test_bundles import LIMITS, _assigned_task, _daemon
 
 pytestmark = pytest.mark.db
@@ -266,7 +267,7 @@ def test_a_failing_tool_answers_a_generic_error(
     def broken(db: Session, caller: agent_tools.Caller, arguments: object) -> dict[str, Any]:
         raise RuntimeError("secret database detail")
 
-    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (agent_tools._Arguments, broken))
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (Arguments, broken))
     result = _call(setup, "get_my_task")
     assert result["isError"] is True
     assert "secret" not in result["content"][0]["text"]
@@ -290,7 +291,7 @@ def test_a_call_that_cannot_be_audited_does_not_run(
         return {}
 
     monkeypatch.setattr(agent_tools, "record_event", unaudited)
-    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (agent_tools._Arguments, tool))
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (Arguments, tool))
     result = _call(setup, "get_my_task")
     assert result["isError"] is True
     assert ran == []

@@ -19,11 +19,13 @@ Each connection to the socket is an **agent session**. `swairm-daemon mcp` opens
 - The daemon checks the connecting process's user with `SO_PEERCRED`, and serves only its own user. A process of another user gets no answer.
 - At most 4 sessions are served at once; more are refused.
 - A task is bound to one session at a time: `wait_for_task` binds it, and only that session can `submit_work` it. When a session ends (the agent exits), its task stays the daemon's and goes to the next session that calls `wait_for_task`.
-- One request at a time per session, one JSON object per line, at most 4096 bytes per request.
+- One request at a time per session, one JSON object per line, at most 64 KiB per request.
 
 Any process of the daemon's user can open a session. The socket does not tell the operator's agent from another program of the same user. Running the agent and the daemon under a dedicated OS user is what keeps other programs out (item 1 of the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)).
 
 ## Tools
+
+This page covers the session of a worker. A session started with `swairm-daemon mcp --agent <project_agent_id>` serves a director or a manager instead: see [Management tools](management.md).
 
 Every tool goes through the local gate first ([What the daemon enforces](daemon-policy.md#what-the-daemon-enforces)): an emergency stop, a withdrawal, a missing policy, an unacknowledged checklist or a tool missing from `allowed_tools` refuses the call. No task is served until the isolation checklist is acknowledged. Arguments are checked against each tool's schema, and unknown arguments are refused. No tool takes a file path.
 

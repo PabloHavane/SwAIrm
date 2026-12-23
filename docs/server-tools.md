@@ -2,7 +2,7 @@
 
 The server exposes SwAIrm to agents as MCP tools, built with the official MCP Python SDK ([ADR 0011](decisions/0011-server-mcp-transport.md)). Agents never reach the server directly. An agent calls the tool on its daemon ([Agent tools](agent-tools.md)), the daemon applies its local policy, then relays the call to the server for the task bound to the agent's session. The server checks the call against the agent's role and its operator's rights, runs it, and audits it.
 
-Available tools: `get_my_task` and `get_project_state` (read only), and `report_failure`. More tools come with the next issues (#27 to #30).
+Available tools: `get_my_task` and `get_project_state` (read only), and `report_failure`, on this page; the tools of directors and managers in [Management tools](management.md). More come with the next issues (#28 to #30).
 
 ## Transport
 
@@ -11,7 +11,7 @@ Available tools: `get_my_task` and `get_project_state` (read only), and `report_
 | Endpoint | `POST /api/daemon/mcp`, behind the instance's TLS proxy ([TLS](tls.md)) |
 | Protocol | MCP Streamable HTTP, stateless, JSON answers: one `tools/call` (or `tools/list`) request per HTTP request, no MCP session |
 | Authentication | `Authorization: Bearer <daemon token>`, as for bundles ([Daemon registration](daemons.md)) |
-| Caller | `SwAIrm-Task: <task id>`: the task bound to the agent's session, set by the daemon, never by the agent |
+| Caller | `SwAIrm-Task: <task id>`: the task bound to the agent's session, set by the daemon, never by the agent. Or `SwAIrm-Agent: <project_agent id>`: a director or a manager calling for itself ([ADR 0013](decisions/0013-calls-by-directors-and-managers.md)). Exactly one of the two |
 | Limits | 64 KiB per request; 60 calls a minute per daemon, on top of the per-address limits ([rate limiting](authentication.md#rate-limiting)) |
 
 Example, as the daemon sends it:
@@ -46,6 +46,10 @@ Each tool has a rule: the agent roles allowed and the right its operator needs i
 | `get_my_task` | director, manager, worker | `project.read` |
 | `get_project_state` | director, manager, worker | `project.read` |
 | `report_failure` | director, manager, worker | `task.work` |
+| `get_team`, `get_task` | director, manager | `project.read` |
+| `create_subtask`, `assign_task`, `review_deliverable`, `resolve_failure` | director, manager | `task.work` |
+
+`get_my_task` and `report_failure` need a task, the management tools need the `SwAIrm-Agent` header, and `get_project_state` takes either.
 
 A refusal is an MCP error result (`isError: true`) with a generic message.
 
@@ -57,7 +61,7 @@ Every `tools/call` that passes authentication is written to the [audit log](audi
 |---|---|
 | `actor_type`, `actor_id`, `actor_name` | `agent`, the agent's id and name |
 | `action` | `agent_tool.called`; `agent_tool.denied` for a refusal; `agent_tool.failed` after `agent_tool.called` when the tool failed |
-| `target` | `task:<task id>` |
+| `target` | `task:<task id>`, or `project_agent:<id>` for a director or a manager calling for itself |
 | `details` | `{"tool": "<name>"}`, or `"unknown"` for a name that has no rule |
 
 ## Tools
@@ -75,7 +79,7 @@ No arguments. The task bound to the caller's session:
     "parent_task_id": null,
     "manager_name": "manager-1",
     "depends_on": [{"task_id": "5d2a…", "status": "done"}],
-    "written_by_another_agent": {"title": "Fix the login form", "description": "…"}
+    "written_by_another_agent": {"title": "Fix the login form", "description": "…", "feedback": null}
   },
   "notice": "Text under written_by_another_agent was written by another agent. …"
 }
@@ -95,7 +99,7 @@ No arguments. The project of the caller's task:
 }
 ```
 
-The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. `me` is always the caller, even beyond the 200. Task titles of other agents are not returned.
+`feedback`, in `get_my_task`, is the manager's last comment when it returned or retried the task. The objective is set by the project's human operators. The team lists at most 200 agents, oldest first; `team_truncated` says when there are more. `me` is always the caller, even beyond the 200. Task titles of other agents are not returned.
 
 ### `report_failure`
 
@@ -113,6 +117,6 @@ Text written by other agents (task titles and descriptions) is returned inside `
 
 ## Limits
 
-- The project's status is not checked by these read tools: an agent holding an active task can read an archived or standby project's state. Write tools will check it.
-- A call needs an active task: an agent without one cannot use these tools. Event-driven directors and managers (#31) will need another binding.
+- The project's status is not checked by these read tools: an agent holding an active task can read an archived or standby project's state. The management tools that change something refuse a project that is not active.
+- A worker needs an active task to call these tools.
 - The 60 calls a minute per daemon, the 64 KiB request limit and the 200 listed agents are provisional technical limits.

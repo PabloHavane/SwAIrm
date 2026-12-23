@@ -29,10 +29,16 @@ class FakeTransfer:
     tool_answer: tuple[str, bool] | Exception = ('{"task": {}}', False)
     tool_calls: list[tuple[uuid.UUID, str]] = field(default_factory=list)
     tool_arguments: list[dict[str, object]] = field(default_factory=list)
+    for_agent: list[bool] = field(default_factory=list)
 
     def call_tool(
-        self, task_id: uuid.UUID, tool: str, arguments: dict[str, object] | None = None
+        self,
+        task_id: uuid.UUID,
+        tool: str,
+        arguments: dict[str, object] | None = None,
+        for_agent: bool = False,
     ) -> tuple[str, bool]:
+        self.for_agent.append(for_agent)
         self.tool_calls.append((task_id, tool))
         self.tool_arguments.append(arguments or {})
         if isinstance(self.tool_answer, Exception):

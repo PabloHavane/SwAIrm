@@ -14,3 +14,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0010 — Operator authentication](0010-operator-authentication.md)
 - [0011 — Server MCP transport: stateless Streamable HTTP, relayed by the daemon](0011-server-mcp-transport.md)
 - [0012 — Tasks are pushed to workers, not claimed](0012-tasks-pushed-to-workers.md)
+- [0013 — Directors and managers call the server for themselves, not for a task](0013-calls-by-directors-and-managers.md)

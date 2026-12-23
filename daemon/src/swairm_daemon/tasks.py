@@ -161,6 +161,12 @@ class Tasks:
             after()
         return text, is_error
 
+    def call_management_tool(
+        self, agent_id: uuid.UUID, tool: str, arguments: dict[str, object]
+    ) -> tuple[str, bool]:
+        """Relay a call made by a director or a manager for itself (ADR 0013)."""
+        return self.transfer.call_tool(agent_id, tool, arguments, for_agent=True)
+
     def close_failed(self, task_id: uuid.UUID, work_sent: bool) -> None:
         """The server took the agent's failure report: the task is no longer ours.
 

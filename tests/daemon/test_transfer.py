@@ -13,7 +13,12 @@ import pytest
 
 from swairm_daemon import transfer as transfer_module
 from swairm_daemon.transfer import Transfer, TransferError, TransferRefused, server_of
-from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MCP_PATH, MCP_TASK_HEADER
+from swairm_shared.protocol import (
+    BUNDLE_MEDIA_TYPE,
+    MCP_AGENT_HEADER,
+    MCP_PATH,
+    MCP_TASK_HEADER,
+)
 
 TOKEN = "swd_secret"  # noqa: S105 (not a real token)
 BUNDLE = b"# v2 git bundle\nbody"
@@ -161,6 +166,18 @@ def test_a_server_tool_call_is_one_mcp_request(server: tuple[Scripted, Transfer]
     assert headers[MCP_TASK_HEADER] == str(task_id)
     assert headers["Authorization"] == f"Bearer {TOKEN}"
     assert json.loads(body)["params"] == {"name": "get_my_task", "arguments": {}}
+    assert MCP_AGENT_HEADER not in headers
+
+
+def test_a_managers_call_names_the_agent_and_no_task(server: tuple[Scripted, Transfer]) -> None:
+    script, transfer = server
+    answer = {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "{}"}]}}
+    script.body = json.dumps(answer).encode()
+    agent_id = uuid.uuid4()
+    transfer.call_tool(agent_id, "get_team", for_agent=True)
+    ((_, _, headers, _),) = script.requests
+    assert headers[MCP_AGENT_HEADER] == str(agent_id)
+    assert MCP_TASK_HEADER not in headers
 
 
 @pytest.mark.parametrize(

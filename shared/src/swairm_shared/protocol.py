@@ -42,6 +42,8 @@ BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
 # HTTP POST, with a JSON answer. The daemon names the task its agent is working on.
 MCP_PATH: Final = "/api/daemon/mcp"
 MCP_TASK_HEADER: Final = "SwAIrm-Task"
+# Names the director or manager a call is made for, instead of a task (ADR 0013).
+MCP_AGENT_HEADER: Final = "SwAIrm-Agent"
 MAX_MCP_REQUEST_BYTES: Final = 64 * 1024
 
 # The Git identity an agent commits under: checked before it reaches a Git config.
@@ -69,6 +71,7 @@ ReportReason = Literal[
     "policy_unavailable",
     "checklist_not_acknowledged",
     "tool_not_allowed",
+    "agent_not_allowed",
     "quota_reached",
     "task_overdue",
     "unknown_task",

@@ -279,7 +279,7 @@ def _keep(
     part, target = paths
     final, size, digest = received
     # Hashed before taking the audit chain's lock, which every audited write waits for.
-    # No other upload can change the file meanwhile: this one holds the task's slot.
+    # Were the task given to another daemon meanwhile, the check below would refuse.
     held = _digest(target, size)
     with factory() as db, db.begin():
         # The upload took time: the daemon may have been revoked, or the task

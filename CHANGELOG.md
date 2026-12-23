@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Management tools: a director or a manager reads its team and tasks, splits tasks into subtasks, publishes them to its team, to one worker or to a manager, reviews deliverables, and retries, splits or hands over failed tasks. It is attached with `swairm-daemon mcp --agent`, and only if the operator's policy lists it in `management_agents` (ADR 0013). Accepted work waits for a human until the server can analyse deliverables.
 - Agents and organization chart: operators register agents on their daemons and attach them to a project; owners and maintainers place them (role, superior, domain) within the project's team size and depth; the lead owner designates the director; an agent becomes a manager only with its operator's personal consent.
 - Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
 - Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.

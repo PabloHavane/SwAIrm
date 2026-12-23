@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import exists, select
+from sqlalchemy import Exists, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from swairm_server.audit import record_event
@@ -39,15 +39,16 @@ from swairm_shared.protocol import (
 )
 
 # Allowed moves; anything else is refused. Who may trigger each one is up to the
-# caller: the server alone, a worker tool, a manager tool (#27) or a human (#30).
+# caller: the server alone, a worker tool, a manager tool or a human (#30). Only
+# ``_finish_parent`` moves a task from created, ready or failed to done: a split task.
 TRANSITIONS: Final[dict[str, frozenset[str]]] = {
-    "created": frozenset({"ready", "cancelled"}),
-    "ready": frozenset({"assigned", "cancelled"}),
+    "created": frozenset({"ready", "done", "cancelled"}),
+    "ready": frozenset({"assigned", "done", "cancelled"}),
     "assigned": frozenset({"in_progress", "ready", "cancelled"}),
     "in_progress": frozenset({"in_review", "ready", "failed", "cancelled"}),
     "in_review": frozenset({"done", "awaiting_approval", "ready", "cancelled"}),
     "awaiting_approval": frozenset({"done", "ready", "cancelled"}),
-    "failed": frozenset({"ready", "cancelled"}),
+    "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
     "cancelled": frozenset(),
 }
@@ -99,6 +100,8 @@ def transition(db: Session, task: Task, to: str, actor: Actor, reason: str | Non
         # Back in the pool: the next worker is chosen afresh. Elsewhere the assignee
         # stays, as the author of the work under review, done or failed.
         task.assignee_id = task.assignee_name = None
+    # When the task ended, if it did (docs/data-model.md).
+    task.completed_at = datetime.now(UTC) if to in ("done", "failed", "cancelled") else None
     if to == "done":
         # Consecutive failures only (ADR 0007); failure_count is never reset.
         task.attempt_count = 0
@@ -113,14 +116,48 @@ def transition(db: Session, task: Task, to: str, actor: Actor, reason: str | Non
         details=details,
         project_id=task.project_id,
     )
+    if to in ("done", "cancelled") and task.parent_task_id is not None:
+        _finish_parent(db, task.parent_task_id)
     if to == "done":
         promote_ready(db, [task.project_id])
 
 
+def _open_subtask(parent_id: object) -> Exists:
+    subtask = aliased(Task)
+    return exists().where(subtask.parent_task_id == parent_id, subtask.status != "cancelled")
+
+
+def has_open_subtasks(db: Session, task: Task) -> bool:
+    """Whether the task is split: it has a subtask that is not cancelled. Its subtasks
+    are worked on in its place."""
+    return bool(db.scalar(select(_open_subtask(task.id))))
+
+
+def _finish_parent(db: Session, parent_id: uuid.UUID) -> None:
+    """A split task is done once all its subtasks are, cancelled ones aside."""
+    statuses = set(db.scalars(select(Task.status).where(Task.parent_task_id == parent_id)))
+    if statuses - {"cancelled"} != {"done"}:
+        return
+    parent = db.get_one(Task, parent_id, with_for_update=True)
+    if parent.status in ("created", "ready", "failed"):
+        transition(db, parent, "done", SYSTEM, "subtasks_done")
+
+
 def promote_ready(db: Session, project_ids: list[uuid.UUID]) -> int:
     """Move to ``ready`` the published tasks (they have a manager) of these projects
-    whose dependencies are all ``done``; returns how many moved."""
+    whose dependencies are all ``done``, and whose parent waits for nothing either;
+    returns how many moved."""
+    moved = total = _promote_once(db, project_ids)
+    while moved:
+        # A parent that moved lets its subtasks move.
+        moved = _promote_once(db, project_ids)
+        total += moved
+    return total
+
+
+def _promote_once(db: Session, project_ids: list[uuid.UUID]) -> int:
     dependency = aliased(Task)
+    parent = aliased(Task)
     blocked = exists().where(
         TaskDependency.task_id == Task.id,
         dependency.id == TaskDependency.depends_on_task_id,
@@ -133,6 +170,7 @@ def promote_ready(db: Session, project_ids: list[uuid.UUID]) -> int:
             Task.status == "created",
             Task.manager_id.is_not(None),
             ~blocked,
+            ~exists().where(parent.id == Task.parent_task_id, parent.status == "created"),
         )
         .order_by(Task.created_at, Task.id)
         .with_for_update(skip_locked=True)
@@ -262,6 +300,9 @@ def assign_for_daemon(db: Session, daemon_id: uuid.UUID, book: OfferBook) -> lis
                 Task.project_id == worker.project_id,
                 Task.status == "ready",
                 Task.manager_id == worker.reports_to_id,
+                or_(Task.reserved_for_id.is_(None), Task.reserved_for_id == worker.id),
+                # A split task is done through its subtasks.
+                ~_open_subtask(Task.id),
             )
             .order_by(Task.created_at, Task.id)
             .limit(MAX_OFFERS_PER_HEARTBEAT * 4)
@@ -334,6 +375,13 @@ def _count_failure(db: Session, task: Task, actor: Actor, reason: str) -> str:
 def report_failure(db: Session, task: Task, actor: Actor) -> str:
     """The worker gives up on its task; returns the task's new status."""
     return _count_failure(db, task, actor, "reported_failure")
+
+
+def return_to_team(db: Session, task: Task, actor: Actor) -> None:
+    """The reviewer returned the work: a failure over the task's life (``failure_count``),
+    so that endless returns escalate, but not an attempt given up."""
+    task.failure_count += 1
+    transition(db, task, "ready", actor, "returned")
 
 
 def submitted(db: Session, task: Task, actor: Actor) -> None:

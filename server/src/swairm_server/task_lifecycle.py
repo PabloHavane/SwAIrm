@@ -31,7 +31,9 @@ from swairm_server.db.models import (
 from swairm_server.projects import allowed
 from swairm_shared.protocol import (
     AGENT_NAME_PATTERN,
+    HEARTBEAT_SECONDS,
     MAX_TASK_DESCRIPTION_CHARS,
+    MAX_TASK_MINUTES,
     MAX_TASK_TITLE_CHARS,
     TaskOffer,
 )
@@ -53,6 +55,12 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
 HELD: Final = ("assigned", "in_progress")
 # An offer the daemon neither accepts nor refuses in this time goes back to ready.
 OFFER_SECONDS: Final = 300
+# A task in progress for longer than any daemon's policy allows, plus a margin for the
+# daemon's own report, is released: its daemon went silent.
+WORK_DEADLINE_SECONDS: Final = MAX_TASK_MINUTES * 60 + 3600
+# Pings jitter around the heartbeat: a daemon's turn may come this much early, which the
+# next turn makes up for (``OfferBook.due``).
+TURN_TOLERANCE_SECONDS: Final = 5
 # A task a worker refused is not offered to that worker again for this long.
 REFUSAL_BACKOFF_SECONDS: Final = 300
 # Offers sent at one heartbeat, at most.
@@ -105,6 +113,8 @@ def transition(db: Session, task: Task, to: str, actor: Actor, reason: str | Non
         details=details,
         project_id=task.project_id,
     )
+    if to == "done":
+        promote_ready(db, [task.project_id])
 
 
 def promote_ready(db: Session, project_ids: list[uuid.UUID]) -> int:
@@ -142,12 +152,28 @@ def agent_identity(agent: Agent) -> tuple[str, str]:
 
 @dataclass
 class OfferBook:
-    """Refused offers, kept in memory (single server worker in alpha): a refused task
-    waits ``REFUSAL_BACKOFF_SECONDS`` before going to the same worker again."""
+    """What the server remembers about offers, in memory (single server worker in
+    alpha): a refused task waits ``REFUSAL_BACKOFF_SECONDS`` before going to the same
+    worker again, and each daemon gets one round of offers per heartbeat interval."""
 
     clock: Callable[[], float] = time.monotonic
     _refused: dict[tuple[uuid.UUID, uuid.UUID], float] = field(default_factory=dict)
+    _next_turn: dict[uuid.UUID, float] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def due(self, daemon_id: uuid.UUID) -> bool:
+        """Whether the daemon's round of offers is due; if so, it is taken.
+
+        At most one per heartbeat interval on average, however often the daemon
+        pings or reconnects."""
+        with self._lock:
+            now = self.clock()
+            turn = self._next_turn.get(daemon_id, now)
+            if now < turn - TURN_TOLERANCE_SECONDS:
+                return False
+            self._next_turn = {d: t for d, t in self._next_turn.items() if t > now}
+            self._next_turn[daemon_id] = max(turn, now) + HEARTBEAT_SECONDS
+            return True
 
     def refused(self, task_id: uuid.UUID, worker_id: uuid.UUID) -> None:
         with self._lock:
@@ -196,6 +222,23 @@ def expire_offers(db: Session, now: datetime | None = None) -> int:
     ).all()
     for task in tasks:
         transition(db, task, "ready", SYSTEM, "offer_expired")
+    return len(tasks)
+
+
+def release_overdue(db: Session, now: datetime | None = None) -> int:
+    """Take back the tasks in progress for longer than ``WORK_DEADLINE_SECONDS``, each
+    counted as a failed attempt (ADR 0007); returns how many.
+
+    A task's row does not change while it is in progress, so ``updated_at`` is when
+    the work started."""
+    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=WORK_DEADLINE_SECONDS)
+    tasks = db.scalars(
+        select(Task)
+        .where(Task.status == "in_progress", Task.updated_at < cutoff)
+        .with_for_update(skip_locked=True)
+    ).all()
+    for task in tasks:
+        _count_failure(db, task, SYSTEM, "deadline_exceeded")
     return len(tasks)
 
 
@@ -275,15 +318,20 @@ def daemon_answered(
     return True
 
 
-def report_failure(db: Session, task: Task, actor: Actor) -> str:
-    """The worker gives up on its task: count the failure, then back to ``ready``, or
-    ``failed`` once ``max_attempts`` consecutive failures are reached (ADR 0007)."""
+def _count_failure(db: Session, task: Task, actor: Actor, reason: str) -> str:
+    """Count a failed attempt, then back to ``ready``, or ``failed`` once
+    ``max_attempts`` consecutive failures are reached (ADR 0007)."""
     project = db.get_one(Project, task.project_id)
     task.attempt_count += 1
     task.failure_count += 1
     to = "failed" if task.attempt_count >= project.max_attempts else "ready"
-    transition(db, task, to, actor, "reported_failure")
+    transition(db, task, to, actor, reason)
     return to
+
+
+def report_failure(db: Session, task: Task, actor: Actor) -> str:
+    """The worker gives up on its task; returns the task's new status."""
+    return _count_failure(db, task, actor, "reported_failure")
 
 
 def submitted(db: Session, task: Task, actor: Actor) -> None:

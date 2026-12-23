@@ -35,6 +35,7 @@ from swairm_server.task_lifecycle import (
     assign_for_daemon,
     daemon_answered,
     expire_offers,
+    release_overdue,
 )
 from swairm_shared import protocol
 from swairm_shared.protocol import CLOSE_POLICY_VIOLATION, ErrorCode, Hello, Ping, Report
@@ -97,12 +98,16 @@ def _record_report(
 def _offers(
     factory: sessionmaker[Session], daemon_id: uuid.UUID, book: OfferBook
 ) -> list[protocol.TaskOffer]:
-    """Expire unanswered offers, then assign and offer ready tasks to the daemon."""
+    """Take back unanswered offers and overdue tasks, then assign and offer ready tasks
+    to the daemon; once per heartbeat interval, however often it pings."""
+    if not book.due(daemon_id):
+        return []
     with factory() as db, db.begin():
         # The audit chain first, then task rows (lock_chain). This also serializes
         # assignment, so two connections cannot both see a worker idle.
         lock_chain(db)
         expire_offers(db)
+        release_overdue(db)
         return assign_for_daemon(db, daemon_id, book)
 
 

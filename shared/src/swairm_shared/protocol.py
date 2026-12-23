@@ -32,6 +32,9 @@ CLOSE_POLICY_VIOLATION: Final = 1008
 MAX_TASK_TITLE_CHARS: Final = 200
 MAX_TASK_DESCRIPTION_CHARS: Final = 8_000
 MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
+# The longest task duration a local policy may set. The server releases a task held
+# for longer than this, plus a margin (docs/task-lifecycle.md).
+MAX_TASK_MINUTES: Final = 24 * 60
 MAX_BASE_BUNDLE_BYTES: Final = 512 * 1024 * 1024
 BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
 

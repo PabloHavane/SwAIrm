@@ -22,7 +22,7 @@ from typing import Annotated, Final
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from swairm_daemon.config import ConfigError, read_private_file
-from swairm_shared.protocol import TOOL_NAME_PATTERN
+from swairm_shared.protocol import MAX_TASK_MINUTES, TOOL_NAME_PATTERN
 
 # Raised whenever the isolation checklist in docs/daemon-policy.md changes, so that
 # operators acknowledge the new one.
@@ -41,7 +41,7 @@ class Policy(BaseModel):
     workspace_root: str
     allowed_tools: frozenset[ToolName] = Field(default=frozenset(), max_length=100)
     max_concurrent_tasks: int = Field(default=1, ge=1, le=32)
-    max_task_minutes: int = Field(default=120, ge=1, le=24 * 60)
+    max_task_minutes: int = Field(default=120, ge=1, le=MAX_TASK_MINUTES)
     work_in_progress_minutes: int = Field(default=15, ge=1, le=120)
 
     @field_validator("allowed_tools", mode="before")

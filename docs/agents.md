@@ -37,7 +37,7 @@ A manager costs its operator more tokens, so being one takes the operator's pers
 
 `PUT /api/projects/{id}/agents/{project_agent_id}/consent` with `{"manager": true}`, or `false` to take it back.
 
-Only the agent's own operator may call it (403 otherwise, owners included). An observer may take consent back, not give it. Consent alone changes no role. It cannot be taken back while the agent is a manager (409): an owner or a maintainer places it as a worker first. If a manager's operator becomes an observer, the agent keeps its place until it is moved, but the server refuses its work: every tool checks the operator's current role ([Server tools](server-tools.md#rights)). The operator can still [pause, withdraw or stop](daemon-policy.md) their agent at any time.
+Only the agent's own operator may call it (403 otherwise, owners included). An observer may take consent back, not give it. Consent alone changes no role. It cannot be taken back while the agent is a manager (409): an owner or a maintainer places it as a worker first. If a manager's operator becomes an observer, the agent keeps its place until it is moved, but the server refuses every action that needs `task.work`: every tool checks the operator's current role ([Server tools](server-tools.md#rights)). The operator can still [pause, withdraw or stop](daemon-policy.md) their agent at any time.
 
 ## Concurrency
 

@@ -469,6 +469,10 @@ def test_a_daemon_that_comes_and_goes_wakes_its_superior_within_the_quota(
     engine: Engine, cast: Cast
 ) -> None:
     start = datetime.now(UTC)
+    with Session(engine) as db, db.begin():
+        # What happened when the project was set up.
+        take_wake(db, (cast.director,), start + timedelta(minutes=2))
+        db.execute(update(WakeRequest).values(delivered_at=start - timedelta(hours=2)))
     woken = 0
     for n in range(20):
         _command(engine, cast.bob, "withdrawn")
@@ -491,9 +495,9 @@ def test_a_daemon_that_comes_and_goes_wakes_its_superior_within_the_quota(
 def test_a_wake_carries_a_bounded_amount_of_text(
     engine: Engine, cast: Cast, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(wakes, "MAX_WAKE_BYTES", 500)
     with Session(engine) as db, db.begin():
         take_wake(db, (cast.director,), datetime.now(UTC) + timedelta(hours=1))
+        monkeypatch.setattr(wakes, "MAX_WAKE_BYTES", 500)
         for n in range(3):
             notify(db, cast.director, f"Event {n}")
         later = datetime.now(UTC) + timedelta(hours=1)

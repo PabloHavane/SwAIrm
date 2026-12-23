@@ -1,4 +1,4 @@
-"""Daemon registration, token authentication and revocation (docs/daemons.md).
+"""Daemon registration, token authentication and revocation (docs/operators/daemons.md).
 
 An operator registers a daemon and gets its token once. The server keeps only the
 token's SHA-256. Revoking a daemon is final: the database refuses to clear
@@ -157,7 +157,7 @@ class DaemonInfo(BaseModel):
     last_seen_at: datetime | None
     revoked_at: datetime | None
     # What the daemon last said of its agents, and what the operator asked for on the
-    # server (docs/operator-controls.md).
+    # server (docs/operators/operator-controls.md).
     reported: str
     hold: str
     max_concurrent_tasks: int | None

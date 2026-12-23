@@ -29,6 +29,6 @@ Issue #19 lets operators sign in to the web UI and the API, with rate limiting o
 
 - One new dependency: `argon2-cffi`, with its bindings and `cffi`.
 - New tables and columns: `operator.password_hash`, and `operator_session`, where the application role may update only `last_seen_at` and `revoked_at`.
-- An instance must be served over HTTPS (except on localhost): see [TLS](../tls.md).
+- An instance must be served over HTTPS (except on localhost): see [TLS](../hosting/tls.md).
 - With several server workers (beyond alpha), rate-limit counters would need shared storage.
 - No multi-factor authentication and no password reset in alpha.

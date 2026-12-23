@@ -11,7 +11,7 @@ from swairm_server.db import values
 from swairm_server.db.models import Base
 
 ROOT = Path(__file__).resolve().parents[2]
-DATA_MODEL = (ROOT / "docs" / "data-model.md").read_text(encoding="utf-8")
+DATA_MODEL = (ROOT / "docs" / "concepts" / "data-model.md").read_text(encoding="utf-8")
 
 DOCUMENTED = {
     "membership.role": values.MEMBERSHIP_ROLES,
@@ -35,7 +35,7 @@ DOCUMENTED = {
 
 def documented_values(column: str) -> tuple[str, ...]:
     row = re.search(rf"^\| `{re.escape(column)}` \| (.+) \|$", DATA_MODEL, flags=re.MULTILINE)
-    assert row, f"{column} is missing from the Values table of docs/data-model.md"
+    assert row, f"{column} is missing from the Values table of docs/concepts/data-model.md"
     return tuple(re.findall(r"`([^`]+)`", row.group(1)))
 
 

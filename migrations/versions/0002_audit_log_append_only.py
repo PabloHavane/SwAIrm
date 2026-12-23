@@ -11,7 +11,7 @@ Create Date: 2026-12-20
 - `hash` is added NOT NULL without a default: this works because nothing wrote
   audit events before this revision (record_event comes with it).
 - The `swairm_app` group role is what the server's login role belongs to: it may
-  read and insert audit events, never change them. See docs/audit-log.md.
+  read and insert audit events, never change them. See docs/internals/audit-log.md.
 """
 
 from collections.abc import Sequence

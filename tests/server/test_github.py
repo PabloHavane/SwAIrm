@@ -1,4 +1,4 @@
-"""The GitHub connector against a fake GitHub: no network (docs/forge.md)."""
+"""The GitHub connector against a fake GitHub: no network (docs/hosting/forge.md)."""
 
 import base64
 import json

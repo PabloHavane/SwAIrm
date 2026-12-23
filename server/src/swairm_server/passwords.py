@@ -1,4 +1,4 @@
-"""Operator passwords: Argon2id hashing and length rules (docs/authentication.md)."""
+"""Operator passwords: Argon2id hashing and length rules (docs/internals/authentication.md)."""
 
 import threading
 from collections.abc import Callable

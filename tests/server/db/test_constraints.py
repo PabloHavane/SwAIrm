@@ -1,4 +1,4 @@
-"""Integrity rules the database enforces behind the server (docs/data-model.md)."""
+"""Integrity rules the database enforces behind the server (docs/concepts/data-model.md)."""
 
 import hashlib
 from collections.abc import Callable

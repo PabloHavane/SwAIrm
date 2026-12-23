@@ -1,4 +1,4 @@
-"""Requests to wake a director or a manager (docs/escalations.md, ADR 0007).
+"""Requests to wake a director or a manager (docs/coordination/escalations.md, ADR 0007).
 
 An agent wakes its direct superior only, and only so many times an hour. The server's own
 events have no quota. Requests are never dropped: they wait, close ones are grouped into

@@ -1,4 +1,4 @@
-"""Git bundles between the daemon and the server, over HTTPS (docs/daemon-protocol.md).
+"""Git bundles between the daemon and the server, over HTTPS (docs/internals/daemon-protocol.md).
 
 Bundles are too large for the WebSocket, so they travel over two routes of the same
 server, authenticated by the daemon token:
@@ -7,7 +7,7 @@ server, authenticated by the daemon token:
 - ``PUT /api/daemon/tasks/{task_id}/work``: the agent's work on the task branch.
 
 The same client relays the agent's calls to the server's tools (``call_tool``): one
-MCP ``tools/call`` request per HTTP POST (docs/server-tools.md).
+MCP ``tools/call`` request per HTTP POST (docs/internals/server-tools.md).
 
 Like the WebSocket, the transfer goes out to the configured server only: HTTPS
 with certificate checks, no redirect followed, sizes capped.

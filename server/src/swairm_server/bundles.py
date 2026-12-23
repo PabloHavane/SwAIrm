@@ -1,4 +1,4 @@
-"""Git bundles between the server and the daemons, over HTTPS (docs/daemon-protocol.md).
+"""Git bundles between the server and the daemons, over HTTPS (docs/internals/daemon-protocol.md).
 
 Bundles are too large for the daemon's WebSocket (64 KiB frames), so they travel
 over two routes, authenticated by the daemon token like the WebSocket:

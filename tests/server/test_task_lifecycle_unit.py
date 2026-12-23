@@ -42,7 +42,7 @@ def test_invalid_transitions_are_refused_before_anything_changes(start: str, to:
 
 
 def test_the_state_machine_matches_the_documentation() -> None:
-    page = (ROOT / "docs" / "task-lifecycle.md").read_text(encoding="utf-8")
+    page = (ROOT / "docs" / "coordination" / "task-lifecycle.md").read_text(encoding="utf-8")
     documented: dict[str, set[str]] = {status: set() for status in TASK_STATUSES}
     for start, to in re.findall(r"^\| `([a-z_]+)` \| `([a-z_]+)` \|", page, re.MULTILINE):
         documented[start].add(to)

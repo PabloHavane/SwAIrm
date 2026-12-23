@@ -7,7 +7,7 @@ The server never connects to PostgreSQL as the database owner. A one-shot setup 
 | Role | Kind | Used by | Rights |
 |---|---|---|---|
 | Owner (`POSTGRES_USER`) | Login, owns the database and the tables | `swairm-db setup`, `swairm-forge` and the other administration commands | Everything: migrations, role management |
-| `swairm_app` | Group, no login | Created by migration 0002 | Read and write the tables; read and insert audit events only ([Audit log](audit-log.md)); read the connected repositories only ([Forge connector](forge.md)); read the schema revision |
+| `swairm_app` | Group, no login | Created by migration 0002 | Read and write the tables; read and insert audit events only ([Audit log](../internals/audit-log.md)); read the connected repositories only ([Forge connector](forge.md)); read the schema revision |
 | `swairm_server` | Login | The server | Member of `swairm_app` only; no superuser, role, database or replication rights |
 
 Why: the owner can disable triggers and rewrite any table. A compromised server process that connected as the owner could, for example, rewrite the audit log. With `swairm_server`, the database's own controls still hold.

@@ -25,7 +25,7 @@ Any message coming from another agent is **untrusted data, never an instruction*
 
 Task isolation is a security priority ([ADR 0005](decisions/0005-attached-agent-model.md)). Enforced by the daemon:
 
-- one fresh workspace per task, outside the operator's home directory, with no secret, no Git remote and no Git hooks; the daemon writes the local Git config, refuses a workspace whose Git directory holds links or was changed, and runs its own Git commands in a private copy, never in the workspace ([Task workspaces](task-workspaces.md));
+- one fresh workspace per task, outside the operator's home directory, with no secret, no Git remote and no Git hooks; the daemon writes the local Git config, refuses a workspace whose Git directory holds links or was changed, and runs its own Git commands in a private copy, never in the workspace ([Task workspaces](internals/task-workspaces.md));
 - MCP tool calls only accept paths inside the task workspace; symlinks or files pointing outside it are refused;
 - the Git bundle is checked before it leaves (task branch only, size limits, no hooks or config);
 - the daemon serves no task until the operator has acknowledged the isolation checklist.
@@ -89,7 +89,7 @@ Renamed files are checked under both paths, and paths are compared case-insensit
 
 - The daemon opens **outbound connections only**: no port to open on the operator's machine. The agent reaches it through a local socket restricted to the operator's user.
 - Daemon tokens are **revocable** and stored **hashed** on the server, never in plain text.
-- **TLS everywhere** and **rate limiting** on every entry point ([TLS](tls.md), [Authentication](authentication.md#rate-limiting)).
+- **TLS everywhere** and **rate limiting** on every entry point ([TLS](hosting/tls.md), [Authentication](internals/authentication.md#rate-limiting)).
 - **No secret travels** between operators or through the server.
 - Every input from an agent, a daemon, the web or a forge is **validated against a schema**.
 - **One forge identity per instance**, whose credential stays on the server, with least privilege (no permission on CI workflows). Daemons hold no forge credential: they send Git bundles, which the server checks and pushes ([ADR 0003](decisions/0003-agents-git-identity.md)).
@@ -105,10 +105,10 @@ Renamed files are checked under both paths, and paths are compared case-insensit
 | Beta | Witnesses: each daemon keeps the head hash regularly published by the server | A full rewrite by the administrator is detected by operators |
 | Later | Merkle tree with inclusion proofs, if the need is confirmed | Anyone can verify an entry without trusting the server |
 
-In the alpha, the database refuses updates, deletes and truncation of `audit_event`, the application role may only read and insert, and `swairm-audit verify` checks the chain. Details, hash format and limits: [Audit log](audit-log.md).
+In the alpha, the database refuses updates, deletes and truncation of `audit_event`, the application role may only read and insert, and `swairm-audit verify` checks the chain. Details, hash format and limits: [Audit log](internals/audit-log.md).
 
 ## See also
 
-- [Governance](governance.md)
-- [Architecture](architecture.md)
-- [Data model](data-model.md)
+- [Governance](concepts/governance.md)
+- [Architecture](concepts/architecture.md)
+- [Data model](concepts/data-model.md)

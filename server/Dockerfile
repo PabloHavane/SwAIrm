@@ -23,7 +23,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-editable --package swairm-server
 
 FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
-# Git, for the forge connector (docs/forge.md).
+# Git, for the forge connector (docs/hosting/forge.md).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
@@ -44,5 +44,5 @@ ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1
 USER 10001:10001
 EXPOSE 8000
-# Bounds on connections and on unfinished requests (docs/tls.md, "Connection limits").
+# Bounds on connections and on unfinished requests (docs/hosting/tls.md, "Connection limits").
 CMD ["uvicorn", "swairm_server.app:app", "--host", "0.0.0.0", "--port", "8000", "--http", "h11", "--ws", "websockets-sansio", "--ws-max-size", "65536", "--limit-concurrency", "512", "--timeout-keep-alive", "5", "--h11-max-incomplete-event-size", "16384"]

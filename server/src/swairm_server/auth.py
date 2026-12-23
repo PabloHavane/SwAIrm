@@ -1,6 +1,6 @@
 """Operator accounts, sessions, CSRF protection and rate limiting.
 
-See docs/authentication.md. In short:
+See docs/internals/authentication.md. In short:
 - passwords are hashed with Argon2id (swairm_server.passwords);
 - a session is a random token in a ``__Host-`` cookie (Secure, HttpOnly,
   SameSite=Strict); the server stores only its SHA-256;
@@ -120,7 +120,7 @@ def client_key(host: str) -> str:
 
 def _client(request: Request) -> str:
     # Behind a reverse proxy, uvicorn sets this from X-Forwarded-For when the proxy
-    # is listed in FORWARDED_ALLOW_IPS (docs/tls.md).
+    # is listed in FORWARDED_ALLOW_IPS (docs/hosting/tls.md).
     return client_key(request.client.host if request.client else "unknown")
 
 
@@ -141,7 +141,7 @@ def _warn_if_proxy_untrusted(request: Request) -> None:
         _warned_untrusted_proxy = True
         _log.warning(
             "Forwarded headers from %s, which FORWARDED_ALLOW_IPS does not trust: every"
-            " client shares its rate limits (docs/tls.md).",
+            " client shares its rate limits (docs/hosting/tls.md).",
             request.client.host,
         )
 

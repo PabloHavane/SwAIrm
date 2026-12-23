@@ -1,4 +1,4 @@
-"""An operator's controls over their own agents, on the server (docs/operator-controls.md).
+"""An operator's controls over their agents, on the server (docs/operators/operator-controls.md).
 
 They only ever restrict what the server does for these agents: which tasks it offers,
 which tools it serves. They never reach the daemon, whose local policy and local commands

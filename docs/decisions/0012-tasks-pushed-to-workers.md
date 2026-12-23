@@ -28,4 +28,4 @@ Option 1.
 - Daemon reports now drive two transitions, so they are trusted for that daemon's own offered tasks only, and every move is audited.
 - The order of offers is first in, first out, per team. Priorities come later if needed.
 
-Full behavior: [Task lifecycle](../task-lifecycle.md).
+Full behavior: [Task lifecycle](../coordination/task-lifecycle.md).

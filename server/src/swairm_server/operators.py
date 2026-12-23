@@ -1,7 +1,7 @@
 """``swairm-operator create``: create an operator account from the command line.
 
 With registration closed (the default), this is how the instance administrator
-creates accounts (docs/authentication.md). The password is read from the
+creates accounts (docs/internals/authentication.md). The password is read from the
 terminal, or from the first line of standard input, never from the command line,
 where other users of the machine could see it.
 """

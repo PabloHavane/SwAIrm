@@ -1,6 +1,6 @@
 # Agent tools
 
-The operator's agent reaches SwAIrm through nine MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task`, `get_project_state`, `report_failure`, `send_message`, `read_messages`, `report_progress` and `escalate`, which the daemon relays to the [server](server-tools.md). How a task moves between statuses is in [Task lifecycle](task-lifecycle.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
+The operator's agent reaches SwAIrm through nine MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task`, `get_project_state`, `report_failure`, `send_message`, `read_messages`, `report_progress` and `escalate`, which the daemon relays to the [server](server-tools.md). How a task moves between statuses is in [Task lifecycle](../coordination/task-lifecycle.md) ([ADR 0005](../decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](../operators/daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](../operators/claude-code.md).
 
 ## How a call travels
 
@@ -21,13 +21,13 @@ Each connection to the socket is an **agent session**. `swairm-daemon mcp` opens
 - A task is bound to one session at a time: `wait_for_task` binds it, and only that session can `submit_work` it. When a session ends (the agent exits), its task stays the daemon's and goes to the next session that calls `wait_for_task`.
 - One request at a time per session, one JSON object per line, at most 64 KiB per request.
 
-Any process of the daemon's user can open a session. The socket does not tell the operator's agent from another program of the same user. Running the agent and the daemon under a dedicated OS user is what keeps other programs out (item 1 of the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)).
+Any process of the daemon's user can open a session. The socket does not tell the operator's agent from another program of the same user. Running the agent and the daemon under a dedicated OS user is what keeps other programs out (item 1 of the [isolation checklist](../operators/daemon-policy.md#the-isolation-checklist-version-1)).
 
 ## Tools
 
-This page covers the session of a worker. A session started with `swairm-daemon mcp --agent <project_agent_id>` serves a director or a manager instead: see [Management tools](management.md).
+This page covers the session of a worker. A session started with `swairm-daemon mcp --agent <project_agent_id>` serves a director or a manager instead: see [Management tools](../coordination/management.md).
 
-Every tool goes through the local gate first ([What the daemon enforces](daemon-policy.md#what-the-daemon-enforces)): an emergency stop, a withdrawal, a missing policy, an unacknowledged checklist or a tool missing from `allowed_tools` refuses the call. No task is served until the isolation checklist is acknowledged. Arguments are checked against each tool's schema, and unknown arguments are refused. No tool takes a file path.
+Every tool goes through the local gate first ([What the daemon enforces](../operators/daemon-policy.md#what-the-daemon-enforces)): an emergency stop, a withdrawal, a missing policy, an unacknowledged checklist or a tool missing from `allowed_tools` refuses the call. No task is served until the isolation checklist is acknowledged. Arguments are checked against each tool's schema, and unknown arguments are refused. No tool takes a file path.
 
 ### `wait_for_task`
 
@@ -82,11 +82,11 @@ No arguments. They read the task bound to this session and its project, as the s
 
 ### `send_message` and `read_messages`
 
-Write to the team's channel, and read it or the director's logbook: see [Messaging](messaging.md). They are relayed for the session's task, and refused in the same cases as `get_my_task`.
+Write to the team's channel, and read it or the director's logbook: see [Messaging](../coordination/messaging.md). They are relayed for the session's task, and refused in the same cases as `get_my_task`.
 
 ### `report_progress` and `escalate`
 
-Ask to wake the agent's direct superior: see [Escalations and wakes](escalations.md). They are relayed like the messaging tools. The task stays the agent's.
+Ask to wake the agent's direct superior: see [Escalations and wakes](../coordination/escalations.md). They are relayed like the messaging tools. The task stays the agent's.
 
 ### `report_failure`
 
@@ -96,7 +96,7 @@ Gives up on the task bound to this session.
 |---|---|---|
 | `reason` | string | 1 to 1000 characters |
 
-The daemon first sends the committed work as work in progress, then relays the call to the server. The server counts the failure: the task goes back to the pool, or to `failed` once its attempts are used up ([Task lifecycle](task-lifecycle.md#working-submitting-failing)). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. If the server refuses or cannot be reached, the task stays with the session.
+The daemon first sends the committed work as work in progress, then relays the call to the server. The server counts the failure: the task goes back to the pool, or to `failed` once its attempts are used up ([Task lifecycle](../coordination/task-lifecycle.md#working-submitting-failing)). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. If the server refuses or cannot be reached, the task stays with the session.
 
 ## Untrusted content
 
@@ -104,7 +104,7 @@ The task title and description are written by another agent (the one that create
 
 ## Traces
 
-The daemon reports every call to the server ([reports](daemon-policy.md#reports-to-the-server)):
+The daemon reports every call to the server ([reports](../operators/daemon-policy.md#reports-to-the-server)):
 
 - `tool_refused` with the reason, when the gate refuses it;
 - `tool_failed` when it ran and failed, or its arguments were invalid;
@@ -114,5 +114,5 @@ The server records them in the audit log. Like every report, they are capped and
 
 ## Limits
 
-- The daemon serves SwAIrm's tools only. The agent's own shell and file tools are out of its reach: confine them through the agent's configuration ([Attaching Claude Code](claude-code.md)) and a dedicated OS user, VM or container.
+- The daemon serves SwAIrm's tools only. The agent's own shell and file tools are out of its reach: confine them through the agent's configuration ([Attaching Claude Code](../operators/claude-code.md)) and a dedicated OS user, VM or container.
 - An upload that has already started when an emergency stop comes is not cut. Sessions have no idle deadline, and tool traces share the daemon's report queue with task events. Hardening is tracked in #86.

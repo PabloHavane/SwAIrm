@@ -9,7 +9,7 @@ Create Date: 2026-12-20
   a trigger refuses to change it, whoever runs the update.
 - The application role may update only daemon.name, last_seen_at and revoked_at,
   and may no longer delete daemons: a daemon is revoked, never deleted.
-See docs/daemons.md.
+See docs/operators/daemons.md.
 """
 
 from collections.abc import Sequence

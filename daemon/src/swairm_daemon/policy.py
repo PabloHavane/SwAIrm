@@ -11,7 +11,7 @@ Example ``~/.config/swairm/policy.toml`` (mode 600)::
 
 Fail closed: a missing, unreadable or invalid policy, or an isolation checklist that
 is not acknowledged in its current version, means the daemon serves no tool and
-accepts no task (docs/daemon-policy.md).
+accepts no task (docs/operators/daemon-policy.md).
 """
 
 import tomllib
@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from swairm_daemon.config import ConfigError, read_private_file
 from swairm_shared.protocol import MAX_TASK_MINUTES, TOOL_NAME_PATTERN
 
-# Raised whenever the isolation checklist in docs/daemon-policy.md changes, so that
+# Raised whenever the isolation checklist in docs/operators/daemon-policy.md changes, so that
 # operators acknowledge the new one.
 CHECKLIST_VERSION: Final = 1
 MAX_POLICY_CHARS: Final = 64 * 1024

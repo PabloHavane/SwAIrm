@@ -21,7 +21,7 @@ Actions that require human approval (merge into `main`, the plan, members, reorg
 | Observer | Read only | Alpha |
 | Mediator (operator) | Settle a conflict between owners | Beta |
 
-The server enforces these rights on every route, refusing by default: see the rights matrix in [Projects and members](projects.md), and [Agents and the organization chart](agents.md) for attaching and placing agents.
+The server enforces these rights on every route, refusing by default: see the rights matrix in [Projects and members](../coordination/projects.md), and [Agents and the organization chart](../coordination/agents.md) for attaching and placing agents.
 
 ## The director
 
@@ -41,7 +41,7 @@ The owner is notified as soon as the timeout starts and may keep the decision un
 
 This relay applies to project approvals (plan, merge into `main`, sensitive actions, reorganizations), never to an operator's personal consent about their own agent, such as accepting its promotion: nobody can give it in their place.
 
-Sensitive actions add their own rules on self-review and self-approval: see [Security model](security.md#sensitive-actions).
+Sensitive actions add their own rules on self-review and self-approval: see [Security model](../security.md#sensitive-actions).
 
 ## Reorganizations
 
@@ -49,7 +49,7 @@ When a team exceeds its size limit, its manager or the director proposes to spli
 
 ## Forges
 
-These roles belong to SwAIrm, not to the forge. Each forge is a connector behind a common interface (create a branch, open a pull request, merge); GitHub comes first. Roles are not synchronized: the instance's forge identity only needs the rights its work requires ([ADR 0003](decisions/0003-agents-git-identity.md)). Operators keep using their own forge accounts.
+These roles belong to SwAIrm, not to the forge. Each forge is a connector behind a common interface (create a branch, open a pull request, merge); GitHub comes first. Roles are not synchronized: the instance's forge identity only needs the rights its work requires ([ADR 0003](../decisions/0003-agents-git-identity.md)). Operators keep using their own forge accounts.
 
 Approximate correspondence, not an official equivalence:
 
@@ -62,6 +62,6 @@ Approximate correspondence, not an official equivalence:
 
 ## See also
 
-- [Security model](security.md)
+- [Security model](../security.md)
 - [Data model](data-model.md)
 - [Glossary](glossary.md)

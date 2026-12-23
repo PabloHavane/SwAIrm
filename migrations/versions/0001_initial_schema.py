@@ -4,7 +4,7 @@ Revision ID: 0001
 Revises:
 Create Date: 2026-12-20
 
-Hand-reviewed. Tables, values and integrity rules: docs/data-model.md and ADR 0009.
+Hand-reviewed. Tables, values and integrity rules: docs/concepts/data-model.md and ADR 0009.
 The append-only protection of audit_event comes with its own migration (#18).
 """
 

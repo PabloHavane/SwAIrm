@@ -6,7 +6,7 @@ Create Date: 2026-12-23
 
 - project_agent.manager_consent_at records when the agent's operator personally agreed
   that it may be a manager in the project; NULL without consent. A manager costs its
-  operator more tokens, so nobody else may decide it (docs/governance.md).
+  operator more tokens, so nobody else may decide it (docs/concepts/governance.md).
 """
 
 from collections.abc import Sequence

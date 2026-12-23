@@ -44,11 +44,11 @@ def create_app(
 
     At startup the server connects with ``database_url``, else SWAIRM_DATABASE_URL,
     and refuses to start without one, or if its database role has more rights than
-    it needs (docs/database-roles.md). Authentication settings come from ``settings``,
-    else from the environment (docs/authentication.md); an invalid value stops the server.
+    it needs (docs/hosting/database-roles.md). Authentication settings come from ``settings``,
+    else from the environment (docs/internals/authentication.md); an invalid value stops the server.
     Git bundles are kept in ``bundle_store``, else in SWAIRM_BUNDLE_DIR; without one,
-    the bundle routes answer 503 (docs/daemon-protocol.md). The forge connector comes from
-    ``connect_forge``, by default configured by the environment (docs/forge.md).
+    the bundle routes answer 503 (docs/internals/daemon-protocol.md). The forge connector comes from
+    ``connect_forge``, by default configured by the environment (docs/hosting/forge.md).
 
     The interactive API docs and the OpenAPI schema are disabled: they are not needed
     to run the server, and every exposed route widens the attack surface.
@@ -110,7 +110,7 @@ def create_app(
     app.include_router(escalations.build_router())
     app.include_router(dashboard.build_router())
     app.include_router(pages.build_router())
-    # The agents' MCP tools, relayed by daemons (docs/server-tools.md).
+    # The agents' MCP tools, relayed by daemons (docs/internals/server-tools.md).
     app.router.routes.append(Route(MCP_PATH, mcp_endpoint, methods=["POST"]))
 
     @app.get("/health")

@@ -1,4 +1,4 @@
-"""Operators' agents, and their place in a project's organization chart (docs/agents.md).
+"""Operators' agents, and their place in the organization chart (docs/coordination/agents.md).
 
 An operator registers an agent on one of their own daemons, then attaches it to a
 project they work in. It starts as a worker without a superior, so it gets no task
@@ -382,7 +382,7 @@ def build_router() -> APIRouter:
         project = access.project
         member, agent = find_agent(db, project.id, member_id)
         if agent.operator_id != access.operator_id:
-            # Personal: nobody can give it in the operator's place (docs/governance.md).
+            # Personal: nobody can give it in the operator's place (docs/concepts/governance.md).
             raise HTTPException(status_code=403, detail="Only the agent's operator may do this.")
         if body.manager and not allowed(access.role, WORK_RIGHT):
             raise HTTPException(status_code=403, detail="Your role does not allow this.")

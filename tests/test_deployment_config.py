@@ -92,7 +92,7 @@ def _uvicorn_option(name: str) -> int:
 
 
 def test_connections_are_bounded_by_uvicorn_and_the_documented_proxy() -> None:
-    proxy = (ROOT / "docs" / "tls.md").read_text(encoding="utf-8").split("```")[1]
+    proxy = (ROOT / "docs" / "hosting" / "tls.md").read_text(encoding="utf-8").split("```")[1]
     upstream = re.search(r"^\s*max_conns_per_host (\d+)$", proxy, flags=re.MULTILINE)
     header = re.search(r"^\s*read_header (\d+)s$", proxy, flags=re.MULTILINE)
     body = re.search(r"^\s*read_body (\d+)m$", proxy, flags=re.MULTILINE)

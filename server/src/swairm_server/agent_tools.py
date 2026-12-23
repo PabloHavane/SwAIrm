@@ -1,4 +1,4 @@
-"""SwAIrm's MCP server: the tools agents use to act on the platform (docs/server-tools.md).
+"""SwAIrm's MCP server: the tools agents use on the platform (docs/internals/server-tools.md).
 
 Agents never reach this endpoint themselves: each agent talks to its operator's daemon
 (ADR 0005), which relays the calls the agent makes about its task. Each call is one

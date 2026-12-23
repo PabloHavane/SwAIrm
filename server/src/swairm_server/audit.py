@@ -2,7 +2,7 @@
 
 Every state-changing action is recorded through :func:`record_event`. Entries are
 chained: each holds the SHA-256 of the previous one (``previous_hash``) and its own
-(``hash``), computed over a canonical serialization (docs/audit-log.md). The database
+(``hash``), computed over a canonical serialization (docs/internals/audit-log.md). The database
 refuses updates, deletes and truncation of ``audit_event`` (migration 0002).
 
 Run ``swairm-audit verify`` (or ``python -m swairm_server.audit verify``) to check
@@ -171,7 +171,7 @@ def verify_chain(events: Iterable[AuditEvent]) -> list[ChainProblem]:
     Detects a modified entry (its hash no longer matches), a removed or inserted
     entry (a broken link) and a removed first entry. It cannot detect
     the removal of the latest entries, nor a full rewrite with recomputed hashes:
-    witnesses address those in the beta (docs/audit-log.md).
+    witnesses address those in the beta (docs/internals/audit-log.md).
     """
     problems: list[ChainProblem] = []
     previous: AuditEvent | None = None

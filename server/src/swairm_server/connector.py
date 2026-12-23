@@ -2,7 +2,7 @@
 
 Every few seconds it refreshes the copies of the connected repositories, checks the work
 received, sends what may be sent to its work branch, opens the pull requests, and merges
-what was accepted once the forge's checks pass (docs/forge.md). Git and the network run
+what was accepted once the forge's checks pass (docs/hosting/forge.md). Git and the network run
 outside any transaction. Each result is written under the audit chain's lock, and only if
 the delivery is still the one the work was done for.
 

@@ -1,8 +1,8 @@
 # Task workspaces
 
-The daemon gives each task a fresh Git workspace on the operator's machine. The agent works and commits there. The daemon builds bundles of that work and checks them before they leave ([ADR 0003](decisions/0003-agents-git-identity.md), [ADR 0005](decisions/0005-attached-agent-model.md)). This page describes the layout and the checks. The daemon cannot confine the agent's own shell and file tools: see [Limits](#limits).
+The daemon gives each task a fresh Git workspace on the operator's machine. The agent works and commits there. The daemon builds bundles of that work and checks them before they leave ([ADR 0003](../decisions/0003-agents-git-identity.md), [ADR 0005](../decisions/0005-attached-agent-model.md)). This page describes the layout and the checks. The daemon cannot confine the agent's own shell and file tools: see [Limits](#limits).
 
-**Status.** Workspaces, their checks and the transfers are in place (issues #81, #82). The base bundles come from the [forge connector](forge.md), and the agent takes and submits tasks with the [agent tools](agent-tools.md). Without a connected repository, the server has no base bundle, so the daemon refuses tasks with `workspace_unavailable`.
+**Status.** Workspaces, their checks and the transfers are in place (issues #81, #82). The base bundles come from the [forge connector](../hosting/forge.md), and the agent takes and submits tasks with the [agent tools](agent-tools.md). Without a connected repository, the server has no base bundle, so the daemon refuses tasks with `workspace_unavailable`.
 
 ## Layout
 
@@ -15,9 +15,9 @@ The daemon gives each task a fresh Git workspace on the operator's machine. The 
   <task id>.git                the daemon's private copy, where it checks and bundles the work
 ```
 
-The agent and the daemon run under the same OS user, because the task directories are private to that user. To keep the agent away from your personal files, run both under a dedicated OS user, not your own account (the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)). Confine the agent to its task workspace: it must not reach the daemon's state directory (`~/.local/state/swairm`) or configuration (`~/.config/swairm`) either.
+The agent and the daemon run under the same OS user, because the task directories are private to that user. To keep the agent away from your personal files, run both under a dedicated OS user, not your own account (the [isolation checklist](../operators/daemon-policy.md#the-isolation-checklist-version-1)). Confine the agent to its task workspace: it must not reach the daemon's state directory (`~/.local/state/swairm`) or configuration (`~/.config/swairm`) either.
 
-- `workspace_root` comes from the [local policy](daemon-policy.md#the-policy-file). The daemon creates it if it is missing. It refuses to use it, and serves no tool, when it:
+- `workspace_root` comes from the [local policy](../operators/daemon-policy.md#the-policy-file). The daemon creates it if it is missing. It refuses to use it, and serves no tool, when it:
   - lies inside the operator's home directory, or contains it;
   - is a symbolic link, belongs to another user, or is writable by other users.
 - The task directory must not exist yet: a workspace is always fresh. A leftover directory from an earlier run is refused, never reused.
@@ -59,7 +59,7 @@ A bundle holds the commits of the `task` branch since the base commit, and nothi
 - it holds at most 100,000 objects and 50 MiB;
 - it is well formed (`git bundle verify`).
 
-With no new commit, there is nothing to send. The server runs its own checks before pushing ([ADR 0003](decisions/0003-agents-git-identity.md)).
+With no new commit, there is nothing to send. The server runs its own checks before pushing ([ADR 0003](../decisions/0003-agents-git-identity.md)).
 
 These caps are technical limits on what leaves the operator's machine, not governance defaults.
 
@@ -80,5 +80,5 @@ Each step of the path is opened relative to the previous one without following l
 
 ## Limits
 
-- The daemon only controls its own tools and Git commands. The agent's shell and file tools can read and write wherever the agent's OS user can. Confine them through the agent's configuration, a dedicated OS user, or a VM or container (the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)). Container isolation is planned for the beta.
+- The daemon only controls its own tools and Git commands. The agent's shell and file tools can read and write wherever the agent's OS user can. Confine them through the agent's configuration, a dedicated OS user, or a VM or container (the [isolation checklist](../operators/daemon-policy.md#the-isolation-checklist-version-1)). Container isolation is planned for the beta.
 - The workspace holds the repository's content and nothing else the daemon puts there: no token, no remote, no forge credential. Whatever the agent copies into it is the agent's doing, and the server's checks and human review apply to what it submits.

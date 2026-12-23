@@ -1,4 +1,6 @@
-"""Projects, members and human role rights (docs/projects.md, docs/governance.md).
+"""Projects, members and human role rights.
+
+See docs/coordination/projects.md and docs/concepts/governance.md.
 
 Every route on a project declares the action it performs, and ``RIGHTS`` says
 which human roles may perform it. An action missing from ``RIGHTS`` is refused
@@ -29,27 +31,27 @@ EVERYONE: Final = frozenset({"owner", "maintainer", "developer", "observer"})
 # Which human roles may perform each action on a project. Anything else is refused.
 RIGHTS: Final[dict[str, frozenset[str]]] = {
     "project.read": EVERYONE,
-    # An agent works on tasks only if its operator's role allows it (docs/task-lifecycle.md).
+    # An agent works on tasks only with its operator's right (docs/coordination/task-lifecycle.md).
     "task.work": frozenset({"owner", "maintainer", "developer"}),
-    # Agents and the organization chart (docs/agents.md). Consent is further restricted
+    # Agents and the organization chart (docs/coordination/agents.md). Consent is further restricted
     # to the agent's operator, and the director to the lead owner, in the routes. Every
     # member may take their consent back; giving it needs ``task.work``.
     "agents.read": EVERYONE,
     "agents.attach": frozenset({"owner", "maintainer", "developer"}),
     "agents.consent": EVERYONE,
     "agents.place": frozenset({"owner", "maintainer"}),
-    # Human approvals (docs/approvals.md). Who may decide on a plan, and on their own
+    # Human approvals (docs/coordination/approvals.md). Who may decide on a plan, and on their own
     # agent's work, is further restricted there. An agent only requests what its
     # operator's role allows them to decide.
     "approvals.read": EVERYONE,
     "approvals.request": frozenset({"owner", "maintainer"}),
     "approvals.decide": frozenset({"owner", "maintainer"}),
-    # The agents' messages and the director's logbook (docs/messaging.md).
+    # The agents' messages and the director's logbook (docs/coordination/messaging.md).
     "messages.read": EVERYONE,
-    # Tasks that failed too often and wait for a human (docs/escalations.md).
+    # Tasks that failed too often and wait for a human (docs/coordination/escalations.md).
     "escalations.read": EVERYONE,
     "escalations.decide": frozenset({"owner", "maintainer"}),
-    # Agents' work and the connected repository (docs/forge.md).
+    # Agents' work and the connected repository (docs/hosting/forge.md).
     "deliverables.read": EVERYONE,
     "project.set_patterns": frozenset({"owner", "maintainer"}),
     "members.read": EVERYONE,
@@ -61,7 +63,7 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     "project.set_interim": frozenset({"owner"}),
     "project.set_objective": frozenset({"owner"}),
 }
-# Roles whose agent may be the interim director (docs/governance.md).
+# Roles whose agent may be the interim director (docs/concepts/governance.md).
 INTERIM_ROLES: Final = frozenset({"owner", "maintainer"})
 
 MAX_NAME_LENGTH = 200
@@ -177,7 +179,7 @@ class ProjectInfo(BaseModel):
     lead_owner_id: uuid.UUID
     lead_owner_name: str
     interim_id: uuid.UUID | None
-    # Who directs now: director, interim, or none (docs/direction.md).
+    # Who directs now: director, interim, or none (docs/coordination/direction.md).
     direction: str
     created_at: datetime
     role: str

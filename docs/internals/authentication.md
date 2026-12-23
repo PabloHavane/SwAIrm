@@ -1,8 +1,8 @@
 # Authentication
 
-Operators sign in to the web UI and the API with an email and a password. The server hashes passwords with Argon2id. It keeps sessions on its side and identifies them with a random token in a locked-down cookie. A request that changes state needs a CSRF token. Every route is rate limited. Error messages never tell whether an email is registered. Decisions and their reasons: [ADR 0010](decisions/0010-operator-authentication.md).
+Operators sign in to the web UI and the API with an email and a password. The server hashes passwords with Argon2id. It keeps sessions on its side and identifies them with a random token in a locked-down cookie. A request that changes state needs a CSRF token. Every route is rate limited. Error messages never tell whether an email is registered. Decisions and their reasons: [ADR 0010](../decisions/0010-operator-authentication.md).
 
-Daemons do not use this. They authenticate with their own revocable tokens ([Daemon registration](daemons.md)).
+Daemons do not use this. They authenticate with their own revocable tokens ([Daemon registration](../operators/daemons.md)).
 
 ## Accounts
 
@@ -53,7 +53,7 @@ __Host-swairm_session=<token>; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Ag
 - `POST /api/auth/logout` revokes the session (`revoked_at`) and clears the cookie.
 - The `swairm_app` database role may update only `last_seen_at` and `revoked_at`, and cannot delete sessions. A compromised server process therefore cannot extend a session.
 
-`Secure` cookies need HTTPS. Browsers make an exception for `http://localhost`, so a local instance works without TLS. Anything else needs a TLS reverse proxy: see [TLS](tls.md).
+`Secure` cookies need HTTPS. Browsers make an exception for `http://localhost`, so a local instance works without TLS. Anything else needs a TLS reverse proxy: see [TLS](../hosting/tls.md).
 
 ## CSRF protection
 
@@ -77,7 +77,7 @@ Two independent controls:
 - A sign-in attempt is counted before the password is checked, so simultaneous guesses cannot go past the limit. A successful sign-in clears the account's count.
 - The counters live in the server process, since the alpha runs a single worker. They are thread-safe. Memory stays bounded: each limiter tracks at most 100,000 keys and drops the least recently used.
 
-Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. The server then logs a warning once. See [TLS](tls.md).
+Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. The server then logs a warning once. See [TLS](../hosting/tls.md).
 
 ## Caching
 

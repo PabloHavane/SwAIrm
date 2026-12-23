@@ -1,10 +1,10 @@
 # Daemon connection and protocol
 
-The daemon connects out to the server over a TLS WebSocket (`wss://`), authenticated by its token ([Daemon registration](daemons.md)). It opens no listening port. Once connected, it keeps a heartbeat, and it reconnects with backoff when the connection drops. Every message on either side is validated against the schemas in `swairm_shared.protocol`, and anything else closes the connection.
+The daemon connects out to the server over a TLS WebSocket (`wss://`), authenticated by its token ([Daemon registration](../operators/daemons.md)). It opens no listening port. Once connected, it keeps a heartbeat, and it reconnects with backoff when the connection drops. Every message on either side is validated against the schemas in `swairm_shared.protocol`, and anything else closes the connection.
 
 ## Running the daemon
 
-1. Register the daemon and copy its token ([Daemon registration](daemons.md)).
+1. Register the daemon and copy its token ([Daemon registration](../operators/daemons.md)).
 2. Save the token in a file that only your account can read:
 
    ```
@@ -13,7 +13,7 @@ The daemon connects out to the server over a TLS WebSocket (`wss://`), authentic
    # paste the token into the file with your editor
    ```
 
-3. Write your local policy and acknowledge the isolation checklist ([Daemon local policy](daemon-policy.md)).
+3. Write your local policy and acknowledge the isolation checklist ([Daemon local policy](../operators/daemon-policy.md)).
 4. Start the daemon:
 
    ```
@@ -22,9 +22,9 @@ The daemon connects out to the server over a TLS WebSocket (`wss://`), authentic
 
    `--token-file PATH` and `--policy PATH` read the token and the policy from other files.
 
-5. Attach your agent: it starts `swairm-daemon mcp` as its MCP server ([Agent tools](agent-tools.md), [Attaching Claude Code](claude-code.md)).
+5. Attach your agent: it starts `swairm-daemon mcp` as its MCP server ([Agent tools](agent-tools.md), [Attaching Claude Code](../operators/claude-code.md)).
 
-Ctrl+C is the local emergency stop. Ctrl+\ withdraws the agent. Other local commands: [Daemon local policy](daemon-policy.md#local-commands).
+Ctrl+C is the local emergency stop. Ctrl+\ withdraws the agent. Other local commands: [Daemon local policy](../operators/daemon-policy.md#local-commands).
 
 The daemon refuses to start in any of these cases:
 
@@ -66,12 +66,12 @@ Each message is a JSON text frame of at most 64 KiB, with a `type` field. Protoc
 
 | Type | From | Fields | Meaning |
 |---|---|---|---|
-| `hello` | daemon | `protocol`, `daemon_version`, `status`: `online` (default), `paused` or `stopped` | First message, within 10 s of connecting; `status` is the state of the daemon's agents ([Presence](direction.md#presence)) |
+| `hello` | daemon | `protocol`, `daemon_version`, `status`: `online` (default), `paused` or `stopped` | First message, within 10 s of connecting; `status` is the state of the daemon's agents ([Presence](../coordination/direction.md#presence)) |
 | `welcome` | server | `protocol`, `daemon_id`, `heartbeat_seconds` | The connection is ready |
 | `ping` | daemon | none | Heartbeat |
-| `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, or a task event, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
+| `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, or a task event, recorded in the audit log ([Daemon local policy](../operators/daemon-policy.md#reports-to-the-server)); at most 20 a minute |
 | `task_offer` | server | `task_id`, `agent_name`, `agent_email`, `title`, `description` | A task for the daemon's agent, sent just before a `pong` ([Task offers](#task-offers)) |
-| `wake` | server | `project_agent_id` | One of the daemon's directors or managers has events waiting, sent just before a `pong`, at most 8 at once ([Wakes](direction.md#wakes)) |
+| `wake` | server | `project_agent_id` | One of the daemon's directors or managers has events waiting, sent just before a `pong`, at most 8 at once ([Wakes](../coordination/direction.md#wakes)) |
 | `pong` | server | none | Answer to `ping` |
 | `error` | server | `code`: `malformed_message`, `unexpected_message` or `unsupported_protocol` | Sent just before the server closes the connection |
 
@@ -98,7 +98,7 @@ A daemon speaking another protocol version gets `unsupported_protocol` and stops
 
 ## Task offers
 
-The server queues each task offer for the daemon and sends the queue just before its next `pong`. The daemon reads the offers while it waits for the `pong`, so each side only ever sends in turn. At most 32 offers wait per daemon. Past that, or when the daemon is offline, the server queues nothing and offers the task again later. At each heartbeat the server also assigns ready tasks to the daemon's idle workers and adds their offers ([Task lifecycle](task-lifecycle.md#how-a-task-reaches-a-worker)). A task is assigned to the agent before it is offered, so the daemon can download its base bundle.
+The server queues each task offer for the daemon and sends the queue just before its next `pong`. The daemon reads the offers while it waits for the `pong`, so each side only ever sends in turn. At most 32 offers wait per daemon. Past that, or when the daemon is offline, the server queues nothing and offers the task again later. At each heartbeat the server also assigns ready tasks to the daemon's idle workers and adds their offers ([Task lifecycle](../coordination/task-lifecycle.md#how-a-task-reaches-a-worker)). A task is assigned to the agent before it is offered, so the daemon can download its base bundle.
 
 `agent_name` and `agent_email` are the Git identity the agent commits under. They follow a strict pattern (letters, digits, `.`, `_`, `-`; a lowercase address), so they can be written into a Git config safely. An offer that breaks it is a protocol error.
 
@@ -106,7 +106,7 @@ The server queues each task offer for the daemon and sends the queue just before
 
 For each offer, the daemon:
 
-1. asks its [local policy](daemon-policy.md) whether it may take the task (paused, quota…); if not, it reports `task_refused` with the reason;
+1. asks its [local policy](../operators/daemon-policy.md) whether it may take the task (paused, quota…); if not, it reports `task_refused` with the reason;
 2. downloads the task's base bundle and creates the [task workspace](task-workspaces.md);
 3. reports `task_accepted`, or `task_refused` with reason `workspace_unavailable` if step 2 failed. An accepted task waits for the agent's [`wait_for_task`](agent-tools.md#wait_for_task).
 
@@ -119,12 +119,12 @@ Git bundles are larger than a WebSocket frame, so they travel over HTTPS, on the
 | `GET /api/daemon/tasks/{task_id}/base` | The base bundle the task workspace starts from |
 | `PUT /api/daemon/tasks/{task_id}/work` | The agent's work: work in progress, or the submission with `?final=true` |
 
-- A daemon reaches only the tasks assigned to one of its agents, while they are `assigned` or `in_progress`. An unknown or revoked token, another daemon's task and a task in another state all get the same `404`, so a daemon learns nothing about other tasks. Each of these `404` counts as an authentication attempt ([Authentication](authentication.md)). One exception: a `PUT` also reaches a task `in_review` submitted by the same daemon. If it carries exactly the work the server holds (same SHA-256), it succeeds and changes nothing: the first answer was lost ([Task lifecycle](task-lifecycle.md#working-submitting-failing)). Any other work gets a `404` once received, which does not count as an authentication attempt.
+- A daemon reaches only the tasks assigned to one of its agents, while they are `assigned` or `in_progress`. An unknown or revoked token, another daemon's task and a task in another state all get the same `404`, so a daemon learns nothing about other tasks. Each of these `404` counts as an authentication attempt ([Authentication](authentication.md)). One exception: a `PUT` also reaches a task `in_review` submitted by the same daemon. If it carries exactly the work the server holds (same SHA-256), it succeeds and changes nothing: the first answer was lost ([Task lifecycle](../coordination/task-lifecycle.md#working-submitting-failing)). Any other work gets a `404` once received, which does not count as an authentication attempt.
 - Requests with an `Origin` header are refused (`403`): browsers cannot use these routes.
 - Each daemon may make 12 transfers a minute (`429` past that), on top of the server's per-address limit. At most one upload per task (`409` for a second one), two per daemon and four for all the daemons of an operator (`429`) may be in progress at once, with 16 on the whole instance (`503`), and each must finish within 5 minutes (`408`). A cut upload leaves nothing on disk. The server also answers `503` when the bundles' disk has less than about 1.8 GiB free (1 GiB kept free, and room for 16 bundles): every `503` may be tried again. These numbers are provisional technical limits.
-- An upload is a Git bundle (`Content-Type: application/x-git-bundle`, `415` otherwise) of at most 50 MiB, with a `Content-Length` (`411` without, `413` over). The server streams it to disk within that length, checks the bundle signature (`422`), and, for the final work, that the bundle's header names the task's branch and nothing else (`422`): the commit it gives is what a human [approves](approvals.md#sensitive-work). At the end, it checks again that the task is still the daemon's.
-- The server keeps the **latest bundle per task**, readable by the server only. Each accepted upload is recorded in the audit log as `task.work_received`, on behalf of the agent, with `final`, the size in bytes and the SHA-256. The [forge connector](forge.md) checks a bundle fully before pushing it.
-- The base bundle comes from the [forge connector](forge.md), one per project, renewed every 2 minutes and after each merge. For a project without a connected repository, the route answers `404` and the daemon refuses tasks with `workspace_unavailable`.
+- An upload is a Git bundle (`Content-Type: application/x-git-bundle`, `415` otherwise) of at most 50 MiB, with a `Content-Length` (`411` without, `413` over). The server streams it to disk within that length, checks the bundle signature (`422`), and, for the final work, that the bundle's header names the task's branch and nothing else (`422`): the commit it gives is what a human [approves](../coordination/approvals.md#sensitive-work). At the end, it checks again that the task is still the daemon's.
+- The server keeps the **latest bundle per task**, readable by the server only. Each accepted upload is recorded in the audit log as `task.work_received`, on behalf of the agent, with `final`, the size in bytes and the SHA-256. The [forge connector](../hosting/forge.md) checks a bundle fully before pushing it.
+- The base bundle comes from the [forge connector](../hosting/forge.md), one per project, renewed every 2 minutes and after each merge. For a project without a connected repository, the route answers `404` and the daemon refuses tasks with `workspace_unavailable`.
 - A server without bundle storage (`SWAIRM_BUNDLE_DIR` unset) answers `503`. The Docker image sets it to a volume.
 
 The daemon sends its token to the configured server only. It uses HTTPS with certificate checks and follows no redirect. It downloads at most 512 MiB for a base bundle, and never sends more than 50 MiB.
@@ -155,4 +155,4 @@ The daemon retries after a network error, a timeout, a protocol error or an HTTP
 
 ## Connection tracking
 
-The server keeps the live connections in memory, one per daemon (`LiveConnections`, single server worker in alpha). Revoking a daemon closes its connection at once ([Daemon registration](daemons.md#revoking-a-daemon)).
+The server keeps the live connections in memory, one per daemon (`LiveConnections`, single server worker in alpha). Revoking a daemon closes its connection at once ([Daemon registration](../operators/daemons.md#revoking-a-daemon)).

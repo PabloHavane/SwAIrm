@@ -234,7 +234,7 @@ class WriteLogbook(Arguments):
     content: Comment
 
 
-# For every agent, working on a task or leading a team (docs/messaging.md).
+# For every agent, working on a task or leading a team (docs/coordination/messaging.md).
 MESSAGING_ARGUMENTS: Final[dict[str, type[Arguments]]] = {
     "send_message": SendMessage,
     "read_messages": ReadMessages,

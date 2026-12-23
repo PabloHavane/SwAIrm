@@ -97,7 +97,7 @@ def test_the_websocket_routes_are_the_daemons_and_the_dashboards() -> None:
 
 
 def test_the_rights_matrix_matches_the_documentation() -> None:
-    page = (ROOT / "docs" / "projects.md").read_text(encoding="utf-8")
+    page = (ROOT / "docs" / "coordination" / "projects.md").read_text(encoding="utf-8")
     documented = {
         action: frozenset(role.strip() for role in roles.split(","))
         for action, roles in re.findall(r"^\| `([a-z_.]+)` \| ([a-z, ]+) \|", page, re.MULTILINE)

@@ -1,4 +1,4 @@
-"""Escalations: an agent's to its superior, and tasks held for humans (docs/escalations.md).
+"""Escalations to an agent's superior, and tasks held for humans (docs/coordination/escalations.md).
 
 The failure ladder itself lives in ``task_lifecycle``: the server climbs it, whatever the
 agents do. Here, an agent asks to wake its direct superior, and an owner or a maintainer

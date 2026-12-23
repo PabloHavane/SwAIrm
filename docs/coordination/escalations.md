@@ -1,6 +1,6 @@
 # Escalations and wakes
 
-A task that keeps failing climbs one agent level, then reaches the humans. The server decides that, never an agent ([ADR 0007](decisions/0007-provisional-default-values.md)). Besides, an agent may ask to wake its direct superior, within a quota.
+A task that keeps failing climbs one agent level, then reaches the humans. The server decides that, never an agent ([ADR 0007](../decisions/0007-provisional-default-values.md)). Besides, an agent may ask to wake its direct superior, within a quota.
 
 ## The failure ladder
 

@@ -1,4 +1,4 @@
-"""Wakes, from the server to the agents that direct (docs/direction.md).
+"""Wakes, from the server to the agents that direct (docs/coordination/direction.md).
 
 At a daemon's heartbeat, the server tells it which of its directors and managers have a
 wake due: a signal without content. The agent's own call (``take_events``) then takes the

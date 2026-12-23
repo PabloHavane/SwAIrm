@@ -1,4 +1,4 @@
-"""The web interface's files (docs/dashboard.md).
+"""The web interface's files (docs/coordination/dashboard.md).
 
 The pages are static: the server fills in nothing, so nothing written by an agent ever
 meets HTML here. The browser gets the data from the API, and shows it as text. The files

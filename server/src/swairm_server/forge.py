@@ -1,4 +1,4 @@
-"""What SwAIrm asks of a forge (ADR 0003, docs/forge.md).
+"""What SwAIrm asks of a forge (ADR 0003, docs/hosting/forge.md).
 
 The interface knows one target, the integration branch: no method takes the name of a branch
 to merge into, so a merge into the approved branch cannot be asked for. ``github``

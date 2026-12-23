@@ -1,4 +1,4 @@
-"""What a director or a manager may do with its tasks and its team (docs/management.md).
+"""What a director or a manager may do with its tasks and team (docs/coordination/management.md).
 
 An agent manages a task when it is the task's manager, or, for a draft (a subtask not
 published yet), when it manages the parent. Every function checks that scope itself and

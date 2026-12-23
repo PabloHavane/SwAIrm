@@ -1,4 +1,4 @@
-"""Decisions that belong to humans: requested by agents, taken by operators (docs/approvals.md).
+"""Decisions for humans: requested by agents, taken by operators (docs/coordination/approvals.md).
 
 An approval row is a request. Nothing it describes happens while it is ``pending``, however
 long that lasts. ``_decide`` is the only code that settles one: it takes the audit chain's
@@ -308,7 +308,7 @@ def _execute_reorganization(
     db: Session, project: Project, approval: Approval, actor: Actor
 ) -> None:
     """Apply the changes in order, under the same rules as a human's own placement: the
-    operator of an agent promoted to manager must have consented (docs/agents.md)."""
+    operator of an agent promoted to manager must have consented (docs/coordination/agents.md)."""
     changes = ProposeReorganization.model_validate(approval.payload).changes
     requester, _ = find_agent(db, project.id, approval.requested_by_id)
     if (problem := out_of_scope(db, requester, changes)) is not None:

@@ -1,4 +1,4 @@
-"""The live view of a project, for its members' browsers (docs/dashboard.md).
+"""The live view of a project, for its members' browsers (docs/coordination/dashboard.md).
 
 A browser opens one WebSocket per project and receives the whole view each time it
 changes. The connection only ever carries that view, one way: every action goes through
@@ -211,7 +211,7 @@ class TaskDetail(BaseModel):
     parent_id: uuid.UUID | None
     depends_on: list[uuid.UUID]
     commit: str | None
-    # Where the work stands on its way to the forge (docs/forge.md).
+    # Where the work stands on its way to the forge (docs/hosting/forge.md).
     delivery_status: str | None
     delivery_detail: str | None
     pull_number: int | None
@@ -246,7 +246,7 @@ class Views:
 def same_origin(origin: str | None, host: str | None) -> bool:
     """Whether the page that opens the connection is this server's own. Browsers send the
     session cookie whatever the page: only the origin tells them apart. Plain HTTP is for a
-    local instance only (docs/tls.md)."""
+    local instance only (docs/hosting/tls.md)."""
     if not origin or not host:
         return False
     try:

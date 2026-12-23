@@ -5,7 +5,7 @@
 
 ## Context
 
-When the director goes offline, its role passes to the interim that the lead owner designated, and comes back when the director does ([Governance](../governance.md)). Issue #31 implements it. Tasks and team members point to the director's place in the chart (`task.manager_id`, `project_agent.reports_to_id`), and the interim may already lead a team of its own.
+When the director goes offline, its role passes to the interim that the lead owner designated, and comes back when the director does ([Governance](../concepts/governance.md)). Issue #31 implements it. Tasks and team members point to the director's place in the chart (`task.manager_id`, `project_agent.reports_to_id`), and the interim may already lead a team of its own.
 
 ## Decision
 

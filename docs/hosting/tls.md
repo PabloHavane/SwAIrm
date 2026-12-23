@@ -4,9 +4,9 @@ A SwAIrm instance is reached over HTTPS only. The server speaks plain HTTP on `1
 
 ## Why it is required
 
-- Session cookies are `Secure` ([Authentication](authentication.md)). Browsers send them only over HTTPS, except to `http://localhost`.
+- Session cookies are `Secure` ([Authentication](../internals/authentication.md)). Browsers send them only over HTTPS, except to `http://localhost`.
 - Passwords and session tokens must never cross a network in clear text.
-- Daemons connect over TLS too ([Architecture](architecture.md)).
+- Daemons connect over TLS too ([Architecture](../concepts/architecture.md)).
 
 ## Caddy
 
@@ -35,7 +35,7 @@ swairm.example.org {
 ```
 
 - When Caddy knows a domain name, it gets a certificate for it and redirects HTTP to HTTPS. Ports 80 and 443 must be reachable from the Internet, and Caddy's data directory must be persistent.
-- `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, passes the original `Host` header, which the [dashboard](dashboard.md) needs, and by default ignores the values a client sends.
+- `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, passes the original `Host` header, which the [dashboard](../coordination/dashboard.md) needs, and by default ignores the values a client sends.
 - The `servers` block and `max_conns_per_host` bound slow and numerous clients: see [Connection limits](#connection-limits).
 - The `Strict-Transport-Security` header tells browsers to use HTTPS only for this domain for one year. Add it once HTTPS works: browsers remember it.
 
@@ -55,7 +55,7 @@ Then set it in `.env`, for example `FORWARDED_ALLOW_IPS=172.18.0.1`, and restart
 
 ## Connection limits
 
-The server's [rate limits](authentication.md) count requests per client address. They do not see a client that opens connections and sends nothing, or slowly, nor how long each request lasts, so the proxy, uvicorn and the server bound these. The values are provisional technical limits.
+The server's [rate limits](../internals/authentication.md) count requests per client address. They do not see a client that opens connections and sends nothing, or slowly, nor how long each request lasts, so the proxy, uvicorn and the server bound these. The values are provisional technical limits.
 
 | Where | Option | Effect |
 |---|---|---|
@@ -64,7 +64,7 @@ The server's [rate limits](authentication.md) count requests per client address.
 | Caddy | `idle 2m` | Closes a connection without a request for that long. Caddy's default is 5 minutes |
 | Caddy | `max_header_size 16KB` | Refuses larger headers (431) |
 | Caddy | `max_conns_per_host 400` | At most 400 requests in progress to the server, WebSocket handshakes included; the next ones wait for a place. An open WebSocket no longer counts. No limit by default |
-| Server | 20 seconds and 1 MiB per request body | Answers 408 to a body that takes longer, 413 to a larger one, before it even checks who is calling. When it answers without reading the whole body, it closes the connection. An upload of work has [its own limits](daemon-protocol.md), once the daemon is authenticated |
+| Server | 20 seconds and 1 MiB per request body | Answers 408 to a body that takes longer, 413 to a larger one, before it even checks who is calling. When it answers without reading the whole body, it closes the connection. An upload of work has [its own limits](../internals/daemon-protocol.md), once the daemon is authenticated |
 | Server | 40 requests in progress per client address | Answers 429 with `Retry-After: 1` to the next ones, until one ends. An IPv6 client is its /64 block, as for the rate limits. The health check and WebSockets are not counted |
 | uvicorn | `--limit-concurrency 512` | Beyond 512 connections, answers 503 to HTTP requests at once. Open WebSockets count, but a WebSocket handshake is not refused by it |
 | uvicorn | `--timeout-keep-alive 5` | Closes a connection without a request for 5 seconds |
@@ -93,4 +93,4 @@ Source for uvicorn: its [settings](https://uvicorn.dev/settings/).
 
 ## Request size
 
-Daemons upload Git bundles of up to 50 MiB to `PUT /api/daemon/tasks/{task_id}/work` ([Bundles](daemon-protocol.md#bundles)). If your proxy limits request bodies, allow at least that much on this route. The server checks the size itself.
+Daemons upload Git bundles of up to 50 MiB to `PUT /api/daemon/tasks/{task_id}/work` ([Bundles](../internals/daemon-protocol.md#bundles)). If your proxy limits request bodies, allow at least that much on this route. The server checks the size itself.

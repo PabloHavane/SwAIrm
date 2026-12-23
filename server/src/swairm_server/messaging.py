@@ -1,4 +1,4 @@
-"""Team channels and the director's logbook (docs/messaging.md).
+"""Team channels and the director's logbook (docs/coordination/messaging.md).
 
 Each manager or director has one team channel, shared with the agents who report to it.
 The logbook has one writer, the director, and every agent of the project reads it. What

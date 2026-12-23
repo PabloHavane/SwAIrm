@@ -2,7 +2,7 @@
 
 Every message is one JSON text frame with a ``type`` field. Each side validates every
 message it receives against these schemas and refuses anything else: unknown types,
-unknown fields, wrong types, oversized frames (docs/daemon-protocol.md).
+unknown fields, wrong types, oversized frames (docs/internals/daemon-protocol.md).
 
 The protocol is versioned by ``PROTOCOL_VERSION``. The daemon announces its version
 in ``hello``; the server refuses a version it does not speak.
@@ -25,7 +25,7 @@ HELLO_TIMEOUT_SECONDS: Final = 10
 # WebSocket close code for a refused connection or message (RFC 6455: policy violation).
 CLOSE_POLICY_VIOLATION: Final = 1008
 
-# Git bundles travel over HTTPS, outside the WebSocket (docs/daemon-protocol.md).
+# Git bundles travel over HTTPS, outside the WebSocket (docs/internals/daemon-protocol.md).
 # Technical caps, applied by both sides: a work bundle the daemon sends, and the
 # base bundle it downloads to create a task workspace.
 # A task offer fits one message (MAX_MESSAGE_BYTES), even with every character escaped.
@@ -37,12 +37,12 @@ MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
 # The only branch a bundle of a task's work carries.
 TASK_REF: Final = "refs/heads/task"
 # The longest task duration a local policy may set. The server releases a task held
-# for longer than this, plus a margin (docs/task-lifecycle.md).
+# for longer than this, plus a margin (docs/coordination/task-lifecycle.md).
 MAX_TASK_MINUTES: Final = 24 * 60
 MAX_BASE_BUNDLE_BYTES: Final = 512 * 1024 * 1024
 BUNDLE_MEDIA_TYPE: Final = "application/x-git-bundle"
 
-# The server's MCP endpoint (docs/server-tools.md): one stateless MCP request per
+# The server's MCP endpoint (docs/internals/server-tools.md): one stateless MCP request per
 # HTTP POST, with a JSON answer. The daemon names the task its agent is working on.
 MCP_PATH: Final = "/api/daemon/mcp"
 MCP_TASK_HEADER: Final = "SwAIrm-Task"
@@ -56,7 +56,7 @@ AGENT_EMAIL_PATTERN: Final = r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,
 
 ErrorCode = Literal["malformed_message", "unexpected_message", "unsupported_protocol"]
 
-# What the daemon's local policy did, reported to the server (docs/daemon-policy.md).
+# What the daemon's local policy did, reported to the server (docs/operators/daemon-policy.md).
 # No control character, line separator, character that changes the direction of the text or
 # that shows nothing: they could disguise a title in a terminal or a prompt.
 _DISGUISES: Final = (

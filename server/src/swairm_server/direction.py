@@ -1,4 +1,4 @@
-"""Who is there, and who directs the project now (docs/direction.md).
+"""Who is there, and who directs the project now (docs/coordination/direction.md).
 
 An agent's presence follows its daemon: its connection, its heartbeats and its operator's
 local commands. When the director is away, its seat passes to the interim the lead owner

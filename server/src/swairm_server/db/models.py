@@ -1,4 +1,4 @@
-"""Alpha tables of the data model (docs/data-model.md, ADR 0009).
+"""Alpha tables of the data model (docs/concepts/data-model.md, ADR 0009).
 
 The schema itself is created by the Alembic migrations; these declarations
 mirror it for the application, and a test checks that both stay identical.
@@ -100,7 +100,7 @@ class Operator(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     display_name: Mapped[str] = mapped_column(Text)
     email: Mapped[str] = mapped_column(Text)
-    # Argon2id hash of the password (docs/authentication.md); never the password itself.
+    # Argon2id hash of the password (docs/internals/authentication.md); never the password itself.
     password_hash: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
 
@@ -145,7 +145,7 @@ class Daemon(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What the daemon last said of its agents, and what its operator asked for on the
-    # server (docs/operator-controls.md): the stricter of the two holds.
+    # server (docs/operators/operator-controls.md): the stricter of the two holds.
     reported: Mapped[str] = mapped_column(Text, server_default="online")
     hold: Mapped[str] = mapped_column(Text, server_default="none")
     # The operator's limits on the server; none by default. The local policy still applies.
@@ -218,7 +218,7 @@ class Project(Base):
     lead_owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operator.id"))
     lead_owner_name: Mapped[str] = mapped_column(Text)
     interim_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
-    # Who directs now (docs/direction.md): the director, its interim, or nobody.
+    # Who directs now (docs/coordination/direction.md): the director, its interim, or nobody.
     direction: Mapped[str] = mapped_column(Text, server_default="director")
     created_at: Mapped[datetime] = _created_at()
 
@@ -531,7 +531,7 @@ class Approval(Base):
 
 class ForgeRepository(Base):
     """The repository a project's work goes to. Written by the instance's administrator
-    only: the server's role may read it, not change it (docs/forge.md)."""
+    only: the server's role may read it, not change it (docs/hosting/forge.md)."""
 
     __tablename__ = "forge_repository"
 
@@ -670,7 +670,7 @@ class WakeRequest(Base):
 
 
 class AuditEvent(Base):
-    """The audit log: append-only and hash-chained (docs/audit-log.md).
+    """The audit log: append-only and hash-chained (docs/internals/audit-log.md).
 
     Write it only through ``swairm_server.audit.record_event``. The database refuses
     updates, deletes and truncation (migration 0002).

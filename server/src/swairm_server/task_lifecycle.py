@@ -48,7 +48,8 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "assigned": frozenset({"in_progress", "ready", "cancelled"}),
     "in_progress": frozenset({"in_review", "ready", "failed", "cancelled"}),
     "in_review": frozenset({"done", "awaiting_approval", "ready", "failed", "cancelled"}),
-    "awaiting_approval": frozenset({"done", "ready", "failed", "cancelled"}),
+    # Back to review when its request is cancelled.
+    "awaiting_approval": frozenset({"in_review", "done", "ready", "failed", "cancelled"}),
     "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
     "cancelled": frozenset(),

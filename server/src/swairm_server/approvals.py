@@ -533,7 +533,9 @@ def build_router() -> APIRouter:
     def list_approvals(
         access: CanRead,
         db: Db,
-        decision: Annotated[Literal["pending", "approved", "rejected"], Query()] = "pending",
+        decision: Annotated[
+            Literal["pending", "approved", "rejected", "cancelled"], Query()
+        ] = "pending",
     ) -> list[ApprovalInfo]:
         """Pending requests, oldest first; or settled ones, latest first."""
         order = (

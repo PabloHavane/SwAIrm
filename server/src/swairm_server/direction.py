@@ -19,7 +19,15 @@ from sqlalchemy import ColumnElement, and_, case, exists, or_, select
 from sqlalchemy.orm import Session
 
 from swairm_server.audit import record_event
-from swairm_server.db.models import Agent, Daemon, Membership, Project, ProjectAgent, Task
+from swairm_server.db.models import (
+    Agent,
+    Approval,
+    Daemon,
+    Membership,
+    Project,
+    ProjectAgent,
+    Task,
+)
 from swairm_server.projects import INTERIM_ROLES
 from swairm_server.task_lifecycle import HELD, SYSTEM, transition
 from swairm_server.wakes import notify
@@ -114,7 +122,10 @@ def daemon_commanded(db: Session, daemon_id: uuid.UUID, event: str) -> None:
             db, _agents_of(db, daemon_id), "paused" if event == "paused" else "online", event
         )
     elif event in ("withdrawn", "emergency_stop"):
-        withdraw(db, _agents_of(db, daemon_id), event)
+        agents = _agents_of(db, daemon_id)
+        withdraw(db, agents, event)
+        if event == "emergency_stop":
+            _cancel_requests(db, agents)
 
 
 def withdraw(db: Session, agents: Sequence[Agent], reason: str) -> None:
@@ -134,6 +145,38 @@ def withdraw(db: Session, agents: Sequence[Agent], reason: str) -> None:
             task.reserved_for_id = None
         transition(db, task, "ready", SYSTEM, reason)
         notify(db, task.manager_id, f"Task {task.id} is ready again: its worker left.")
+
+
+def _cancel_requests(db: Session, agents: Sequence[Agent]) -> None:
+    """An emergency stop cancels what the agents were asking of humans (ADR 0006). Work
+    they had accepted goes back to review."""
+    requests = db.scalars(
+        select(Approval)
+        .join(ProjectAgent, ProjectAgent.id == Approval.requested_by_id)
+        .where(
+            ProjectAgent.agent_id.in_([agent.id for agent in agents]),
+            Approval.decision == "pending",
+        )
+        .order_by(Approval.id)
+    ).all()
+    for request in requests:
+        request.decision, request.decided_at = "cancelled", datetime.now(UTC)
+        db.flush()
+        record_event(
+            db,
+            actor_type="system",
+            actor_id=None,
+            actor_name="server",
+            action="approval.cancelled",
+            target=f"approval:{request.id}",
+            details={"kind": request.kind, "reason": "emergency_stop"},
+            project_id=request.project_id,
+        )
+        if request.task_id is None:
+            continue
+        task = db.get_one(Task, request.task_id, with_for_update=True, populate_existing=True)
+        if task.status == "awaiting_approval":
+            transition(db, task, "in_review", SYSTEM, "request_cancelled")
 
 
 def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[uuid.UUID]:

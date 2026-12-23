@@ -478,7 +478,7 @@ class Approval(Base):
         ),
         CheckConstraint(
             "(decision = 'pending') = (decided_at IS NULL)"
-            " AND (decision = 'pending') = (decided_by_operator_id IS NULL)",
+            " AND (decision IN ('approved', 'rejected')) = (decided_by_operator_id IS NOT NULL)",
             name="decided_by_a_human",
         ),
         CheckConstraint(

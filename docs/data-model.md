@@ -195,7 +195,7 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 | `wake_request.kind` | `progress`, `escalation`, `event` |
 | `message.channel` | `logbook`, `team`, `direct` |
 | `approval.kind` | `plan`, `reorganization`, `merge_main`, `sensitive_action` |
-| `approval.decision` | `pending`, `approved`, `rejected` |
+| `approval.decision` | `pending`, `approved`, `rejected`, `cancelled` |
 | `approval.matched_rules` | `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `S7`, `S8`, `S9`, `large_diff`, `flag` |
 | `audit_event.actor_type` | `operator`, `agent`, `system` |
 
@@ -214,7 +214,7 @@ Decisions and escalations are steps, not task statuses.
 - `task.escalation` is how far a failing task climbed ([Escalations](escalations.md)). It never goes back, and a subtask starts from its parent's.
 - `task.deliverable_ref` identifies the last submitted work: for a Git workspace, the commit its bundle announces.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
-- An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
+- An approval is `pending` exactly when it has no `decided_at`. An approved or rejected one always names the human who decided, in `decided_by_operator_id`; a `cancelled` one never does: the server cancels the requests of an agent that was stopped ([Withdrawal](direction.md#withdrawal)). That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
 - `wake_request`: the wakes an agent caused in the last hour (its distinct `delivered_at`) count against its `wake_quota`; requests beyond the quota stay with an empty `delivered_at` until the next wake, never dropped. A request of kind `event` comes from the server: it has no `from_agent_id` and no quota. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).

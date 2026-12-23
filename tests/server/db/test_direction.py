@@ -18,6 +18,7 @@ from swairm_server.bundles import BundleStore
 from swairm_server.daemon_link import PATH
 from swairm_server.db.models import (
     Agent,
+    Approval,
     AuditEvent,
     Daemon,
     Membership,
@@ -202,6 +203,30 @@ def test_a_revoked_daemons_tasks_are_taken_back(engine: Engine, cast: Cast) -> N
     _beat(engine, cast.ada)
     assert _status(engine, held).status == "ready"
     assert _presence(engine, cast.interim) == "stopped"
+
+
+@pytest.mark.parametrize("event", ["emergency_stop", "withdrawn"])
+def test_an_emergency_stop_cancels_what_the_agent_asked_of_humans(
+    client: TestClient, engine: Engine, cast: Cast, event: str
+) -> None:
+    task_id = _task(
+        engine,
+        cast.ada,
+        status="in_review",
+        manager=cast.director,
+        assignee_id=cast.bob.worker_id,
+        deliverable_ref="a" * 40,
+    )
+    director = Manager(client, cast.ada, cast.director)
+    director.ok("review_deliverable", task_id=str(task_id), decision="accept")
+    director.ok("request_approval", kind="merge_main", justification="j", commit_sha="b" * 40)
+    _command(engine, cast.ada, event)
+    with Session(engine) as db:
+        rows = db.scalars(select(Approval)).all()
+        stopped = event == "emergency_stop"
+        assert [row.decision for row in rows] == ["cancelled" if stopped else "pending"] * 2
+        assert all(row.decided_by_operator_id is None for row in rows)
+    assert _status(engine, task_id).status == ("in_review" if stopped else "awaiting_approval")
 
 
 # --- Interim -------------------------------------------------------------------------

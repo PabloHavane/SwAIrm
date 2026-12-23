@@ -23,7 +23,7 @@ When an agent is withdrawn or stopped, or its daemon revoked, each task it holds
 - a reservation for that worker is lifted, so that the team may take the task;
 - the work already sent is kept ([Bundles](daemon-protocol.md#bundles)), and the task's manager is woken.
 
-On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. Work submitted for review is not touched.
+On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`). Work submitted for review is not touched.
 
 An `offline` worker keeps its task: its daemon may come back. The [deadline](task-lifecycle.md) takes it back in the end.
 
@@ -82,9 +82,10 @@ The daemon serves it in a session started with `swairm-daemon mcp --agent <proje
 | `agent.status_changed` | From, to, reason |
 | `project.direction_changed` | From, to |
 | `project.status_changed` | From, to |
+| `approval.cancelled` | Kind, reason |
 | `project.objective_changed` | `sha256` |
 
-The first three are on behalf of the server. Tasks given back appear as `task.status_changed`, with the reason `withdrawn`, `emergency_stop` or `daemon_revoked`.
+All but the last are on behalf of the server. Tasks given back appear as `task.status_changed`, with the reason `withdrawn`, `emergency_stop` or `daemon_revoked`.
 
 ## Limits
 

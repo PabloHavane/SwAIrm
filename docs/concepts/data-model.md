@@ -1,6 +1,6 @@
 # Data model
 
-The server stores the project's shared state in PostgreSQL: who takes part, which agents, which tasks, who approved what. This page gives the alpha model as a conceptual data model (MCD) and a logical data model (MLD), following the Merise method. The schema is built by the Alembic migrations in `migrations/` and declared in `server/src/swairm_server/db/models.py`; storage choices are in [ADR 0009](decisions/0009-data-access-and-schema-conventions.md). Names are in English; the names of operators and agents are copied into the tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
+The server stores the project's shared state in PostgreSQL: who takes part, which agents, which tasks, who approved what. This page gives the alpha model as a conceptual data model (MCD) and a logical data model (MLD), following the Merise method. The schema is built by the Alembic migrations in `migrations/` and declared in `server/src/swairm_server/db/models.py`; storage choices are in [ADR 0009](../decisions/0009-data-access-and-schema-conventions.md). Names are in English; the names of operators and agents are copied into the tables (`operator_name`, `assignee_name`…) so rows are readable without joins.
 
 ## Tables
 
@@ -174,7 +174,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 
 ## Project settings
 
-All configurable per project by Owners and Maintainers ([ADR 0007](decisions/0007-provisional-default-values.md)). The database applies the defaults and refuses invalid values:
+All configurable per project by Owners and Maintainers ([ADR 0007](../decisions/0007-provisional-default-values.md)). The database applies the defaults and refuses invalid values:
 
 | Column | Type | Default | Database check |
 |---|---|---|---|
@@ -189,7 +189,7 @@ All configurable per project by Owners and Maintainers ([ADR 0007](decisions/000
 | `approval_timeout` | interval | 24 hours | > 0 |
 | `large_diff_lines` | integer | 1,000 | between 1 and 1,000: lowered, never raised |
 | `large_diff_deleted_files` | integer | 20 | between 1 and 20: lowered, never raised |
-| `sensitive_patterns` | text array | empty | none: the server checks the [patterns](forge.md#project-patterns) |
+| `sensitive_patterns` | text array | empty | none: the server checks the [patterns](../hosting/forge.md#project-patterns) |
 
 ## Values
 
@@ -218,8 +218,8 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 Decisions and escalations are steps, not task statuses.
 
 - `agent.status`: `stopped` is the operator's emergency stop; `paused` is a pause set by the operator.
-- `message.channel`: `logbook` is the director's journal; `team` is one channel per manager or director, named by `team_id`, which only this channel has; `direct` reaches one agent, named by `recipient_id`, which only this channel has. Who may write to which channel is enforced by the server ([Messaging](messaging.md)).
-- `approval.matched_rules`: the sensitive-action rules matched by the server's analysis ([Security model](security.md#default-rules)), `large_diff` for the thresholds above, `flag` for a reviewer's or an operator's flag.
+- `message.channel`: `logbook` is the director's journal; `team` is one channel per manager or director, named by `team_id`, which only this channel has; `direct` reaches one agent, named by `recipient_id`, which only this channel has. Who may write to which channel is enforced by the server ([Messaging](../coordination/messaging.md)).
+- `approval.matched_rules`: the sensitive-action rules matched by the server's analysis ([Security model](../security.md#default-rules)), `large_diff` for the thresholds above, `flag` for a reviewer's or an operator's flag.
 
 ## Rules on columns
 
@@ -227,29 +227,29 @@ Decisions and escalations are steps, not task statuses.
 - `task.updated_at` changes on every update; `task.completed_at` is set when the task reaches `done`, `failed` or `cancelled`.
 - `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
 - `approval.payload` (JSON) is what an approval executes: a plan's tasks or a reorganization's changes, required for those kinds. An approval of kind `sensitive_action` names its task. At most one plan per project and one `sensitive_action` per task are `pending`.
-- `task.escalation` is how far a failing task climbed ([Escalations](escalations.md)). It never goes back, and a subtask starts from its parent's.
+- `task.escalation` is how far a failing task climbed ([Escalations](../coordination/escalations.md)). It never goes back, and a subtask starts from its parent's.
 - `task.deliverable_ref` identifies the last submitted work: for a Git workspace, the commit its bundle announces.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
-- An approval is `pending` exactly when it has no `decided_at`. An approved or rejected one always names the human who decided, in `decided_by_operator_id`; a `cancelled` one never does: the server cancels the requests of an agent that was stopped ([Withdrawal](direction.md#withdrawal)). That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
-- `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
+- An approval is `pending` exactly when it has no `decided_at`. An approved or rejected one always names the human who decided, in `decided_by_operator_id`; a `cancelled` one never does: the server cancels the requests of an agent that was stopped ([Withdrawal](../coordination/direction.md#withdrawal)). That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
+- `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](../coordination/agents.md)).
 - `wake_request`: the wakes an agent caused in the last hour (its distinct `delivered_at`) count against its `wake_quota`; requests beyond the quota stay with an empty `delivered_at` until the next wake, never dropped. A request of kind `event` comes from the server: it has no `from_agent_id`, and a quota applies only to those about an agent's presence (`about_agent_id`), of which one waits at a time. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
-- `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).
-- `delivery` follows the last work received ([Forge connector](forge.md)): `matched_rules` takes the values of `approval.matched_rules` without `flag`, `branch_round` counts the work branches of the task, and `accepted_by_id` is the reviewer whose emergency stop takes the merge back. It is required to be `merging`.
+- `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](../coordination/management.md)).
+- `delivery` follows the last work received ([Forge connector](../hosting/forge.md)): `matched_rules` takes the values of `approval.matched_rules` without `flag`, `branch_round` counts the work branches of the task, and `accepted_by_id` is the reviewer whose emergency stop takes the merge back. It is required to be `merging`.
 - `delivery.patch`, `delivery.analysis`, `message.content`, `approval.justification`, `approval.payload`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
 
 ## Security-relevant columns
 
-- `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](authentication.md).
-- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at`, `revoked_at`, `reported`, `hold` and limits, and never deletes one. See [Daemon registration](daemons.md).
-- `daemon.reported` (`online`, `paused`, `stopped`) is what the daemon last said of its agents; `daemon.hold` (`none`, `paused`, `withdrawn`, `stopped`), `max_concurrent_tasks` and `max_task_minutes` are what its operator asked for on the server. See [Operator controls](operator-controls.md).
+- `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](../internals/authentication.md).
+- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at`, `revoked_at`, `reported`, `hold` and limits, and never deletes one. See [Daemon registration](../operators/daemons.md).
+- `daemon.reported` (`online`, `paused`, `stopped`) is what the daemon last said of its agents; `daemon.hold` (`none`, `paused`, `withdrawn`, `stopped`), `max_concurrent_tasks` and `max_task_minutes` are what its operator asked for on the server. See [Operator controls](../operators/operator-controls.md).
 - `message`: the `swairm_app` role may only read and insert, so that a message, the logbook included, stays as written.
-- `forge_repository`: the `swairm_app` role may only read it. The instance's administrator connects repositories ([Setup](forge.md#setup)).
-- `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).
-- `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).
+- `forge_repository`: the `swairm_app` role may only read it. The instance's administrator connects repositories ([Setup](../hosting/forge.md#setup)).
+- `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](../internals/audit-log.md).
+- `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](../decisions/0006-sensitive-actions.md)).
 - Composite foreign keys keep every reference inside one project (see above): a defense in depth behind the server's own checks.
 
 ## See also
 
 - [Governance](governance.md): who may do what.
-- [Security model](security.md)
+- [Security model](../security.md)
 - [Glossary](glossary.md)

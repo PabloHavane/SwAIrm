@@ -6,13 +6,13 @@ connection, any request that carries an ``Origin`` header (browsers always send
 one, answered 403), exceeds the rate limit (429), or presents an unknown or revoked
 token (401). It then
 registers the connection, so that a revocation can close it, and checks the token
-again, so that a revocation committed in between is not missed (docs/daemons.md).
+again, so that a revocation committed in between is not missed (docs/operators/daemons.md).
 
 Every frame is validated against ``swairm_shared.protocol``; anything else closes
 the connection. At each heartbeat the server assigns ready tasks to the daemon's idle
 workers and offers them; the daemon's ``task_accepted`` and ``task_refused`` reports
 answer those offers. The operator's local commands change their agents' presence, and a
-withdrawal or a stop gives their tasks back (docs/direction.md).
+withdrawal or a stop gives their tasks back (docs/coordination/direction.md).
 """
 
 import time

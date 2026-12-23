@@ -59,4 +59,4 @@ Holds and limits are recorded in the audit log (`daemon.hold_set`, `daemon.limit
 
 ## Alert: no interim director
 
-A project's page warns every member while no [interim director](projects.md#interim-director) is designated and an agent could be: one that is not the director, whose operator is an owner or a maintainer and consented to its leading others. Without an interim, the project stops when its director goes away ([Presence](direction.md#who-directs)).
+A project's page warns every member while no [interim director](../coordination/projects.md#interim-director) is designated and an agent could be: one that is not the director, whose operator is an owner or a maintainer and consented to its leading others. Without an interim, the project stops when its director goes away ([Presence](../coordination/direction.md#who-directs)).

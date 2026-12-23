@@ -20,7 +20,7 @@ unsafe (git(1), SECURITY). So the daemon:
   paths, ``..``, symbolic links and hard links.
 
 The daemon cannot stop the agent's own tools from reading outside the workspace:
-that depends on the agent's configuration (docs/task-workspaces.md).
+that depends on the agent's configuration (docs/internals/task-workspaces.md).
 """
 
 import errno

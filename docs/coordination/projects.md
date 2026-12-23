@@ -1,6 +1,6 @@
 # Projects and members
 
-An operator creates a project and becomes its lead owner. Members are added with a human role (`owner`, `maintainer`, `developer`, `observer`), and the server checks that role on every request, refusing by default. Role rights come from [Governance](governance.md). This page lists the API and the exact rules.
+An operator creates a project and becomes its lead owner. Members are added with a human role (`owner`, `maintainer`, `developer`, `observer`), and the server checks that role on every request, refusing by default. Role rights come from [Governance](../concepts/governance.md). This page lists the API and the exact rules.
 
 ## Rights matrix
 
@@ -15,7 +15,7 @@ Each project route declares one action. The server refuses an action unless the 
 | `messages.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/messages` |
 | `escalations.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/escalations` |
 | `escalations.decide` | owner, maintainer | `POST /api/projects/{id}/escalations/{task_id}` |
-| `deliverables.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/forge`, `GET .../tasks/{task_id}/patch` ([Forge connector](forge.md)) |
+| `deliverables.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/forge`, `GET .../tasks/{task_id}/patch` ([Forge connector](../hosting/forge.md)) |
 | `members.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/members` |
 | `task.work` | owner, maintainer, developer | none: the operator's agents may take and work on tasks ([Task lifecycle](task-lifecycle.md)) |
 | `agents.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/agents` |
@@ -26,7 +26,7 @@ Each project route declares one action. The server refuses an action unless the 
 | `members.invite_owner` | owner | the same route, with `"role": "owner"` |
 | `members.change_role` | owner | `PATCH /api/projects/{id}/members/{operator_id}` |
 | `members.remove` | owner | `DELETE /api/projects/{id}/members/{operator_id}` |
-| `project.set_patterns` | owner, maintainer | `PUT /api/projects/{id}/sensitive-patterns` ([Project patterns](forge.md#project-patterns)) |
+| `project.set_patterns` | owner, maintainer | `PUT /api/projects/{id}/sensitive-patterns` ([Project patterns](../hosting/forge.md#project-patterns)) |
 | `project.set_interim` | owner | `PUT /api/projects/{id}/interim` (lead owner only) |
 | `project.set_objective` | owner | `PUT /api/projects/{id}/objective` ([Changing the goal](direction.md#changing-the-goal)) |
 
@@ -45,9 +45,9 @@ X-CSRF-Token: <the session's CSRF token>
 ```
 
 - Any signed-in operator may create a project. They become its lead owner and an owner member, in the same transaction.
-- `workspace_type` is `git`, the only type in alpha. `workspace_ref` names the workspace, such as a repository. It is a label for humans: the repository the server uses is connected by the instance's administrator ([Forge connector](forge.md#setup)).
+- `workspace_type` is `git`, the only type in alpha. `workspace_ref` names the workspace, such as a repository. It is a label for humans: the repository the server uses is connected by the instance's administrator ([Forge connector](../hosting/forge.md#setup)).
 - Limits: name up to 200 characters, objective up to 10,000, workspace reference up to 500. Control characters are refused, except newlines and tabs.
-- Project settings take their defaults from [ADR 0007](decisions/0007-provisional-default-values.md).
+- Project settings take their defaults from [ADR 0007](../decisions/0007-provisional-default-values.md).
 - `GET /api/projects` lists the projects the caller is a member of, with their role in each.
 
 ## Members
@@ -55,8 +55,8 @@ X-CSRF-Token: <the session's CSRF token>
 - **Adding**: `POST /api/projects/{id}/members` with `{"email": ..., "role": ...}` adds an existing operator. Owners may add any role. Maintainers may add maintainers, developers and observers, never owners.
   - Unknown email: 404.
   - Already a member: 409.
-  - Invitation-only registration, which invites people without an account, is planned for the beta ([Roadmap](roadmap.md)).
-- **Changing a role**: owners only. Any owner may change another owner's role, except the lead owner's: the lead owner always stays an owner (409 otherwise), so a project always has one. Settling conflicts between owners is the mediator's role, planned for the beta ([Governance](governance.md)).
+  - Invitation-only registration, which invites people without an account, is planned for the beta ([Roadmap](../roadmap.md)).
+- **Changing a role**: owners only. Any owner may change another owner's role, except the lead owner's: the lead owner always stays an owner (409 otherwise), so a project always has one. Settling conflicts between owners is the mediator's role, planned for the beta ([Governance](../concepts/governance.md)).
   - A member whose agent is the interim director cannot be demoted below maintainer (409): designate another interim first.
 - **Removing**: owners only. The server refuses (409):
   - to remove the lead owner;

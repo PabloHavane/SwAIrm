@@ -65,5 +65,5 @@ Candidates, not commitments:
 
 ## See also
 
-- [Vision](vision.md)
-- [Architecture](architecture.md)
+- [Vision](concepts/vision.md)
+- [Architecture](concepts/architecture.md)

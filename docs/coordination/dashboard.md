@@ -4,14 +4,14 @@ Operators follow their projects in a browser, at the root of the server's addres
 
 ## What it shows
 
-After signing in ([Authentication](authentication.md)), an operator sees the projects they are a member of. A project's page shows, to every role:
+After signing in ([Authentication](../internals/authentication.md)), an operator sees the projects they are a member of. A project's page shows, to every role:
 
 - its goal, its status, who directs it, the interim, and how many decisions wait for a human;
-- the tasks by state, with their worker, manager, failures and escalation. Closed tasks are limited to the last 50. A task opens on its description, its last feedback, its commit and, with a [connected repository](forge.md), a link to its patch;
+- the tasks by state, with their worker, manager, failures and escalation. Closed tasks are limited to the last 50. A task opens on its description, its last feedback, its commit and, with a [connected repository](../hosting/forge.md), a link to its patch;
 - the organization chart, with each agent's presence and operator;
 - the last 30 entries of the director's logbook.
 
-The page is read-only, and warns while [no interim is named](operator-controls.md#alert-no-interim-director). **My agents** leads to the [operator's own controls](operator-controls.md). The number of requests that wait for a decision leads to the approvals.
+The page is read-only, and warns while [no interim is named](../operators/operator-controls.md#alert-no-interim-director). **My agents** leads to the [operator's own controls](../operators/operator-controls.md). The number of requests that wait for a decision leads to the approvals.
 
 ## Approvals
 
@@ -35,7 +35,7 @@ Only owners and maintainers see the form. Approving is hidden, with the reason, 
 | closed with 4401 | No valid session, at the start or later: the page asks to sign in again. Past 10 connections a minute without a session from one address, the server answers 429 instead |
 | closed with 4404 | No such project, or the operator is not a member (any more) |
 
-- Browsers send the session cookie with a WebSocket whatever page opens it, so the server checks the origin. A reverse proxy must pass the `Host` header as it received it ([TLS](tls.md)).
+- Browsers send the session cookie with a WebSocket whatever page opens it, so the server checks the origin. A reverse proxy must pass the `Host` header as it received it ([TLS](../hosting/tls.md)).
 - The session and the membership are checked again before each look. Signing out or removing a member ends the view within seconds.
 - An open page is not activity, even when it reconnects: the session still ends after an hour without a request.
 

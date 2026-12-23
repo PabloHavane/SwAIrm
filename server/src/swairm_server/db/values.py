@@ -1,7 +1,7 @@
-"""Allowed values of the enumerated columns (docs/data-model.md, Values).
+"""Allowed values of the enumerated columns (docs/concepts/data-model.md, Values).
 
 Stored as text with a CHECK constraint (ADR 0009). Keep these tuples, the
-migrations and docs/data-model.md in step: a test compares them.
+migrations and docs/concepts/data-model.md in step: a test compares them.
 """
 
 from typing import Final
@@ -13,7 +13,7 @@ AGENT_STATUSES: Final = ("online", "offline", "paused", "stopped")
 DAEMON_REPORTS: Final = ("online", "paused", "stopped")
 DAEMON_HOLDS: Final = ("none", "paused", "withdrawn", "stopped")
 PROJECT_STATUSES: Final = ("active", "standby", "archived")
-# Who directs the project now (docs/direction.md).
+# Who directs the project now (docs/coordination/direction.md).
 DIRECTIONS: Final = ("director", "interim", "none")
 WORKSPACE_TYPES: Final = ("git",)
 TASK_STATUSES: Final = (
@@ -48,7 +48,7 @@ SENSITIVE_RULES: Final = (
 )
 # How far a failing task climbed (ADR 0007); it never goes down.
 TASK_ESCALATIONS: Final = ("none", "superior", "human")
-# Where a task's work stands between its bundle and the forge (docs/forge.md).
+# Where a task's work stands between its bundle and the forge (docs/hosting/forge.md).
 DELIVERY_STATUSES: Final = (
     "received",
     "sending",

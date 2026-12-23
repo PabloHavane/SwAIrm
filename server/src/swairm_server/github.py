@@ -1,4 +1,4 @@
-"""The GitHub implementation of ``forge``, as a GitHub App (ADR 0003, docs/forge.md).
+"""The GitHub implementation of ``forge``, as a GitHub App (ADR 0003, docs/hosting/forge.md).
 
 The App's private key stays in a file only the server reads. It signs short-lived JSON web
 tokens, exchanged for installation tokens limited to one repository and to the permissions

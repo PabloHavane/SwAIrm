@@ -1,4 +1,4 @@
-"""The daemon's tasks: offers, workspaces and the work they send (docs/daemon-protocol.md).
+"""The daemon's tasks: offers, workspaces and work sent (docs/internals/daemon-protocol.md).
 
 - A task offer from the server goes through the local policy first. Once accepted,
   the daemon downloads the task's base bundle, creates the task workspace and
@@ -11,7 +11,7 @@
   history) or work the server refuses ends its task for good: the daemon abandons
   it and reports ``task_abandoned`` (``workspace_refused`` or ``work_refused``).
   It never retries quietly.
-- The agent takes an accepted task with ``wait_for_task`` (docs/agent-tools.md): the
+- The agent takes an accepted task with ``wait_for_task`` (docs/internals/agent-tools.md): the
   task is then bound to that agent session, and to no other, until the session ends
   or the task does.
 """

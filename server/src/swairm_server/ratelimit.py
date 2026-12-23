@@ -1,4 +1,4 @@
-"""In-memory rate limiting (docs/authentication.md#rate-limiting).
+"""In-memory rate limiting (docs/internals/authentication.md#rate-limiting).
 
 The alpha runs a single server worker, so counters live in the process. Each
 limiter counts events per key (a client address, an account) in a sliding window.

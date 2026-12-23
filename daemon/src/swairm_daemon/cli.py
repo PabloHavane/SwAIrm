@@ -5,7 +5,7 @@
     swairm-daemon mcp       (started by the agent: its stdio MCP server)
 
 In the terminal running the daemon, Ctrl+C is the emergency stop and Ctrl+\\ withdraws
-the agent. The commands work from any terminal of the same user (docs/daemon-policy.md).
+the agent. The commands work from any terminal of the same user (docs/operators/daemon-policy.md).
 """
 
 import argparse
@@ -238,7 +238,7 @@ def _run(args: argparse.Namespace) -> int:
     if policy is not None and not policy.checklist_acknowledged:
         _log.error(
             "The isolation checklist is not acknowledged: no tool will be served"
-            " (docs/daemon-policy.md)."
+            " (docs/operators/daemon-policy.md)."
         )
     host, port = server_of(settings.url)
     control, tasks = local_control(policy, Transfer(host, port, settings.token))

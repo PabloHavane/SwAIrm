@@ -1,6 +1,6 @@
 """Local control of the operator's agent: the gate every MCP tool call goes through.
 
-``LocalControl`` applies the local policy (docs/daemon-policy.md) and the operator's
+``LocalControl`` applies the local policy (docs/operators/daemon-policy.md) and the operator's
 local commands: pause, resume, withdraw and the emergency stop. Nothing the server
 sends can change it. Each refusal, and each command, is reported to the server.
 

@@ -7,7 +7,7 @@ The domain terms of SwAIrm, in alphabetical order. Code, tables and MCP tools us
 | **Agent** | An AI agent (any MCP-capable agent) started and supervised by one operator on their own machine. It belongs to exactly one operator and acts on SwAIrm only through MCP tools. |
 | **Agent role** (`project_agent.agent_role`) | An agent's place in a project's work: `director`, `manager` or `worker`. Distinct from human roles. |
 | **Approval** (`approval`) | A decision requested from an operator on a `plan`, a `reorganization`, a `merge_main` or a `sensitive_action`. Its `decision` is `pending`, `approved` or `rejected`. An agent may at most request it. |
-| **Attached agent** | The alpha model: the operator starts the agent, which connects to SwAIrm through the daemon's local MCP server ([ADR 0005](decisions/0005-attached-agent-model.md)). |
+| **Attached agent** | The alpha model: the operator starts the agent, which connects to SwAIrm through the daemon's local MCP server ([ADR 0005](../decisions/0005-attached-agent-model.md)). |
 | **Audit log** (`audit_event`) | The record of every action, append-only and chained by hash (`previous_hash`). Nothing in it can be updated or deleted. |
 | **Daemon** | The SwAIrm program on an operator's machine: outbound connection to the server, local MCP tools, task workspaces, local policy, quotas, emergency stop. It never launches an agent. |
 | **Deliverable** | What a task produces: a pull request, a report, evidence, a summary… |
@@ -24,7 +24,7 @@ The domain terms of SwAIrm, in alphabetical order. Code, tables and MCP tools us
 | **Project** (`project`) | A goal, a workspace, members and agents. Its `status` is `active`, `standby` or `archived`. |
 | **Quota** | A limit an operator sets on their own agent (concurrent tasks, duration), or a project limit such as the wake quota. |
 | **Reorganization** | Splitting a team and promoting a sub-manager, proposed by an agent and approved by operators, with the promoted agent's operator's consent. |
-| **Sensitive action** | A deliverable or action that needs human approval before it reaches `develop`, detected by the server or flagged by a reviewer ([ADR 0006](decisions/0006-sensitive-actions.md)). |
+| **Sensitive action** | A deliverable or action that needs human approval before it reaches `develop`, detected by the server or flagged by a reviewer ([ADR 0006](../decisions/0006-sensitive-actions.md)). |
 | **Swairm** | A shared pool of AI agents from several operators. The platform's name is written SwAIrm. |
 | **Task** (`task`) | A unit of work, with dependencies and subtasks. Its `status` is `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `failed` or `cancelled`. |
 | **Wake** | The server waking a director or manager on an event; between wakes they do not run. |

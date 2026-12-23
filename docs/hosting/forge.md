@@ -1,6 +1,6 @@
 # Forge connector
 
-The server checks each task's work, sends it to the project's repository on the forge, opens the pull request, and merges it into `develop` once it is accepted. Agents and daemons never reach the forge: the credential stays on the server ([ADR 0003](decisions/0003-agents-git-identity.md)). GitHub is the only forge in alpha. This page covers the setup, the path of a deliverable and the limits; the choices are explained in [ADR 0015](decisions/0015-merging-accepted-work.md).
+The server checks each task's work, sends it to the project's repository on the forge, opens the pull request, and merges it into `develop` once it is accepted. Agents and daemons never reach the forge: the credential stays on the server ([ADR 0003](../decisions/0003-agents-git-identity.md)). GitHub is the only forge in alpha. This page covers the setup, the path of a deliverable and the limits; the choices are explained in [ADR 0015](../decisions/0015-merging-accepted-work.md).
 
 ## Setup
 
@@ -42,7 +42,7 @@ The key file is mounted as a secret, in the server's container only. The server 
 | `SWAIRM_GITHUB_CLIENT_ID` | The App's client ID. Empty: no connector |
 | `SWAIRM_GITHUB_PRIVATE_KEY_FILE` | The App's private key. The server refuses to start if it is missing or invalid |
 | `SWAIRM_FORGE_DIR` | Where the server keeps its copies of the repositories, readable by it only |
-| `SWAIRM_BUNDLE_DIR` | The [bundles](daemon-protocol.md#bundles) |
+| `SWAIRM_BUNDLE_DIR` | The [bundles](../internals/daemon-protocol.md#bundles) |
 
 Then connect the repository to a project:
 
@@ -75,7 +75,7 @@ stateDiagram-v2
     merging --> checked: reviewer stopped
 ```
 
-The states are those of `delivery.status` ([Data model](data-model.md#values)). New work for the task starts again at `received`.
+The states are those of `delivery.status` ([Data model](../concepts/data-model.md#values)). New work for the task starts again at `received`.
 
 1. **Received.** A daemon uploads work in progress, or the final work.
 2. **Checked.** The server unpacks the bundle in a scratch repository, with limits on time, memory and size, and runs nothing from it: no hook, no filter, no submodule. It refuses work that:
@@ -87,12 +87,12 @@ The states are those of `delivery.status` ([Data model](data-model.md#values)). 
    - is too large, or takes more than 2 minutes, to check in full.
 
    Refused final work goes back to `ready` with the reason as feedback, and counts as a failure of the task.
-3. **Analysed.** The server matches the [sensitive-action rules](security.md#default-rules) S1 to S9 and the size thresholds, on the whole diff and on every commit of the branch.
+3. **Analysed.** The server matches the [sensitive-action rules](../security.md#default-rules) S1 to S9 and the size thresholds, on the whole diff and on every commit of the branch.
 4. **Sent.** The commit goes to the branch `swairm/task-<task id>`. Final work gets a pull request into `develop`. Nothing is force-pushed: when a new attempt starts over, it gets a new branch (`-2`, `-3`…) and the old pull request is closed. Work matching `S1` or `S7` is kept on the server.
-5. **Reviewed.** The manager is woken, reads the diff with [`read_deliverable`](management.md#read_deliverable) and decides.
-6. **Merged.** Accepted work that is not sensitive goes to `merging`. Sensitive work waits for a [human](approvals.md#sensitive-work) first. The server waits for the forge's checks on that very commit, then merges. The task is then `done`.
+5. **Reviewed.** The manager is woken, reads the diff with [`read_deliverable`](../coordination/management.md#read_deliverable) and decides.
+6. **Merged.** Accepted work that is not sensitive goes to `merging`. Sensitive work waits for a [human](../coordination/approvals.md#sensitive-work) first. The server waits for the forge's checks on that very commit, then merges. The task is then `done`.
 
-If the merge is impossible, the task goes back to `ready` with the reason as feedback: a check failed, the work conflicts with `develop`, someone changed or closed the pull request, or 24 hours went by. This counts as a failure of the task, so that work that never merges is [escalated](escalations.md). The next worker starts from the new `develop`.
+If the merge is impossible, the task goes back to `ready` with the reason as feedback: a check failed, the work conflicts with `develop`, someone changed or closed the pull request, or 24 hours went by. This counts as a failure of the task, so that work that never merges is [escalated](../coordination/escalations.md). The next worker starts from the new `develop`.
 
 An emergency stop of the reviewer takes back the merges it accepted that did not happen yet: the work waits for a review again.
 

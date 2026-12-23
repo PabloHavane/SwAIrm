@@ -1,4 +1,4 @@
-"""Limits on request bodies: time and size (docs/tls.md, "Connection limits").
+"""Limits on request bodies: time and size (docs/hosting/tls.md, "Connection limits").
 
 FastAPI reads the whole body before it checks who is asking, so a slow or endless sender
 would hold a connection, or fill the memory. Every HTTP route gets these limits; one that

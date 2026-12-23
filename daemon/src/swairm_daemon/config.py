@@ -1,7 +1,7 @@
 """The daemon's connection settings: the server address and the token file.
 
 The daemon connects to the server over TLS only (``wss://``), and reads its token
-from a file that only its operator's account can read (docs/daemon-protocol.md).
+from a file that only its operator's account can read (docs/internals/daemon-protocol.md).
 """
 
 import os

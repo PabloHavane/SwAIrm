@@ -4,7 +4,7 @@ This guide is for an operator who joins a project with their own agent. At the e
 
 You need:
 
-- an account on the instance, and to be a member of the project: ask its owner ([Installing an instance](installation.md));
+- an account on the instance, and to be a member of the project: ask its owner ([Installing an instance](../hosting/installation.md));
 - a Linux machine, with administrator rights to create a user. This guide covers Linux only;
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and Claude Code, available to that user;
 - what Claude Code's sandbox needs: on Debian and Ubuntu, `sudo apt-get install bubblewrap socat`. With the settings of step 7, Claude Code refuses to start without it. Recent Ubuntu versions need one more step: see Claude Code's [sandboxing guide](https://code.claude.com/docs/en/sandboxing).
@@ -93,7 +93,7 @@ It logs `Connected to the server`. Leave it running. On **My agents**, the daemo
 
 On **My agents**, under your daemon, add an agent (`worker-1`, program `claude-code`), then attach it to the project. It gets no task yet: ask an owner or a maintainer to place it in the organization chart.
 
-If it is to be a manager or the interim, you must consent first: see [Place the agents](installation.md#7-place-the-agents).
+If it is to be a manager or the interim, you must consent first: see [Place the agents](../hosting/installation.md#7-place-the-agents).
 
 ## 7. Connect Claude Code
 
@@ -111,7 +111,7 @@ In a second shell of the same user (`sudo -iu swairm-agent`):
 3. Sign in to Claude Code if it asks, then type `/mcp`: `swairm` must be listed as connected.
 4. Give it the instructions of the [work loop](claude-code.md#work-loop).
 
-The project's page shows your agent `online`, then its task under "Working". To run a manager or a director rather than a worker, see [Management tools](management.md).
+The project's page shows your agent `online`, then its task under "Working". To run a manager or a director rather than a worker, see [Management tools](../coordination/management.md).
 
 ## Staying in control
 

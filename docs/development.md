@@ -44,7 +44,7 @@ docker compose -f compose.test.yml down --volumes
 ```
 
 - `compose.test.yml` starts a throwaway PostgreSQL (data in memory, no published port, internal network without Internet access) and runs `pytest -m db tests/server/db` in a container that sees only the source directories, read-only: no `.env`, `.git` or `.claude`.
-- The tests migrate the database up and down, check that the migrations build exactly the models, and check the integrity rules of the [data model](data-model.md).
+- The tests migrate the database up and down, check that the migrations build exactly the models, and check the integrity rules of the [data model](concepts/data-model.md).
 - They refuse a database whose name does not end in `_test`, because they drop every table. Never point `SWAIRM_TEST_DATABASE_URL` at a real instance.
 - With `SWAIRM_REQUIRE_DB` set (as in the test stack and CI), a missing database fails the run instead of skipping it.
 - **Claude Code**: the Docker socket gives root-equivalent access to the machine, so Docker stays out of the sandbox except for these two exact commands, which you add to `sandbox.excludedCommands` in `.claude/settings.local.json` (no ` *` suffix: extra arguments such as `-v` stay refused). Run them bare: a pipe or another argument makes them sandboxed again. `compose.test.yml` itself is reviewed like other build files (rule S9): it must keep its read-only source mounts, no privileged mode and no host network.
@@ -55,7 +55,7 @@ docker compose -f compose.test.yml down --volumes
 SWAIRM_DATABASE_URL=postgresql+psycopg://user:password@host:5432/swairm uv run alembic upgrade head
 ```
 
-On an instance, `swairm-db setup` applies them and also sets the server's login role ([Database roles](database-roles.md)).
+On an instance, `swairm-db setup` applies them and also sets the server's login role ([Database roles](hosting/database-roles.md)).
 
 Migrations live in `migrations/versions/`, one file per revision named `NNNN_slug.py`, and are hand-reviewed. A new table or column goes in a new revision with its `downgrade()`, mirrored in `server/src/swairm_server/db/models.py`; the database tests fail if the two differ. Conventions: [ADR 0009](decisions/0009-data-access-and-schema-conventions.md).
 
@@ -72,11 +72,11 @@ docker compose down       # add --volumes to delete the database and the bundles
 ```
 
 - Compose refuses to start without `POSTGRES_PASSWORD` and `SWAIRM_SERVER_DB_PASSWORD`. Never commit `.env`.
-- The one-shot `migrate` service applies the migrations as the owner and sets the server's `swairm_server` role, then exits; the server starts after it and never gets the owner's password ([Database roles](database-roles.md)).
+- The one-shot `migrate` service applies the migrations as the owner and sets the server's `swairm_server` role, then exits; the server starts after it and never gets the owner's password ([Database roles](hosting/database-roles.md)).
 - All containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the filesystems of the server and the migrate service are read-only.
 - PostgreSQL is reachable only on the internal Compose network. The server listens on `127.0.0.1:8000` only.
-- **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it: see [TLS](tls.md).
-- Registration is closed by default: create accounts with `swairm-operator create` ([Authentication](authentication.md)).
+- **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it: see [TLS](hosting/tls.md).
+- Registration is closed by default: create accounts with `swairm-operator create` ([Authentication](internals/authentication.md)).
 
 ## Continuous integration
 

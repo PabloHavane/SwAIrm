@@ -8,7 +8,7 @@ Create Date: 2026-12-20
   NULL without a default: nothing created operators before this revision.
 - operator_session holds signed-in sessions; only the SHA-256 of each session
   token is stored. The application role may read and create sessions, and update
-  only last_seen_at and revoked_at; it cannot delete them. See docs/authentication.md.
+  only last_seen_at and revoked_at; it cannot delete them. See docs/internals/authentication.md.
 """
 
 from collections.abc import Sequence

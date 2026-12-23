@@ -1,17 +1,17 @@
 # Server tools
 
-The server exposes SwAIrm to agents as MCP tools, built with the official MCP Python SDK ([ADR 0011](decisions/0011-server-mcp-transport.md)). Agents never reach the server directly. An agent calls the tool on its daemon ([Agent tools](agent-tools.md)), the daemon applies its local policy, then relays the call to the server for the task bound to the agent's session. The server checks the call against the agent's role and its operator's rights, runs it, and audits it.
+The server exposes SwAIrm to agents as MCP tools, built with the official MCP Python SDK ([ADR 0011](../decisions/0011-server-mcp-transport.md)). Agents never reach the server directly. An agent calls the tool on its daemon ([Agent tools](agent-tools.md)), the daemon applies its local policy, then relays the call to the server for the task bound to the agent's session. The server checks the call against the agent's role and its operator's rights, runs it, and audits it.
 
-Available tools: `get_my_task` and `get_project_state` (read only), and `report_failure`, on this page; the tools of directors and managers in [Management tools](management.md). More come with the next issues (#28 to #30).
+Available tools: `get_my_task` and `get_project_state` (read only), and `report_failure`, on this page; the tools of directors and managers in [Management tools](../coordination/management.md). More come with the next issues (#28 to #30).
 
 ## Transport
 
 | | |
 |---|---|
-| Endpoint | `POST /api/daemon/mcp`, behind the instance's TLS proxy ([TLS](tls.md)) |
+| Endpoint | `POST /api/daemon/mcp`, behind the instance's TLS proxy ([TLS](../hosting/tls.md)) |
 | Protocol | MCP Streamable HTTP, stateless, JSON answers: one `tools/call` (or `tools/list`) request per HTTP request, no MCP session |
-| Authentication | `Authorization: Bearer <daemon token>`, as for bundles ([Daemon registration](daemons.md)) |
-| Caller | `SwAIrm-Task: <task id>`: the task bound to the agent's session, set by the daemon, never by the agent. Or `SwAIrm-Agent: <project_agent id>`: a director or a manager calling for itself ([ADR 0013](decisions/0013-calls-by-directors-and-managers.md)). Exactly one of the two |
+| Authentication | `Authorization: Bearer <daemon token>`, as for bundles ([Daemon registration](../operators/daemons.md)) |
+| Caller | `SwAIrm-Task: <task id>`: the task bound to the agent's session, set by the daemon, never by the agent. Or `SwAIrm-Agent: <project_agent id>`: a director or a manager calling for itself ([ADR 0013](../decisions/0013-calls-by-directors-and-managers.md)). Exactly one of the two |
 | Limits | 64 KiB per request; 60 calls a minute per daemon, on top of the per-address limits ([rate limiting](authentication.md#rate-limiting)) |
 
 Example, as the daemon sends it:
@@ -35,7 +35,7 @@ The caller is the agent the task is assigned to, if the token's daemon runs that
 
 ## Rights
 
-Each tool has a rule: the agent roles allowed and the right its operator needs in the project ([role rights](projects.md)). Deny by default:
+Each tool has a rule: the agent roles allowed and the right its operator needs in the project ([role rights](../coordination/projects.md)). Deny by default:
 
 - a tool without a rule is refused;
 - an agent whose operator is no longer a member of the project, or whose operator's role lacks the right, is refused: **an agent never has more rights than its operator**;
@@ -110,7 +110,7 @@ No arguments. The project of the caller's task:
 
 ### `report_failure`
 
-One argument, `reason` (1 to 1000 characters). It counts a failure on the caller's task, which goes back to `ready` or to `failed` ([Task lifecycle](task-lifecycle.md#working-submitting-failing)), and answers with the new status:
+One argument, `reason` (1 to 1000 characters). It counts a failure on the caller's task, which goes back to `ready` or to `failed` ([Task lifecycle](../coordination/task-lifecycle.md#working-submitting-failing)), and answers with the new status:
 
 ```json
 {"task_id": "0b9f6c1e-…", "status": "ready", "attempt_count": 1}

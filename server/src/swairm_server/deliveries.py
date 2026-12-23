@@ -1,4 +1,4 @@
-"""Where each task's work stands, from the bundle to the integration branch (docs/forge.md).
+"""Where each task's work stands, from the bundle to the integration branch (docs/hosting/forge.md).
 
 A ``delivery`` row follows the last work received for a task of a project connected to a
 forge. This module changes it from the tools and the humans' routes, in their transaction

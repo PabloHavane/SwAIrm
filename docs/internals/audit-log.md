@@ -57,10 +57,10 @@ Example input, for an operator creating a project:
 Migration `0002` adds several layers:
 
 - **Triggers** refuse `UPDATE`, `DELETE` and `TRUNCATE` on `audit_event`, whoever runs them, the table owner included. The trigger functions use a fixed `search_path` and qualified table names.
-- **Least privilege**: the `swairm_app` group role may only read audit events and insert them, on every column but `id`: the sequence alone numbers entries. The server connects as `swairm_server`, a member of `swairm_app` only, and checks it at startup. The owner role runs the migrations only ([Database roles](database-roles.md)).
+- **Least privilege**: the `swairm_app` group role may only read audit events and insert them, on every column but `id`: the sequence alone numbers entries. The server connects as `swairm_server`, a member of `swairm_app` only, and checks it at startup. The owner role runs the migrations only ([Database roles](../hosting/database-roles.md)).
 - **Chain constraints**: `hash` and `previous_hash` must be SHA-256 hex. A trigger refuses an entry that does not come after the latest one or does not link to it. A `previous_hash` appears at most once, so the chain cannot fork, and only one entry may have none.
 
-Every new table needs its grants to `swairm_app` in its own migration (see [migrations/README.md](../migrations/README.md)).
+Every new table needs its grants to `swairm_app` in its own migration (see [migrations/README.md](../../migrations/README.md)).
 
 ## Verifying the chain
 
@@ -78,13 +78,13 @@ It prints `Audit log verified: N entries, chain intact.` and exits with status 0
 
 ## Limits of the alpha
 
-The alpha detects **an isolated change**. Some threats remain, and later phases address them ([Security model](security.md#audit-log-integrity)):
+The alpha detects **an isolated change**. Some threats remain, and later phases address them ([Security model](../security.md#audit-log-integrity)):
 
 - The **instance administrator** controls the database: they can disable the triggers, rewrite entries and recompute every hash after them. Verification cannot detect a consistent rewrite. In the beta, witnesses address this: each daemon keeps the head hash that the server publishes regularly.
 - **Removing the latest entries** leaves a valid, shorter chain. Witnesses address this too.
 
 ## See also
 
-- [Security model](security.md#audit-log-integrity)
-- [Data model](data-model.md)
-- [ADR 0009](decisions/0009-data-access-and-schema-conventions.md): why `audit_event.id` is a sequence
+- [Security model](../security.md#audit-log-integrity)
+- [Data model](../concepts/data-model.md)
+- [ADR 0009](../decisions/0009-data-access-and-schema-conventions.md): why `audit_event.id` is a sequence

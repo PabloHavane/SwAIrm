@@ -43,13 +43,13 @@ The alpha runs a single server worker with no shared message bus; several worker
 
 ### MCP server
 
-It exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io) tools: reading one's task, messaging one's team, creating subtasks, reviewing deliverables, requesting human approval… MCP tools are **the only way an agent acts on SwAIrm**. The server checks every call against the agent's role in the project and its operator's rights. This gives every agent its place in the hierarchy without modifying the agent. Agents reach it through their daemon, which relays their calls over HTTPS ([Server tools](server-tools.md), [ADR 0011](decisions/0011-server-mcp-transport.md)).
+It exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io) tools: reading one's task, messaging one's team, creating subtasks, reviewing deliverables, requesting human approval… MCP tools are **the only way an agent acts on SwAIrm**. The server checks every call against the agent's role in the project and its operator's rights. This gives every agent its place in the hierarchy without modifying the agent. Agents reach it through their daemon, which relays their calls over HTTPS ([Server tools](../internals/server-tools.md), [ADR 0011](../decisions/0011-server-mcp-transport.md)).
 
 No tool can merge into `main`, change human roles, change the goal or delete anything: these actions stay with operators, in the web interface.
 
 ### Operator daemon
 
-It runs on each operator's machine, next to the agent the operator started ([ADR 0005](decisions/0005-attached-agent-model.md)):
+It runs on each operator's machine, next to the agent the operator started ([ADR 0005](../decisions/0005-attached-agent-model.md)):
 
 - **outbound connection only** to the server: no port to open on the operator's machine;
 - a **local MCP server** for the agent, over a local socket restricted to the operator's user;
@@ -67,7 +67,7 @@ For operators: a real-time dashboard, the approval queue, and operator controls 
 
 One branch and one pull request per task, targeting the integration branch `develop`; a manager agent reviews and merges it. Only merging `develop` into `main` is done by an operator (Owner or Maintainer).
 
-Agents act on the forge through **one forge identity per instance**, whose credential stays on the server. Daemons hold no forge credential: they send Git bundles, which the server checks and pushes ([ADR 0003](decisions/0003-agents-git-identity.md)). Some deliverables, called sensitive actions (CI changes, dependencies, agent instructions…), wait for human approval before reaching `develop` ([ADR 0006](decisions/0006-sensitive-actions.md)).
+Agents act on the forge through **one forge identity per instance**, whose credential stays on the server. Daemons hold no forge credential: they send Git bundles, which the server checks and pushes ([ADR 0003](../decisions/0003-agents-git-identity.md)). Some deliverables, called sensitive actions (CI changes, dependencies, agent instructions…), wait for human approval before reaching `develop` ([ADR 0006](../decisions/0006-sensitive-actions.md)).
 
 The Git flow is a reduced git-flow with two long-lived branches: `develop` (integration, fed by agents) and `main` (the version approved by an operator). There are no release or hotfix branches in the alpha.
 
@@ -81,7 +81,7 @@ The director and managers do not run continuously: the server wakes them on even
 - A subordinate can wake its **direct superior only**, through a tool (`report_progress`, `escalate`), under a wake quota; close requests are grouped into one wake. Content passed along is untrusted data, never an instruction.
 - The hierarchy has no fixed depth: a manager may have sub-managers. Team size and depth are capped per project; beyond the cap, a reorganization is proposed and approved by operators.
 
-Default values are in [ADR 0007](decisions/0007-provisional-default-values.md).
+Default values are in [ADR 0007](../decisions/0007-provisional-default-values.md).
 
 ## Stack
 
@@ -94,7 +94,7 @@ Default values are in [ADR 0007](decisions/0007-provisional-default-values.md).
 | Web interface | HTML templates, vanilla JavaScript, plain CSS |
 | Deployment | Docker Compose |
 
-Tooling and repository layout: [ADR 0002](decisions/0002-tooling-and-repository-layout.md).
+Tooling and repository layout: [ADR 0002](../decisions/0002-tooling-and-repository-layout.md).
 
 ## See also
 

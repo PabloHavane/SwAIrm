@@ -1,6 +1,6 @@
 # Presence, interim and wakes
 
-The server follows which agents are there, passes the direction of a project to the interim when the director is away, gives a withdrawn agent's tasks to others, and wakes directors and managers when something needs them ([ADR 0014](decisions/0014-interim-directs-from-the-directors-seat.md)).
+The server follows which agents are there, passes the direction of a project to the interim when the director is away, gives a withdrawn agent's tasks to others, and wakes directors and managers when something needs them ([ADR 0014](../decisions/0014-interim-directs-from-the-directors-seat.md)).
 
 ## Presence
 
@@ -9,7 +9,7 @@ The server follows which agents are there, passes the direction of a project to 
 | Status | When |
 |---|---|
 | `online` | The daemon is connected |
-| `paused` | The operator paused it, locally or [on the server](operator-controls.md): no new task, but tools still run |
+| `paused` | The operator paused it, locally or [on the server](../operators/operator-controls.md): no new task, but tools still run |
 | `stopped` | The operator withdrew the agent or used the emergency stop, on either side, the daemon connected without a usable policy, or its token is revoked |
 | `offline` | The daemon has not been heard of for 5 minutes (provisional technical limit) |
 
@@ -21,9 +21,9 @@ When an agent is withdrawn or stopped, or its daemon revoked, each task it holds
 
 - it is not a failure: neither `attempt_count` nor `failure_count` changes;
 - a reservation for that worker is lifted, so that the team may take the task, and it is not offered to the same worker again for 5 minutes;
-- the work already sent is kept ([Bundles](daemon-protocol.md#bundles)), and the task's manager is woken.
+- the work already sent is kept ([Bundles](../internals/daemon-protocol.md#bundles)), and the task's manager is woken.
 
-On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`), as the revocation of its daemon does. The [merges](forge.md#the-path-of-a-deliverable) it accepted that did not happen yet go back to review. The tools refuse a stopped agent. Work submitted for review is not touched.
+On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`), as the revocation of its daemon does. The [merges](../hosting/forge.md#the-path-of-a-deliverable) it accepted that did not happen yet go back to review. The tools refuse a stopped agent. Work submitted for review is not touched.
 
 An `offline` worker keeps its task: its daemon may come back. The [deadline](task-lifecycle.md) takes it back in the end.
 
@@ -53,7 +53,7 @@ Directors and managers do not run between events. Their agent calls `wait_for_ev
 |---|---|---|
 | `wait_for_events` | `timeout_seconds` (1 to 300, 50 by default) | `events`, `acting_as_director` and `project_state`; or an empty `events` after the timeout: call it again |
 
-The daemon serves it in a session started with `swairm-daemon mcp --agent <project_agent_id>`. The operator allows it in the [local policy](daemon-policy.md) and lists the agent in `management_agents`. The interim's operator starts this session in advance: it waits until the interim acts.
+The daemon serves it in a session started with `swairm-daemon mcp --agent <project_agent_id>`. The operator allows it in the [local policy](../operators/daemon-policy.md) and lists the agent in `management_agents`. The interim's operator starts this session in advance: it waits until the interim acts.
 
 | Event | Who is woken |
 |---|---|

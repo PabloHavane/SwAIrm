@@ -1,4 +1,4 @@
-"""A cap on the requests in progress of one client (docs/tls.md, "Connection limits").
+"""A cap on the requests in progress of one client (docs/hosting/tls.md, "Connection limits").
 
 The rate limits count requests per minute, whatever time each takes. This bounds how many one
 client address holds at once, so that it cannot take the places of all the others.
@@ -13,7 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from swairm_server.auth import client_key
 
 # Well above what a browser or a few daemons behind one address need, and a tenth of what the
-# proxy lets through (docs/tls.md). Provisional technical limit.
+# proxy lets through (docs/hosting/tls.md). Provisional technical limit.
 MAX_IN_PROGRESS: Final = 40
 # Answers at once, reads no body and tells nothing: it must keep working when all else waits.
 HEALTH_PATH: Final = "/health"

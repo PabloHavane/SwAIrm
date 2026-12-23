@@ -140,7 +140,7 @@ Gate sub-agents are briefed with the PR number, the issue, the list of changed f
 
 ## Domain glossary (from the data model)
 
-Full glossary: [docs/glossary.md](docs/glossary.md).
+Full glossary: [docs/concepts/glossary.md](docs/concepts/glossary.md).
 
 - Human roles (`membership.role`): `owner`, `maintainer`, `developer`, `observer`.
 - Agent roles (`project_agent.agent_role`): `director`, `manager`, `worker`. Hierarchy goes through `project_agent.reports_to_id`.
@@ -149,7 +149,7 @@ Full glossary: [docs/glossary.md](docs/glossary.md).
 - `project.status`: `active`, `standby`, `archived`.
 - Director's logbook: `message` rows in the `logbook` channel, reserved for the director.
 
-The conceptual model, logical model and table list in [docs/data-model.md](docs/data-model.md) are authoritative.
+The conceptual model, logical model and table list in [docs/concepts/data-model.md](docs/concepts/data-model.md) are authoritative.
 
 ## Roadmap
 

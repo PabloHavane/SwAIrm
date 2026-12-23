@@ -7,7 +7,7 @@ Create Date: 2026-12-23
 - daemon.reported: what the daemon last said of its agents.
 - daemon.hold: the operator's own pause, withdrawal or emergency stop.
 - daemon.max_concurrent_tasks, max_task_minutes: the operator's limits, if any.
-See docs/operator-controls.md.
+See docs/operators/operator-controls.md.
 """
 
 from collections.abc import Sequence

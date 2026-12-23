@@ -1,4 +1,4 @@
-"""Task states, their transitions, and how tasks reach workers (docs/task-lifecycle.md).
+"""Task states, transitions, and how tasks reach workers (docs/coordination/task-lifecycle.md).
 
 Every status change goes through ``transition``, which refuses any move not listed in
 ``TRANSITIONS`` and audits the others. Tasks reach workers by push (ADR 0012): at each
@@ -56,7 +56,7 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "awaiting_approval": frozenset(
         {"in_review", "merging", "done", "ready", "failed", "cancelled"}
     ),
-    # Accepted: the forge connector merges it, or gives it back (docs/forge.md).
+    # Accepted: the forge connector merges it, or gives it back (docs/hosting/forge.md).
     "merging": frozenset({"in_review", "done", "ready", "failed", "cancelled"}),
     "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
@@ -117,7 +117,7 @@ def transition(db: Session, task: Task, to: str, actor: Actor, reason: str | Non
         # Back in the pool: the next worker is chosen afresh. Elsewhere the assignee
         # stays, as the author of the work under review, done or failed.
         task.assignee_id = task.assignee_name = None
-    # When the task ended, if it did (docs/data-model.md).
+    # When the task ended, if it did (docs/concepts/data-model.md).
     task.completed_at = datetime.now(UTC) if to in ("done", "failed", "cancelled") else None
     if to == "done":
         # Consecutive failures only (ADR 0007); failure_count is never reset.
@@ -218,7 +218,7 @@ def _promote_once(db: Session, project_ids: list[uuid.UUID]) -> int:
 
 
 def agent_identity(agent: Agent) -> tuple[str, str]:
-    """The Git name and address an agent commits under (docs/daemon-protocol.md)."""
+    """The Git name and address an agent commits under (docs/internals/daemon-protocol.md)."""
     name = re.sub(r"[^A-Za-z0-9 ._-]", "-", agent.name).strip(" ._-")[:64] or "agent"
     if not re.fullmatch(AGENT_NAME_PATTERN, name):
         name = "agent"
@@ -295,7 +295,7 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
 
 def _room(db: Session, daemon_id: uuid.UUID) -> int:
     """How many tasks may be offered now: no more than the operator's limit on this daemon
-    leaves (docs/operator-controls.md)."""
+    leaves (docs/operators/operator-controls.md)."""
     limit = db.scalar(select(Daemon.max_concurrent_tasks).where(Daemon.id == daemon_id))
     if limit is None:
         return MAX_OFFERS_PER_HEARTBEAT
@@ -505,7 +505,7 @@ def escalate_task(db: Session, task: Task, to: str, actor: Actor) -> None:
 
 
 def waits_for_humans(task: Task) -> bool:
-    """Whether only a human may decide what comes next (docs/escalations.md)."""
+    """Whether only a human may decide what comes next (docs/coordination/escalations.md)."""
     return task.status == "failed" and task.escalation == "human"
 
 

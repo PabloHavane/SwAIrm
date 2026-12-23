@@ -4,7 +4,7 @@ The daemon only ever connects out, over ``wss://``; it opens no listening port.
 Each connection says ``hello``, waits for ``welcome``, then sends a ``ping`` every
 heartbeat and expects a ``pong``. A lost or broken connection is retried with
 exponential backoff and jitter; a refused token or an unsupported protocol stops
-the daemon, since retrying cannot fix them (docs/daemon-protocol.md).
+the daemon, since retrying cannot fix them (docs/internals/daemon-protocol.md).
 """
 
 import logging

@@ -13,7 +13,7 @@ An agent that leaves a team can no longer read or write its channel. The project
 
 ## Tools
 
-`send_message` and `read_messages` are served in both kinds of session: a worker's, for its task, and a director's or a manager's (`swairm-daemon mcp --agent`). `write_logbook` is served to the director only. As with every tool, the operator allows them in the [local policy](daemon-policy.md).
+`send_message` and `read_messages` are served in both kinds of session: a worker's, for its task, and a director's or a manager's (`swairm-daemon mcp --agent`). `write_logbook` is served to the director only. As with every tool, the operator allows them in the [local policy](../operators/daemon-policy.md).
 
 | Tool | Arguments | Effect |
 |---|---|---|

@@ -6,7 +6,7 @@ owner, before the server starts: it applies the migrations, then creates or
 updates the ``swairm_server`` login role, a member of ``swairm_app`` only.
 At startup the server checks its own role and refuses to run with more rights
 than that, or against a schema that is not at the latest migration.
-See docs/database-roles.md.
+See docs/hosting/database-roles.md.
 """
 
 import os
@@ -165,7 +165,9 @@ def check_server_role(connection: Connection, expected_revision: str) -> None:
     ]
     if problems:
         raise UnsafeDatabaseRole(
-            "The server's database role " + "; ".join(problems) + " (docs/database-roles.md)."
+            "The server's database role "
+            + "; ".join(problems)
+            + " (docs/hosting/database-roles.md)."
         )
     current = connection.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
     if current != [expected_revision]:

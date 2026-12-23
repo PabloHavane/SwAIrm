@@ -1,6 +1,6 @@
 # Task lifecycle
 
-A task moves through ten statuses. The server allows only the moves listed below: any other move is refused, and every move is written to the [audit log](audit-log.md). Tasks reach workers by push ([ADR 0012](decisions/0012-tasks-pushed-to-workers.md)). The server offers a ready task to an idle worker of the task's team. The worker's daemon accepts or refuses it under its [local policy](daemon-policy.md). The agent picks the task up with [`wait_for_task`](agent-tools.md#wait_for_task), hands its work in with `submit_work`, or gives up with `report_failure`.
+A task moves through ten statuses. The server allows only the moves listed below: any other move is refused, and every move is written to the [audit log](../internals/audit-log.md). Tasks reach workers by push ([ADR 0012](../decisions/0012-tasks-pushed-to-workers.md)). The server offers a ready task to an idle worker of the task's team. The worker's daemon accepts or refuses it under its [local policy](../operators/daemon-policy.md). The agent picks the task up with [`wait_for_task`](../internals/agent-tools.md#wait_for_task), hands its work in with `submit_work`, or gives up with `report_failure`.
 
 ## Statuses
 
@@ -11,10 +11,10 @@ A task moves through ten statuses. The server allows only the moves listed below
 | `assigned` | Offered to one worker. Its daemon has not accepted yet. |
 | `in_progress` | The worker's daemon accepted it: the workspace exists and the agent works. |
 | `in_review` | The worker submitted its final work. The manager [reviews it](management.md#review_deliverable). |
-| `awaiting_approval` | The deliverable is sensitive: it waits for a human ([ADR 0006](decisions/0006-sensitive-actions.md), [Human approvals](approvals.md)). |
-| `merging` | Accepted: the [forge connector](forge.md) merges it into `develop` once the forge's checks pass. |
+| `awaiting_approval` | The deliverable is sensitive: it waits for a human ([ADR 0006](../decisions/0006-sensitive-actions.md), [Human approvals](approvals.md)). |
+| `merging` | Accepted: the [forge connector](../hosting/forge.md) merges it into `develop` once the forge's checks pass. |
 | `done` | Accepted, and merged when the project has a connected repository. Terminal. |
-| `failed` | The task failed `max_attempts` times in a row ([ADR 0007](decisions/0007-provisional-default-values.md)). Its manager [decides what comes next](management.md#resolve_failure). |
+| `failed` | The task failed `max_attempts` times in a row ([ADR 0007](../decisions/0007-provisional-default-values.md)). Its manager [decides what comes next](management.md#resolve_failure). |
 | `cancelled` | Cancelled by a human. Terminal. |
 
 ## Transitions
@@ -37,11 +37,11 @@ A task moves through ten statuses. The server allows only the moves listed below
 | `in_review` | `merging` | The manager accepts work that is not sensitive |
 | `in_review` | `done` | The work was merged on the forge while its merge was being taken back |
 | `in_review` | `awaiting_approval` | The manager accepts the work, which is sensitive or not analysed ([`review_deliverable`](management.md#review_deliverable)) |
-| `in_review` | `ready` | The manager returns the work with a comment, or the server [refuses it](forge.md#the-path-of-a-deliverable) |
+| `in_review` | `ready` | The manager returns the work with a comment, or the server [refuses it](../hosting/forge.md#the-path-of-a-deliverable) |
 | `in_review` | `failed` | The same, and the task's failures [climb a step](escalations.md#the-failure-ladder) |
 | `in_review` | `cancelled` | A human |
 | `awaiting_approval` | `merging` | An owner or a maintainer [approves](approvals.md#sensitive-work) |
-| `awaiting_approval` | `done` | The same, when the server has nothing to merge: no connected repository, or work [a human applies](forge.md#work-a-human-applies) |
+| `awaiting_approval` | `done` | The same, when the server has nothing to merge: no connected repository, or work [a human applies](../hosting/forge.md#work-a-human-applies) |
 | `awaiting_approval` | `ready` | An owner or a maintainer rejects it, with a comment |
 | `awaiting_approval` | `failed` | A human rejects the work, and its failures climb a step |
 | `awaiting_approval` | `cancelled` | A human |
@@ -98,12 +98,12 @@ A task is **published** to a team when it has a manager (`task.manager_id`). The
 
 ## How a task reaches a worker
 
-At the heartbeat of a daemon ([Heartbeat](daemon-protocol.md#heartbeat)), and at most once per heartbeat interval on average however often the daemon pings, the server:
+At the heartbeat of a daemon ([Heartbeat](../internals/daemon-protocol.md#heartbeat)), and at most once per heartbeat interval on average however often the daemon pings, the server:
 
 1. puts back to `ready` the tasks offered more than 5 minutes ago and never accepted, and takes back the tasks [held for too long](#working-submitting-failing);
 2. lists the daemon's **idle workers**: agents with the `worker` role and a superior, in an `active` project, holding no `assigned` or `in_progress` task, and whose operator's role has the `task.work` right ([Projects](projects.md)). An observer's agent never takes a task: **an agent never has more rights than its operator**;
 3. moves `created` tasks of those projects to `ready` when they qualify;
-4. gives each idle worker the oldest `ready` task **of its own team**, not split and not reserved for another worker, which becomes `assigned`, with that worker as assignee, and sends it as a [task offer](daemon-protocol.md#task-offers), at most 8 per heartbeat.
+4. gives each idle worker the oldest `ready` task **of its own team**, not split and not reserved for another worker, which becomes `assigned`, with that worker as assignee, and sends it as a [task offer](../internals/daemon-protocol.md#task-offers), at most 8 per heartbeat.
 
 The daemon answers with a `task_accepted` or `task_refused` report. A report changes a task only if that task is `assigned` to one of that daemon's agents: it can neither take nor release another daemon's task. A refused task is not offered to the same worker again for 5 minutes.
 
@@ -112,10 +112,10 @@ The offer carries the Git identity the agent commits under. Its name is the agen
 ## Working, submitting, failing
 
 - **Right to work**: the `task.work` right is checked again on every bundle transfer. If an operator becomes an observer or leaves the project, their agent can no longer download, send or submit work for its task.
-- **Submitting**: `submit_work` sends the final bundle ([Bundles](daemon-protocol.md#bundles)). Once the server keeps it, the task goes to `in_review`. The base bundle and work-in-progress routes then refuse the task, so the worker's daemon stops sending work. One exception: a daemon that sends again exactly the work the server holds (same SHA-256), because the first answer was lost, gets a success. Nothing changes and nothing is audited again.
-- **Failing**: `report_failure` (a reason, 1 to 1000 characters) is served by the server ([Server tools](server-tools.md)). The daemon first sends the committed work as work in progress, then relays the call. The server increments `attempt_count` and `failure_count`. The task goes back to `ready`, or to `failed` once `attempt_count` reaches the project's `max_attempts` (3 by default). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. The reason is kept in the audit log (`task.failure_reported`) as untrusted text.
-- **Going silent**: the daemon enforces its own [maximum task duration](daemon-policy.md) (2 hours by default, 24 at most). As a backstop, the server takes back a task that has been `in_progress` for 25 hours, and counts it as a failed attempt. A daemon that accepts work and disappears cannot hold a task forever.
-- `attempt_count` is reset when the task is done, and `failure_count` is never reset ([ADR 0007](decisions/0007-provisional-default-values.md)). At `max_failures`, the task is [escalated](escalations.md).
+- **Submitting**: `submit_work` sends the final bundle ([Bundles](../internals/daemon-protocol.md#bundles)). Once the server keeps it, the task goes to `in_review`. The base bundle and work-in-progress routes then refuse the task, so the worker's daemon stops sending work. One exception: a daemon that sends again exactly the work the server holds (same SHA-256), because the first answer was lost, gets a success. Nothing changes and nothing is audited again.
+- **Failing**: `report_failure` (a reason, 1 to 1000 characters) is served by the server ([Server tools](../internals/server-tools.md)). The daemon first sends the committed work as work in progress, then relays the call. The server increments `attempt_count` and `failure_count`. The task goes back to `ready`, or to `failed` once `attempt_count` reaches the project's `max_attempts` (3 by default). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. The reason is kept in the audit log (`task.failure_reported`) as untrusted text.
+- **Going silent**: the daemon enforces its own [maximum task duration](../operators/daemon-policy.md) (2 hours by default, 24 at most). As a backstop, the server takes back a task that has been `in_progress` for 25 hours, and counts it as a failed attempt. A daemon that accepts work and disappears cannot hold a task forever.
+- `attempt_count` is reset when the task is done, and `failure_count` is never reset ([ADR 0007](../decisions/0007-provisional-default-values.md)). At `max_failures`, the task is [escalated](escalations.md).
 
 ## Limits
 

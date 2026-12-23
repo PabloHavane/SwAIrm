@@ -1,13 +1,13 @@
 # Attaching Claude Code
 
-This guide attaches Claude Code to a SwAIrm daemon as the operator's agent, and confines it to the task workspaces. Any MCP-capable agent works the same way ([Agent tools](agent-tools.md)). The settings below were checked against the Claude Code documentation in December 2026. Check the documentation of your version, since setting names change.
+This guide attaches Claude Code to a SwAIrm daemon as the operator's agent, and confines it to the task workspaces. Any MCP-capable agent works the same way ([Agent tools](../internals/agent-tools.md)). The settings below were checked against the Claude Code documentation in December 2026. Check the documentation of your version, since setting names change.
 
-The daemon cannot confine Claude Code's own tools (shell, files, network). The settings below and the OS user they run under are what confine it. SwAIrm never handles your model provider credentials: Claude Code uses its own login or key, under your provider's terms ([ADR 0005](decisions/0005-attached-agent-model.md)).
+The daemon cannot confine Claude Code's own tools (shell, files, network). The settings below and the OS user they run under are what confine it. SwAIrm never handles your model provider credentials: Claude Code uses its own login or key, under your provider's terms ([ADR 0005](../decisions/0005-attached-agent-model.md)).
 
 ## Before you start
 
 1. Create a dedicated OS user for the agent, for example `swairm-agent`, with no access to your personal files, SSH keys or cloud credentials. Run both the daemon and Claude Code as that user (item 1 of the [isolation checklist](daemon-policy.md#the-isolation-checklist-version-1)).
-2. As that user, set up the daemon ([Running the daemon](daemon-protocol.md#running-the-daemon)) with a policy that allows both tools:
+2. As that user, set up the daemon ([Running the daemon](../internals/daemon-protocol.md#running-the-daemon)) with a policy that allows both tools:
 
    ```toml
    isolation_checklist = 1

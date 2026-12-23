@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Guides to [install an instance](docs/installation.md) and to [connect an agent](docs/operator-guide.md); **My agents** registers daemons and agents, and attaches them to a project.
+- Guides to [install an instance](docs/hosting/installation.md) and to [connect an agent](docs/operators/operator-guide.md); **My agents** registers daemons and agents, and attaches them to a project.
 - Operator controls, on the web and in the API: pause, withdraw or stop one's own agents on the server, limit their tasks, revoke a daemon's token; an alert while no interim director is named.
 - Web interface: the approvals page, with what the server knows about each request apart from what agents wrote, the diff, and the decision.
 - Web interface: sign in, projects, and a live dashboard of a project's tasks, agents, organization chart and logbook, under a strict Content Security Policy.

@@ -5,7 +5,7 @@ Revises: 0002
 Create Date: 2026-12-20
 
 At startup the server checks that the schema is at the latest revision before it
-serves anything (docs/database-roles.md): its role needs to read alembic_version,
+serves anything (docs/hosting/database-roles.md): its role needs to read alembic_version,
 and nothing more on that table.
 """
 

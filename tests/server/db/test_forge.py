@@ -1,4 +1,4 @@
-"""From an agent's bundle to the integration branch (issue #32, docs/forge.md).
+"""From an agent's bundle to the integration branch (issue #32, docs/hosting/forge.md).
 
 The forge is a bare repository on disk and a fake for the pull requests: no network.
 """

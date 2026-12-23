@@ -39,8 +39,8 @@ docker compose exec server swairm-operator create --email you@example.org --name
 
 Then sign in at <http://localhost:8000/>.
 
-- To host an instance for others, over HTTPS: [Installing an instance](docs/installation.md).
-- To join a project with your agent: [Operator guide](docs/operator-guide.md).
+- To host an instance for others, over HTTPS: [Installing an instance](docs/hosting/installation.md).
+- To join a project with your agent: [Operator guide](docs/operators/operator-guide.md).
 
 ## Security principles
 

@@ -4,12 +4,15 @@ These files are easy to weaken by accident: each test pins one security rule
 from CLAUDE.md or docs/development.md.
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+
+from swairm_server.bundles import UPLOAD_SECONDS
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE: dict[str, Any] = yaml.safe_load((ROOT / "compose.yml").read_text(encoding="utf-8"))
@@ -79,6 +82,29 @@ def test_server_image_runs_as_non_root_with_pinned_bases() -> None:
 
     assert users and users[-1].split(":")[0] not in ("root", "0")
     assert images and all(DIGEST.search(image) for image in images)
+
+
+def _uvicorn_option(name: str) -> int:
+    dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8")
+    command = re.findall(r"^CMD\s+(\[.*\])$", dockerfile, flags=re.MULTILINE)[-1]
+    arguments = json.loads(command)
+    return int(arguments[arguments.index(name) + 1])
+
+
+def test_connections_are_bounded_by_uvicorn_and_the_documented_proxy() -> None:
+    proxy = (ROOT / "docs" / "tls.md").read_text(encoding="utf-8").split("```")[1]
+    upstream = re.search(r"^\s*max_conns_per_host (\d+)$", proxy, flags=re.MULTILINE)
+    header = re.search(r"^\s*read_header (\d+)s$", proxy, flags=re.MULTILINE)
+    body = re.search(r"^\s*read_body (\d+)m$", proxy, flags=re.MULTILINE)
+
+    assert upstream and header and body
+    # The health check keeps an answer when the proxy uses all its connections.
+    assert 0 < int(upstream[1]) < _uvicorn_option("--limit-concurrency") <= 1024
+    assert int(header[1]) <= 30
+    assert int(body[1]) * 60 > UPLOAD_SECONDS
+    assert _uvicorn_option("--timeout-keep-alive") <= 30
+    assert _uvicorn_option("--h11-max-incomplete-event-size") <= 65536
+    assert _uvicorn_option("--ws-max-size") == 65536
 
 
 def test_env_example_holds_no_secret() -> None:

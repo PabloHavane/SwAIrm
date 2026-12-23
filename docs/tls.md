@@ -13,17 +13,33 @@ A SwAIrm instance is reached over HTTPS only. The server speaks plain HTTP on `1
 The `Caddyfile`, with your domain name in place of `swairm.example.org`:
 
 ```
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 10m
+			idle 2m
+		}
+		max_header_size 16KB
+	}
+}
+
 swairm.example.org {
-	reverse_proxy 127.0.0.1:8000
+	reverse_proxy 127.0.0.1:8000 {
+		transport http {
+			max_conns_per_host 400
+		}
+	}
 	header Strict-Transport-Security "max-age=31536000"
 }
 ```
 
 - When Caddy knows a domain name, it gets a certificate for it and redirects HTTP to HTTPS. Ports 80 and 443 must be reachable from the Internet, and Caddy's data directory must be persistent.
 - `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, passes the original `Host` header, which the [dashboard](dashboard.md) needs, and by default ignores the values a client sends.
+- The `servers` block and `max_conns_per_host` bound slow and numerous clients: see [Connection limits](#connection-limits).
 - The `Strict-Transport-Security` header tells browsers to use HTTPS only for this domain for one year. Add it once HTTPS works: browsers remember it.
 
-Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) and [`header`](https://caddyserver.com/docs/caddyfile/directives/header).
+Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) [`header`](https://caddyserver.com/docs/caddyfile/directives/header) and [global options](https://caddyserver.com/docs/caddyfile/options).
 
 ## Client addresses
 
@@ -36,6 +52,31 @@ docker network inspect swairm_backend --format '{{(index .IPAM.Config 0).Gateway
 ```
 
 Then set it in `.env`, for example `FORWARDED_ALLOW_IPS=172.18.0.1`, and restart the server. Without this, every client shares the proxy's address, and so its rate limits. Never set `*`: any client could then pick its own address and dodge the limits.
+
+## Connection limits
+
+The server's [rate limits](authentication.md) count requests per client address. They do not see a client that opens connections and sends nothing, so the proxy and uvicorn bound these. The values are provisional technical limits.
+
+| Where | Option | Effect |
+|---|---|---|
+| Caddy | `read_header 10s` | Closes a connection whose request headers, a WebSocket handshake's included, take longer. Caddy's default is 1 minute |
+| Caddy | `read_body 10m` | The same for request bodies. Keep it above the 5 minutes the server gives an upload. No limit by default |
+| Caddy | `idle 2m` | Closes a connection without a request for that long. Caddy's default is 5 minutes |
+| Caddy | `max_header_size 16KB` | Refuses larger headers (431) |
+| Caddy | `max_conns_per_host 400` | At most 400 connections to the server at once, WebSockets included. No limit by default |
+| uvicorn | `--limit-concurrency 512` | Beyond 512 connections, answers 503 to HTTP requests at once. Open WebSockets count, but a WebSocket handshake is not refused by it |
+| uvicorn | `--timeout-keep-alive 5` | Closes a connection without a request for 5 seconds |
+| uvicorn | `--h11-max-incomplete-event-size 16384` | Refuses request headers over 16 KiB |
+
+The uvicorn options are in `server/Dockerfile`. Its limit stays above Caddy's, so that the health check still gets an answer when the proxy uses all its connections.
+
+- Each daemon and each open dashboard holds one connection. For more than a few hundred, raise both limits, and keep uvicorn's higher.
+- uvicorn has no timeout for request headers: the proxy's is the only one. This is one more reason never to expose port 8000.
+- Caddy's documentation lists no cap on the connections of clients themselves, and does not say whether `read_body` applies to an open WebSocket. If it closes one, daemons and dashboards reconnect by themselves. To cap connections per address, use the machine's firewall.
+
+With another proxy, set the equivalents: a header timeout of a few seconds, a body timeout above 5 minutes, and a cap on connections to the server.
+
+Source for uvicorn: its [settings](https://uvicorn.dev/settings/).
 
 ## Checks
 

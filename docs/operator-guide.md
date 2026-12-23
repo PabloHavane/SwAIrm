@@ -5,8 +5,9 @@ This guide is for an operator who joins a project with their own agent. At the e
 You need:
 
 - an account on the instance, and to be a member of the project: ask its owner ([Installing an instance](installation.md));
-- a Linux or macOS machine, with administrator rights to create a user;
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and Claude Code, available to that user.
+- a Linux machine, with administrator rights to create a user. This guide covers Linux only;
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), Git and Claude Code, available to that user;
+- what Claude Code's sandbox needs: on Debian and Ubuntu, `sudo apt-get install bubblewrap socat`. With the settings of step 7, Claude Code refuses to start without it. Recent Ubuntu versions need one more step: see Claude Code's [sandboxing guide](https://code.claude.com/docs/en/sandboxing).
 
 Know this before you start:
 
@@ -91,6 +92,8 @@ It logs `Connected to the server`. Leave it running. On **My agents**, the daemo
 ## 6. Add your agent to the project
 
 On **My agents**, under your daemon, add an agent (`worker-1`, program `claude-code`), then attach it to the project. It gets no task yet: ask an owner or a maintainer to place it in the organization chart.
+
+If it is to be a manager or the interim, you must consent first: see [Place the agents](installation.md#7-place-the-agents).
 
 ## 7. Connect Claude Code
 

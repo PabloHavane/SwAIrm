@@ -1,5 +1,6 @@
 """Task workspaces: creation, isolation checks and bundles (issue #81)."""
 
+import errno
 import os
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from swairm_daemon import workspace as ws
-from swairm_daemon.workspace import Workspace, WorkspaceError, Workspaces
+from swairm_daemon.workspace import Workspace, WorkspaceError, WorkspaceRefused, Workspaces
 
 GIT = shutil.which("git") or "git"
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -432,3 +433,20 @@ def test_the_same_work_always_gives_the_same_bundle(space: Workspace) -> None:
     first = space.bundle()
     assert first is not None
     assert space.bundle() == first
+
+
+@pytest.mark.parametrize(
+    ("code", "final"), [(errno.EMFILE, False), (errno.ENOENT, False), (errno.EACCES, True)]
+)
+def test_a_passing_error_during_the_scan_does_not_end_the_task(
+    space: Workspace, monkeypatch: pytest.MonkeyPatch, code: int, final: bool
+) -> None:
+    def scandir(path: object) -> object:
+        raise OSError(code, os.strerror(code))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", scandir)
+        with pytest.raises(WorkspaceError) as failed:
+            space.check_integrity()
+    assert isinstance(failed.value, WorkspaceRefused) is final
+    space.check_integrity()

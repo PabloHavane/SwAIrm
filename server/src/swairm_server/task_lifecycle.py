@@ -37,6 +37,7 @@ from swairm_shared.protocol import (
     MAX_TASK_DESCRIPTION_CHARS,
     MAX_TASK_MINUTES,
     MAX_TASK_TITLE_CHARS,
+    NOT_IN_A_TITLE,
     TaskOffer,
 )
 
@@ -397,7 +398,7 @@ def assign_for_daemon(db: Session, daemon_id: uuid.UUID, book: OfferBook) -> lis
 
 
 def _clip_title(title: str) -> str:
-    clean = re.sub(r"[\x00-\x1f\x7f]", " ", title).strip()[:MAX_TASK_TITLE_CHARS]
+    clean = re.sub(NOT_IN_A_TITLE, " ", title).strip()[:MAX_TASK_TITLE_CHARS]
     return clean or "(untitled)"
 
 

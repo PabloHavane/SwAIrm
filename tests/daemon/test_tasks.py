@@ -11,7 +11,7 @@ import pytest
 from swairm_daemon.control import LocalControl
 from swairm_daemon.policy import CHECKLIST_VERSION, Policy
 from swairm_daemon.tasks import NothingToSubmit, Tasks
-from swairm_daemon.transfer import TransferError, TransferRefused
+from swairm_daemon.transfer import TransferError, TransferRefused, TransferTimedOut
 from swairm_daemon.workspace import WorkspaceError, Workspaces
 from swairm_shared.protocol import TaskOffer
 from tests.daemon.test_workspace import commit, git
@@ -441,5 +441,53 @@ def test_a_task_being_submitted_is_never_handed_out(world: World) -> None:
         upload(task, bundle, final)
 
     world.transfer.upload_work = watch  # type: ignore[method-assign, assignment]
+    assert world.tasks.submit(task_id) is True
+    assert seen == [None]
+
+
+@pytest.mark.anyio
+async def test_uploads_that_keep_timing_out_wait_longer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, path = accepted(world)
+    commit(path, "a.txt", "work")
+    world.transfer.fail_upload = TransferTimedOut("408")
+    tried: list[bool] = []
+
+    async def sleep(_: float) -> None:
+        if len(tried) == 12:
+            raise EndOfTest
+        tried.append(False)
+
+    real = world.tasks.send_work
+
+    def send_work(sent_id: uuid.UUID, final: bool = False) -> bool:
+        tried[-1] = True
+        return real(sent_id, final)
+
+    monkeypatch.setattr(world.tasks, "send_work", send_work)
+    with pytest.raises(EndOfTest):
+        await world.tasks.run_work_in_progress(15, sleep)
+    # Twice in a row, then after 1, 2 and 4 ticks.
+    assert [n for n, sent in enumerate(tried) if sent] == [0, 1, 3, 6, 11]
+
+
+class EndOfTest(Exception):
+    pass
+
+
+def test_a_submitted_task_is_held_until_it_is_forgotten(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_id, path = accepted(world)
+    commit(path, "a.txt", "work")
+    seen: list[object] = []
+    finish = world.control.finish_task
+
+    def finish_task(done: uuid.UUID) -> None:
+        seen.append(world.tasks.claim(object()))
+        finish(done)
+
+    monkeypatch.setattr(world.control, "finish_task", finish_task)
     assert world.tasks.submit(task_id) is True
     assert seen == [None]

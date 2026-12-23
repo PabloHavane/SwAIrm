@@ -22,8 +22,10 @@ import os
 import socket
 import stat
 import struct
+import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -41,6 +43,8 @@ from swairm_shared.tools import MANAGEMENT_ARGUMENTS, MESSAGING_ARGUMENTS, Argum
 
 # Sessions served at once; more are refused. Requests are small: no line is longer.
 MAX_SESSIONS: Final = 4
+# With every session taken, one without a task nor a call for this long gives its place.
+IDLE_SECONDS: Final = 600
 MAX_LINE_BYTES: Final = 64 * 1024
 # ``wait_for_task`` returns after this long without a task, well below the agents'
 # tool timeouts; the agent may ask for less, or for more up to the maximum.
@@ -127,17 +131,28 @@ def peer_uid(sock: socket.socket) -> int:
     return int(uid)
 
 
+@dataclass(eq=False)
+class _Session:
+    """An open agent session: what tells whether it may give its place to another."""
+
+    scope: anyio.CancelScope
+    last_call: float
+    calling: bool = False
+
+
 class AgentSocket:
     def __init__(
         self,
         control: LocalControl,
         tasks: Tasks,
         peer: Callable[[socket.socket], int] = peer_uid,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.control = control
         self.tasks = tasks
         self._peer = peer
-        self._sessions = 0
+        self._sessions: dict[object, _Session] = {}
+        self._clock = clock
         self._tools: dict[str, tuple[type[Arguments], Callable[..., Awaitable[object]]]] = {
             "wait_for_task": (
                 WaitArguments,
@@ -198,20 +213,39 @@ class AgentSocket:
             if uid != os.getuid():
                 _log.warning("Refused a connection to the agent socket from user %s.", uid)
                 return
-            if self._sessions >= MAX_SESSIONS:
+            if len(self._sessions) >= MAX_SESSIONS and not self._make_room():
                 await _send(stream, {"id": None, "ok": False, "error": "Too many sessions."})
                 return
-            self._sessions += 1
             session = object()
-            try:
-                await self._session(stream, session)
-            except Exception:
-                _log.exception("An agent session failed.")
-            finally:
-                self._sessions -= 1
-                self.tasks.release(session)
+            with anyio.CancelScope() as scope:
+                state = self._sessions[session] = _Session(scope, self._clock())
+                try:
+                    await self._session(stream, session, state)
+                except Exception:
+                    _log.exception("An agent session failed.")
+                finally:
+                    self._sessions.pop(session, None)
+                    self.tasks.release(session)
 
-    async def _session(self, stream: SocketStream, session: object) -> None:
+    def _make_room(self) -> bool:
+        """Close the session idle for the longest, if one is: no call in progress, no task
+        bound, and none asked for in ``IDLE_SECONDS``. An agent at work keeps its session."""
+        limit = self._clock() - IDLE_SECONDS
+        idle = [
+            (state.last_call, session)
+            for session, state in self._sessions.items()
+            if not state.calling
+            and state.last_call <= limit
+            and self.tasks.task_of(session) is None
+        ]
+        if not idle:
+            return False
+        _, session = min(idle, key=lambda entry: entry[0])
+        _log.info("Closing an idle agent session to make room for another.")
+        self._sessions.pop(session).scope.cancel()
+        return True
+
+    async def _session(self, stream: SocketStream, session: object, state: _Session) -> None:
         reader = BufferedByteReceiveStream(stream)
         while True:
             try:
@@ -226,7 +260,12 @@ class AgentSocket:
             except ValidationError:
                 await _send(stream, {"id": None, "ok": False, "error": "Malformed request."})
                 return
-            await _send(stream, await self.call(session, request))
+            state.calling = True
+            try:
+                answer = await self.call(session, request)
+            finally:
+                state.calling, state.last_call = False, self._clock()
+            await _send(stream, answer)
 
     # --- Tools -----------------------------------------------------------------------
 

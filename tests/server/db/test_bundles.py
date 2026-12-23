@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
@@ -302,3 +303,22 @@ def test_a_stalled_upload_is_cut_and_leaves_nothing(
     assert codes == [408]
     assert list(setup.store.work(setup.task_id).parent.iterdir()) == []
     assert _put(setup) == 204  # the task is free again
+
+
+def test_the_whole_instance_takes_so_many_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bundles, "MAX_UPLOADS", 2)
+    slots, daemons, task = bundles.UploadSlots(), [uuid.uuid4() for _ in range(3)], uuid.uuid4()
+    slots.acquire(daemons[0], task)
+    slots.acquire(daemons[1], task)
+    with pytest.raises(HTTPException) as refused:
+        slots.acquire(daemons[2], task)
+    assert (refused.value.status_code, refused.value.headers) == (503, {"Retry-After": "60"})
+    slots.release(daemons[0], task)
+    slots.acquire(daemons[2], task)
+
+
+def test_an_upload_waits_for_free_space(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(bundles, "MIN_FREE_BYTES", 2**62)
+        assert _put(setup) == 503
+    assert _put(setup) == 204

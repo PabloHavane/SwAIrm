@@ -17,8 +17,10 @@ answer, is acknowledged: nothing changes. Uploads are capped in size and rate; b
 """
 
 import hashlib
+import logging
 import os
 import re
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -48,6 +50,9 @@ TRANSFERS_PER_MINUTE: Final = 12
 # Uploads open at once: one per task, two per daemon, each finished within a
 # deadline, so that stalled uploads cannot pile up partial files on the disk.
 MAX_UPLOADS_PER_DAEMON: Final = 2
+MAX_UPLOADS: Final = 16
+# Kept free on the bundles' disk, beyond every upload in progress.
+MIN_FREE_BYTES: Final = 1024 * 1024 * 1024
 UPLOAD_SECONDS: Final = 300
 ACTIVE_STATUSES: Final = ("assigned", "in_progress")
 # Every Git bundle starts with one of these signatures (gitformat-bundle(5)).
@@ -137,8 +142,20 @@ def _submitted(db: Session, assignment: Assignment, commit: str) -> None:
     submitted(db, task, actor, ready=deliveries.repository_of(db, task.project_id) is None)
 
 
+_log = logging.getLogger(__name__)
+RETRY_LATER: Final = {"Retry-After": "60"}
+
+
+def _check_space(directory: Path) -> None:
+    """Refuse an upload the disk may not hold with the others in progress."""
+    if shutil.disk_usage(directory).free < MIN_FREE_BYTES + MAX_UPLOADS * MAX_BUNDLE_BYTES:
+        _log.error("The disk of the bundles is almost full: uploads are refused.")
+        raise HTTPException(503, "The server is short of space. Try again later.", RETRY_LATER)
+
+
 class UploadSlots:
-    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon."""
+    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon and
+    ``MAX_UPLOADS`` in all."""
 
     def __init__(self) -> None:
         self._tasks: dict[uuid.UUID, set[uuid.UUID]] = {}
@@ -146,14 +163,16 @@ class UploadSlots:
 
     def acquire(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
         with self._lock:
-            tasks = self._tasks.setdefault(daemon_id, set())
+            tasks = self._tasks.get(daemon_id, set())
             if task_id in tasks:
                 raise HTTPException(409, "An upload for this task is already in progress.")
             if len(tasks) >= MAX_UPLOADS_PER_DAEMON:
                 raise HTTPException(
                     429, "Too many uploads in progress. Try again later.", {"Retry-After": "60"}
                 )
-            tasks.add(task_id)
+            if sum(len(uploads) for uploads in self._tasks.values()) >= MAX_UPLOADS:
+                raise HTTPException(503, "The server is busy. Try again later.", RETRY_LATER)
+            self._tasks[daemon_id] = {*tasks, task_id}
 
     def release(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
         with self._lock:
@@ -223,6 +242,7 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
         part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
         slots.acquire(assignment.daemon_id, assignment.task_id)
         try:
+            _check_space(target.parent)
             # The upload has its own deadline and size, below.
             body_limits.own_limits(request.scope, UPLOAD_SECONDS + 10)
             try:

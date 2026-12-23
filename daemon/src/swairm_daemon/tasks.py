@@ -31,7 +31,7 @@ import anyio
 import anyio.to_thread
 
 from swairm_daemon.control import LocalControl, Refused
-from swairm_daemon.transfer import Transfer, TransferError, TransferRefused
+from swairm_daemon.transfer import Transfer, TransferError, TransferRefused, TransferTimedOut
 from swairm_daemon.workspace import WorkspaceError, WorkspaceRefused, Workspaces
 from swairm_shared.protocol import ReportReason, TaskOffer, Wake
 
@@ -39,6 +39,9 @@ from swairm_shared.protocol import ReportReason, TaskOffer, Wake
 MAX_PENDING_OFFERS: Final = 32
 # How often a waiting ``wait_for_task`` looks for a task, or for a stop.
 WAIT_POLL_SECONDS: Final = 0.5
+# Work in progress that keeps timing out waits longer between attempts, in ticks.
+TIMEOUTS_BEFORE_WAITING: Final = 2
+MAX_SKIPPED_TICKS: Final = 4
 
 _log = logging.getLogger(__name__)
 
@@ -59,6 +62,9 @@ class Tasks:
     _bound: dict[uuid.UUID, object] = field(default_factory=dict)
     _submitting: set[uuid.UUID] = field(default_factory=set)
     _sent: dict[uuid.UUID, str] = field(default_factory=dict)
+    # Uploads that timed out in a row, and the ticks to let pass before the next one.
+    _timeouts: dict[uuid.UUID, int] = field(default_factory=dict)
+    _skips: dict[uuid.UUID, int] = field(default_factory=dict)
     _withdrawn: set[uuid.UUID] = field(default_factory=set)
     _locks: dict[uuid.UUID, threading.Lock] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -209,6 +215,8 @@ class Tasks:
         with self._lock:
             self._ready.pop(task_id, None)
             self._bound.pop(task_id, None)
+        self._timeouts.pop(task_id, None)
+        self._skips.pop(task_id, None)
 
     # --- Work ------------------------------------------------------------------------
 
@@ -256,9 +264,25 @@ class Tasks:
                 return False
             except TransferError as error:
                 _log.warning("Sending the work of task %s failed (%s).", task_id, error)
+                if isinstance(error, TransferTimedOut):
+                    self._wait_longer(task_id)
                 return False
             self._sent[task_id] = digest
+            self._timeouts.pop(task_id, None)
             return True
+
+    def _wait_longer(self, task_id: uuid.UUID) -> None:
+        timeouts = self._timeouts[task_id] = self._timeouts.get(task_id, 0) + 1
+        if timeouts >= TIMEOUTS_BEFORE_WAITING:
+            exponent = min(timeouts - TIMEOUTS_BEFORE_WAITING, 8)
+            self._skips[task_id] = min(2**exponent, MAX_SKIPPED_TICKS)
+
+    def _skipped(self, task_id: uuid.UUID) -> bool:
+        """Whether to let this tick pass, after uploads that timed out in a row."""
+        left = self._skips.pop(task_id, 0)
+        if left > 1:
+            self._skips[task_id] = left - 1
+        return left > 0
 
     def _end(self, task_id: uuid.UUID, reason: ReportReason, error: Exception) -> None:
         """End a task for good: abandon its workspace and report why. Never retried."""
@@ -276,7 +300,7 @@ class Tasks:
         while True:
             await sleep(minutes * 60)
             for task_id in self.workspaces.open_tasks():
-                if self.control.has_task(task_id):
+                if self.control.has_task(task_id) and not self._skipped(task_id):
                     await anyio.to_thread.run_sync(self.send_work, task_id, abandon_on_cancel=True)
 
     def submit(self, task_id: uuid.UUID) -> bool:
@@ -287,16 +311,16 @@ class Tasks:
         with self._lock:
             self._submitting.add(task_id)
         try:
-            sent = self.send_work(task_id, final=True)
+            if not self.send_work(task_id, final=True):
+                return False
+            self.control.finish_task(task_id)
+            self._forget(task_id)
+            self.workspaces.remove(task_id)
+            return True
         finally:
+            # Last: until then, no session may claim the task.
             with self._lock:
                 self._submitting.discard(task_id)
-        if not sent:
-            return False
-        self.control.finish_task(task_id)
-        self._forget(task_id)
-        self.workspaces.remove(task_id)
-        return True
 
     # --- Withdrawal ------------------------------------------------------------------
 

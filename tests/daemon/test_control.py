@@ -51,7 +51,7 @@ def test_without_a_usable_policy_nothing_is_served(policy: Policy | None, reason
 
     assert _refusal(lambda: control.check_tool("wait_for_task")) == reason
     assert _refusal(lambda: control.accept_task(uuid.uuid4())) == reason
-    assert _reports(control) == [("tool_refused", reason), ("task_refused", reason)]
+    assert _reports(control) == [("task_refused", reason), ("tool_refused", reason)]
 
 
 def test_only_allowed_tools_run() -> None:
@@ -245,3 +245,23 @@ def test_commands_go_first_and_are_never_dropped_for_refusals() -> None:
     outbox.put_back(first)
     assert outbox.take(1) == first
     assert len(outbox) == MAX_PENDING_REPORTS
+
+
+def test_a_looping_agent_does_not_push_task_events_out() -> None:
+    outbox, task_id = Outbox(), uuid.uuid4()
+    outbox.put(Report(event="task_accepted", task_id=task_id))
+    for _ in range(MAX_PENDING_REPORTS + 50):
+        outbox.put(Report(event="tool_called", tool="get_my_task"))
+    # Even with no budget left for the trace of tool calls.
+    assert outbox.take(5, 0) == [Report(event="task_accepted", task_id=task_id)]
+    assert len(outbox.take()) == MAX_PENDING_REPORTS
+
+
+def test_a_failing_cut_does_not_keep_the_stop_from_ending() -> None:
+    def broken() -> None:
+        raise OSError("no")
+
+    control = LocalControl(POLICY, cut_transfers=broken)
+    control.emergency_stop()
+    assert control.state is State.STOPPED
+    assert [report.event for report in control.outbox.take()] == ["emergency_stop"]

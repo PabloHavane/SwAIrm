@@ -32,6 +32,10 @@ URGENT_EVENTS: Final = frozenset(
     {"emergency_stop", "task_abandoned", "withdrawn", "paused", "resumed"}
 )
 
+# The trace of tool calls: many for an agent that loops, so they never take the place of
+# what happened to tasks.
+TRACE_EVENTS: Final = frozenset({"tool_called", "tool_failed", "tool_refused"})
+
 _log = logging.getLogger(__name__)
 
 
@@ -53,26 +57,31 @@ class Refused(Exception):
 class Outbox:
     """Reports waiting to be sent to the server.
 
-    The operator's commands and the tasks they abandon go first, and are never
-    dropped for refusals: a flood of refused tool calls cannot delay or push out
-    an emergency stop. Refusals keep the most recent ``MAX_PENDING_REPORTS``.
+    The operator's commands and the tasks they abandon go first and are never dropped,
+    then what happened to tasks, then the trace of tool calls. The last two each keep
+    their most recent ``MAX_PENDING_REPORTS``: an agent that loops on a tool cannot delay
+    or push out an emergency stop, nor a task event.
     """
 
     def __init__(self) -> None:
         self._urgent: deque[Report] = deque()
-        self._reports: deque[Report] = deque(maxlen=MAX_PENDING_REPORTS)
+        self._tasks: deque[Report] = deque(maxlen=MAX_PENDING_REPORTS)
+        self._trace: deque[Report] = deque(maxlen=MAX_PENDING_REPORTS)
         self._lock = threading.Lock()
         # Created in the event loop, by the first ``wait``.
         self._event: anyio.Event | None = None
 
+    def _queue(self, report: Report) -> deque[Report]:
+        if report.event in URGENT_EVENTS:
+            return self._urgent
+        return self._trace if report.event in TRACE_EVENTS else self._tasks
+
     def put(self, report: Report) -> None:
         with self._lock:
-            if report.event in URGENT_EVENTS:
-                self._urgent.append(report)
-            else:
-                if len(self._reports) == self._reports.maxlen:
-                    _log.warning("Too many reports waiting for the server: dropping the oldest.")
-                self._reports.append(report)
+            queue = self._queue(report)
+            if len(queue) == queue.maxlen:
+                _log.warning("Too many reports waiting for the server: dropping the oldest.")
+            queue.append(report)
             event = self._event
         if event is not None:
             event.set()
@@ -81,36 +90,40 @@ class Outbox:
         """Return unsent reports to the front, in their order."""
         with self._lock:
             for report in reversed(reports):
-                queue = self._urgent if report.event in URGENT_EVENTS else self._reports
-                queue.appendleft(report)
+                queue = self._queue(report)
+                # Full of newer ones since: this one would push the newest out.
+                if len(queue) != queue.maxlen:
+                    queue.appendleft(report)
 
-    def take(self, limit: int | None = None, refusal_limit: int | None = None) -> list[Report]:
-        """Up to ``limit`` reports, urgent ones first, and at most ``refusal_limit`` others."""
+    def take(self, limit: int | None = None, trace_limit: int | None = None) -> list[Report]:
+        """Up to ``limit`` reports, commands first, then task events, and at most
+        ``trace_limit`` of the tool calls' trace."""
         with self._lock:
             taken: list[Report] = []
-            while self._urgent and (limit is None or len(taken) < limit):
-                taken.append(self._urgent.popleft())
-            others = 0
+            for queue in (self._urgent, self._tasks):
+                while queue and (limit is None or len(taken) < limit):
+                    taken.append(queue.popleft())
+            traced = 0
             while (
-                self._reports
+                self._trace
                 and (limit is None or len(taken) < limit)
-                and (refusal_limit is None or others < refusal_limit)
+                and (trace_limit is None or traced < trace_limit)
             ):
-                taken.append(self._reports.popleft())
-                others += 1
+                taken.append(self._trace.popleft())
+                traced += 1
         return taken
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._urgent) + len(self._reports)
+            return len(self._urgent) + len(self._tasks) + len(self._trace)
 
     async def wait(self, timeout: float, urgent_only: bool = False) -> None:
-        """Return when a report (or, with ``urgent_only``, a command) is pending,
-        or after ``timeout`` seconds."""
+        """Return when a report (or, with ``urgent_only``, a command or a task event) is
+        pending, or after ``timeout`` seconds."""
         with anyio.move_on_after(timeout):
             while True:
                 with self._lock:
-                    if self._urgent or (self._reports and not urgent_only):
+                    if self._urgent or self._tasks or (self._trace and not urgent_only):
                         return
                     self._event = event = anyio.Event()
                 await event.wait()
@@ -126,6 +139,10 @@ def _noop(task_id: uuid.UUID) -> None:
     return None
 
 
+def _nothing() -> None:
+    return None
+
+
 @dataclass
 class LocalControl:
     """The daemon's local gate. ``policy`` is None when the policy file is unusable."""
@@ -136,6 +153,8 @@ class LocalControl:
     # Hooks for the task workspaces (issue #24).
     send_work_in_progress: Callable[[uuid.UUID], None] = _noop
     abandon_workspace: Callable[[uuid.UUID], None] = _noop
+    # Ends the transfers in progress on an emergency stop (issue #86).
+    cut_transfers: Callable[[], None] = _nothing
     state: State = State.RUNNING
     # During a withdrawal: whether the work in progress was sent.
     _work_sent: bool = False
@@ -312,6 +331,10 @@ class LocalControl:
         with self._lock:
             # First, so that no tool call goes through from here on.
             self.state = State.STOPPED
+            try:
+                self.cut_transfers()
+            except Exception:
+                _log.exception("Cutting the transfers in progress failed")
             for task_id in list(self._tasks):
                 try:
                     self.abandon_workspace(task_id)

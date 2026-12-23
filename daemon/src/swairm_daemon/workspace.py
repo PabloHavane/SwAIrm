@@ -23,6 +23,7 @@ The daemon cannot stop the agent's own tools from reading outside the workspace:
 that depends on the agent's configuration (docs/task-workspaces.md).
 """
 
+import errno
 import logging
 import os
 import re
@@ -34,6 +35,7 @@ import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 from swairm_shared import protocol
 
@@ -205,13 +207,35 @@ def _base_head(bundle: Path, cwd: Path, home: Path) -> tuple[str, str]:
     return sha, ref
 
 
+# Trouble of this machine, or a file that Git removed meanwhile: not the workspace's fault.
+_PASSING_ERRORS: Final = frozenset(
+    {
+        errno.EAGAIN,
+        errno.EINTR,
+        errno.EIO,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.ENOBUFS,
+        errno.ENOMEM,
+        errno.ESTALE,
+    }
+)
+
+
+def _unreadable(error: OSError, message: str) -> WorkspaceError:
+    """The error to raise: tried again if it may pass, final otherwise."""
+    if error.errno in _PASSING_ERRORS:
+        return WorkspaceError(f"{message} for now")
+    return WorkspaceRefused(message)
+
+
 def _scan_git_dir(git_dir: Path, config: bytes) -> None:
     """Refuse a Git directory with anything but plain directories and plain,
     single-link files, with a forbidden file, or with a changed config."""
     try:
         info = git_dir.lstat()
     except OSError as error:
-        raise WorkspaceRefused("the workspace has no Git directory") from error
+        raise _unreadable(error, "the workspace has no Git directory") from error
     if not stat.S_ISDIR(info.st_mode):
         raise WorkspaceRefused("the workspace Git directory is not a real directory")
     for name in _FORBIDDEN_IN_GIT_DIR:
@@ -229,12 +253,15 @@ def _scan_git_dir(git_dir: Path, config: bytes) -> None:
                         raise WorkspaceRefused(
                             "the workspace Git directory holds a link or a special file"
                         )
+        except FileNotFoundError as error:
+            # The agent's own Git may be writing: its temporary files come and go.
+            raise WorkspaceError("the workspace Git directory changed during its check") from error
         except OSError as error:
-            raise WorkspaceRefused("the workspace Git directory cannot be read") from error
+            raise _unreadable(error, "the workspace Git directory cannot be read") from error
     try:
         current = (git_dir / "config").read_bytes()
     except OSError as error:
-        raise WorkspaceRefused("the workspace Git config cannot be read") from error
+        raise _unreadable(error, "the workspace Git config cannot be read") from error
     if current != config:
         raise WorkspaceRefused("the workspace Git config was changed")
 

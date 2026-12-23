@@ -17,7 +17,7 @@ agent ──stdio MCP──▶ swairm-daemon mcp ──Unix socket──▶ swai
 Each connection to the socket is an **agent session**. `swairm-daemon mcp` opens one when the agent first calls a tool, and keeps it for its whole life.
 
 - The daemon checks the connecting process's user with `SO_PEERCRED`, and serves only its own user. A process of another user gets no answer.
-- At most 4 sessions are served at once; more are refused.
+- At most 4 sessions are served at once; more are refused. When all are taken, a new one replaces a session that holds no task and has made no call for 10 minutes.
 - A task is bound to one session at a time: `wait_for_task` binds it, and only that session can `submit_work` it. When a session ends (the agent exits), its task stays the daemon's and goes to the next session that calls `wait_for_task`.
 - One request at a time per session, one JSON object per line, at most 64 KiB per request.
 
@@ -68,7 +68,7 @@ Commit first: the daemon sends the commits of the `task` branch ([Bundles of the
 
 - the task is not bound to this session;
 - the `task` branch has no new commit;
-- the work could not be sent yet (network, server busy): the task stays, its work in progress is still sent on the timer, and the agent may call `submit_work` again;
+- the work could not be sent yet (network, server busy): the task stays, its work in progress is still sent on the timer, and the agent may call `submit_work` again. The daemon does not submit on its own later: only the agent knows whether its work is still the one to submit. If it never succeeds, the task ends with its deadline;
 - the task has ended (its work was refused, or the daemon stopped);
 - the gate refuses it, for example because the task is overdue.
 

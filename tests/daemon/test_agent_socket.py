@@ -634,3 +634,45 @@ async def test_a_withdrawal_ends_the_wait_for_events(world: World) -> None:
         answer = await tools.call(object(), _manage("wait_for_events", timeout_seconds=30))
     assert answer["ok"] is False
     assert "withdrawn" in str(answer["error"])
+
+
+@needs_unix_sockets
+async def test_an_idle_session_gives_its_place_and_one_with_a_task_keeps_it(
+    world: World, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_socket, "MAX_SESSIONS", 1)
+    now = [0.0]
+    tools = AgentSocket(world.control, world.tasks, clock=lambda: now[0])
+    async with anyio.create_task_group() as group:
+        group.start_soon(tools.run, state)
+        with anyio.fail_after(5):
+            while not socket_path(state).exists():
+                await anyio.sleep(0.01)
+        idle, agent, late = (Bridge(socket_path(state)) for _ in range(3))
+        wait = {"timeout_seconds": 1}
+        assert (await idle.call("wait_for_task", wait)).is_error is False
+        assert (await agent.call("wait_for_task", wait)).is_error is True
+        now[0] += agent_socket.IDLE_SECONDS
+        accepted(world)
+        taken = await agent.call("wait_for_task", wait)
+        assert taken.is_error is False
+        assert "Fix the login form" in _text(taken)
+        # It works between its calls: it is never cut, however long it takes.
+        now[0] += agent_socket.IDLE_SECONDS * 10
+        assert (await late.call("wait_for_task", wait)).is_error is True
+        assert (await agent.call("get_my_task", {})).is_error is False
+        group.cancel_scope.cancel()
+
+
+@needs_unix_sockets
+async def test_a_call_cancelled_midway_leaves_the_bridge_usable(
+    world: World, state: Path, served: AgentSocket
+) -> None:
+    bridge = Bridge(socket_path(state))
+    with anyio.move_on_after(0.2) as scope:
+        await bridge.call("wait_for_task", {"timeout_seconds": 30})
+    assert scope.cancelled_caught
+    accepted(world)
+    answer = await bridge.call("wait_for_task", {"timeout_seconds": 5})
+    assert answer.is_error is False
+    assert "Fix the login form" in _text(answer)

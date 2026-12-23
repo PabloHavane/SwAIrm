@@ -2,6 +2,7 @@
 
 import http.client
 import json
+import socket
 import threading
 import uuid
 from collections.abc import Iterator
@@ -12,7 +13,13 @@ from pathlib import Path
 import pytest
 
 from swairm_daemon import transfer as transfer_module
-from swairm_daemon.transfer import Transfer, TransferError, TransferRefused, server_of
+from swairm_daemon.transfer import (
+    Transfer,
+    TransferError,
+    TransferRefused,
+    TransferTimedOut,
+    server_of,
+)
 from swairm_shared.protocol import (
     BUNDLE_MEDIA_TYPE,
     MCP_AGENT_HEADER,
@@ -197,3 +204,44 @@ def test_bad_tool_answers_are_refused(
     script.status, script.body = status, body
     with pytest.raises(error):
         transfer.call_tool(uuid.uuid4(), "get_my_task")
+
+
+def test_a_stop_cuts_an_upload_in_flight_and_every_later_transfer() -> None:
+    """The server reads nothing: the upload is stuck until the stop."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        port = listener.getsockname()[1]
+        opened = threading.Event()
+
+        def connect(host: str, _: int | None) -> http.client.HTTPConnection:
+            return http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+
+        transfer = Transfer("swairm.example.org", None, TOKEN, connect)
+        failures: list[Exception] = []
+
+        def upload() -> None:
+            try:
+                transfer.upload_work(uuid.uuid4(), b"x" * (20 * 1024 * 1024), False)
+            except TransferError as error:
+                failures.append(error)
+
+        thread = threading.Thread(target=upload)
+        thread.start()
+        client, _ = listener.accept()
+        with client:
+            assert client.recv(10)
+            opened.set()
+            transfer.cut()
+            thread.join(10)
+            assert not thread.is_alive()
+        assert [type(error) for error in failures] == [TransferError]
+        with pytest.raises(TransferError):
+            transfer.upload_work(uuid.uuid4(), BUNDLE, False)
+
+
+def test_an_upload_the_server_timed_out_is_told_apart(
+    server: tuple[Scripted, Transfer],
+) -> None:
+    script, transfer = server
+    script.status = 408
+    with pytest.raises(TransferTimedOut):
+        transfer.upload_work(uuid.uuid4(), BUNDLE, False)

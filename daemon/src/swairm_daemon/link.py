@@ -20,7 +20,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
 
 from swairm_daemon.config import Settings
-from swairm_daemon.control import URGENT_EVENTS, Outbox
+from swairm_daemon.control import TRACE_EVENTS, Outbox
 from swairm_shared import protocol
 from swairm_shared.protocol import (
     Error,
@@ -123,11 +123,11 @@ async def session(
     goes for wakes and ``on_wake``.
 
     Pending local policy reports are sent before each ping: the operator's commands
-    first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` refusals,
+    first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` about tool calls,
     below the server's limit. Between heartbeats the session waits with ``wait``, by
     default until a report arrives (``Outbox.wait``), so that an emergency stop
-    reaches the server at once. Once the refusals' budget is spent, it still wakes
-    for a command (``wait_urgent``).
+    reaches the server at once. Once the budget of tool calls is spent, it still
+    wakes for a command or a task event (``wait_urgent``).
     """
     if wait is None:
         wait = outbox.wait if outbox is not None else anyio.sleep
@@ -192,7 +192,8 @@ async def _await_pong(
 async def _send_reports(
     channel: Channel, outbox: Outbox, budget: int, refusal_budget: int
 ) -> tuple[int, int]:
-    """Send pending reports within the budgets; returns how many, and how many refusals."""
+    """Send pending reports within the budgets; returns how many, and how many of
+    the tool calls' trace."""
     reports = outbox.take(max(0, budget), max(0, refusal_budget))
     for index, report in enumerate(reports):
         try:
@@ -201,7 +202,7 @@ async def _send_reports(
             # Not lost: sent on the next connection.
             outbox.put_back(reports[index:])
             raise
-    return len(reports), sum(1 for report in reports if report.event not in URGENT_EVENTS)
+    return len(reports), sum(1 for report in reports if report.event in TRACE_EVENTS)
 
 
 async def run(

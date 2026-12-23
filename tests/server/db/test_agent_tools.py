@@ -115,6 +115,8 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "report_failure",
         "send_message",
         "read_messages",
+        "report_progress",
+        "escalate",
         "get_team",
         "get_task",
         "create_subtask",

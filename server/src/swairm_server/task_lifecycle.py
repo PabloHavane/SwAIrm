@@ -29,6 +29,7 @@ from swairm_server.db.models import (
     TaskDependency,
 )
 from swairm_server.projects import allowed
+from swairm_server.wakes import notify
 from swairm_shared.protocol import (
     AGENT_NAME_PATTERN,
     HEARTBEAT_SECONDS,
@@ -46,8 +47,8 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "ready": frozenset({"assigned", "done", "cancelled"}),
     "assigned": frozenset({"in_progress", "ready", "cancelled"}),
     "in_progress": frozenset({"in_review", "ready", "failed", "cancelled"}),
-    "in_review": frozenset({"done", "awaiting_approval", "ready", "cancelled"}),
-    "awaiting_approval": frozenset({"done", "ready", "cancelled"}),
+    "in_review": frozenset({"done", "awaiting_approval", "ready", "failed", "cancelled"}),
+    "awaiting_approval": frozenset({"done", "ready", "failed", "cancelled"}),
     "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
     "cancelled": frozenset(),
@@ -374,9 +375,65 @@ def _count_failure(db: Session, task: Task, actor: Actor, reason: str) -> str:
     project = db.get_one(Project, task.project_id)
     task.attempt_count += 1
     task.failure_count += 1
-    to = "failed" if task.attempt_count >= project.max_attempts else "ready"
+    climbs = _climbs_to(db, project, task)
+    to = "failed" if climbs or task.attempt_count >= project.max_attempts else "ready"
     transition(db, task, to, actor, reason)
+    if climbs:
+        escalate_task(db, task, climbs, SYSTEM)
+    elif to == "failed" or reason == "deadline_exceeded":
+        notify(db, task.manager_id, f"Task {task.id}: {reason}, now {to}.")
     return to
+
+
+def _climbs_to(db: Session, project: Project, task: Task) -> str | None:
+    """The next step of the ladder this failure reaches, if any (ADR 0007): the superior
+    of the task's manager at ``max_failures``, humans at ``max_failures_human``. It climbs
+    one agent level only; above a director there are only humans."""
+    if task.escalation == "human":
+        return None
+    if task.failure_count >= project.max_failures_human:
+        return "human"
+    if task.failure_count >= project.max_failures and task.escalation == "none":
+        return "superior" if _superior_of_manager(db, task) else "human"
+    return None
+
+
+def _superior_of_manager(db: Session, task: Task) -> uuid.UUID | None:
+    if task.manager_id is None:
+        return None
+    return db.scalar(select(ProjectAgent.reports_to_id).where(ProjectAgent.id == task.manager_id))
+
+
+def escalate_task(db: Session, task: Task, to: str, actor: Actor) -> None:
+    """Hand a failed task to its manager's superior, or hold it for humans; audited."""
+    superior = _superior_of_manager(db, task) if to == "superior" else None
+    if to == "superior" and superior is None:
+        to = "human"
+    task.escalation = to
+    if superior is not None:
+        task.manager_id, task.reserved_for_id = superior, None
+    db.flush()
+    record_event(
+        db,
+        actor_type=actor.type,
+        actor_id=actor.id,
+        actor_name=actor.name,
+        action="task.escalated",
+        target=f"task:{task.id}",
+        details={
+            "to": to,
+            "manager": str(superior) if superior else None,
+            "failure_count": task.failure_count,
+        },
+        project_id=task.project_id,
+    )
+    if superior is not None:
+        notify(db, superior, f"Task {task.id} failed and was escalated to you.")
+
+
+def waits_for_humans(task: Task) -> bool:
+    """Whether only a human may decide what comes next (docs/escalations.md)."""
+    return task.status == "failed" and task.escalation == "human"
 
 
 def report_failure(db: Session, task: Task, actor: Actor) -> str:
@@ -388,8 +445,14 @@ def return_to_team(db: Session, task: Task, actor: Actor, reason: str = "returne
     """The reviewer, or the human asked to approve it, returned the work: a failure
     over the task's life (``failure_count``), so that endless returns escalate, but not an
     attempt given up."""
+    project = db.get_one(Project, task.project_id)
     task.failure_count += 1
-    transition(db, task, "ready", actor, reason)
+    climbs = _climbs_to(db, project, task)
+    # Once humans took it over, they decide after each return, unless it is their own.
+    stops = climbs is not None or (task.escalation == "human" and actor.type != "operator")
+    transition(db, task, "failed" if stops else "ready", actor, reason)
+    if climbs:
+        escalate_task(db, task, climbs, SYSTEM)
 
 
 def submitted(db: Session, task: Task, actor: Actor) -> None:

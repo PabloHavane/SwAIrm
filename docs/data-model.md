@@ -33,7 +33,7 @@ flowchart LR
     AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
     PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
     PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>manager_consent_at<br/>created_at"]
-    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>feedback<br/>created_at<br/>updated_at<br/>completed_at"]
+    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>feedback<br/>escalation<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
     APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>payload<br/>justification<br/>decision<br/>comment<br/>decided_at"]
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
@@ -140,11 +140,11 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
-- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, created_at, updated_at, completed_at)
+- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, escalation, created_at, updated_at, completed_at)
 - task_dependency (#project_id, **#task_id, #depends_on_task_id**)
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, #team_id, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, payload, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
-- wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
+- wake_request (**id**, #project_id, kind, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash, hash)
 
 ### From MCD to MLD
@@ -190,6 +190,8 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 | `project.status` | `active`, `standby`, `archived` |
 | `project.workspace_type` | `git` |
 | `task.status` | `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `failed`, `cancelled` |
+| `task.escalation` | `none`, `superior`, `human` |
+| `wake_request.kind` | `progress`, `escalation`, `event` |
 | `message.channel` | `logbook`, `team`, `direct` |
 | `approval.kind` | `plan`, `reorganization`, `merge_main`, `sensitive_action` |
 | `approval.decision` | `pending`, `approved`, `rejected` |
@@ -208,11 +210,12 @@ Decisions and escalations are steps, not task statuses.
 - `task.updated_at` changes on every update; `task.completed_at` is set when the task reaches `done`, `failed` or `cancelled`.
 - `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
 - `approval.payload` (JSON) is what an approval executes: a plan's tasks or a reorganization's changes, required for those kinds. An approval of kind `sensitive_action` names its task. At most one plan per project and one `sensitive_action` per task are `pending`.
+- `task.escalation` is how far a failing task climbed ([Escalations](escalations.md)). It never goes back, and a subtask starts from its parent's.
 - `task.deliverable_ref` identifies the last submitted work: for a Git workspace, the commit its bundle announces.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
 - An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
-- `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
+- `wake_request`: the wakes an agent caused in the last hour (its distinct `delivered_at`) count against its `wake_quota`; requests beyond the quota stay with an empty `delivered_at` until the next wake, never dropped. A request of kind `event` comes from the server: it has no `from_agent_id` and no quota. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).
 - `message.content`, `approval.justification`, `approval.payload`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
 

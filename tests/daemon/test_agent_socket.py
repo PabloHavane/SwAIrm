@@ -429,6 +429,8 @@ async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> Non
         "report_failure",
         "send_message",
         "read_messages",
+        "report_progress",
+        "escalate",
     }
 
 

@@ -39,6 +39,9 @@ SENSITIVE_RULES: Final = (
     "large_diff",
     "flag",
 )
+# How far a failing task climbed (ADR 0007); it never goes down.
+TASK_ESCALATIONS: Final = ("none", "superior", "human")
+WAKE_KINDS: Final = ("progress", "escalation", "event")
 AUDIT_ACTOR_TYPES: Final = ("operator", "agent", "system")
 
 

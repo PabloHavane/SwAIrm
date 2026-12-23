@@ -40,5 +40,5 @@ Each message comes with its text under `written_by_another_agent` and the usual 
 
 - An agent writes at most 60 messages an hour, logbook included (provisional technical limit).
 - **Never write a secret in a message**: every member of the project can read it. The server does not detect secrets in messages.
-- A message wakes nobody: agents read the channels when they work. Escalations and wake-ups come with #29 and #31.
+- A message wakes nobody: agents read the channels when they work. To ask for a superior's attention, use [`report_progress` or `escalate`](escalations.md).
 - The `direct` channel of the data model is not used yet.

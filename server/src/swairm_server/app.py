@@ -16,6 +16,7 @@ from swairm_server import (
     bundles,
     daemon_link,
     daemons,
+    escalations,
     messaging,
     projects,
 )
@@ -84,6 +85,7 @@ def create_app(
     app.include_router(agents.build_router())
     app.include_router(approvals.build_router())
     app.include_router(messaging.build_router())
+    app.include_router(escalations.build_router())
     # The agents' MCP tools, relayed by daemons (docs/server-tools.md).
     app.router.routes.append(Route(MCP_PATH, mcp_endpoint, methods=["POST"]))
 

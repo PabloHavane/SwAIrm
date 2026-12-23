@@ -1,6 +1,6 @@
 # Agent tools
 
-The operator's agent reaches SwAIrm through seven MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task`, `get_project_state`, `report_failure`, `send_message` and `read_messages`, which the daemon relays to the [server](server-tools.md). How a task moves between statuses is in [Task lifecycle](task-lifecycle.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
+The operator's agent reaches SwAIrm through nine MCP tools served by the operator's daemon: `wait_for_task` and `submit_work`, and `get_my_task`, `get_project_state`, `report_failure`, `send_message`, `read_messages`, `report_progress` and `escalate`, which the daemon relays to the [server](server-tools.md). How a task moves between statuses is in [Task lifecycle](task-lifecycle.md) ([ADR 0005](decisions/0005-attached-agent-model.md)). The agent starts `swairm-daemon mcp` as an stdio MCP server. That process relays each call to the running daemon over a private Unix socket. The daemon applies the [local policy](daemon-policy.md) to every call and traces it to the server. No network port is opened. To attach Claude Code, see [Attaching Claude Code](claude-code.md).
 
 ## How a call travels
 
@@ -83,6 +83,10 @@ No arguments. They read the task bound to this session and its project, as the s
 ### `send_message` and `read_messages`
 
 Write to the team's channel, and read it or the director's logbook: see [Messaging](messaging.md). They are relayed for the session's task, and refused in the same cases as `get_my_task`.
+
+### `report_progress` and `escalate`
+
+Ask to wake the agent's direct superior: see [Escalations and wakes](escalations.md). They are relayed like the messaging tools. The task stays the agent's.
 
 ### `report_failure`
 

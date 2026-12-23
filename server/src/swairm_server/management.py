@@ -30,10 +30,12 @@ from swairm_server.task_lifecycle import (
     MAX_OPEN_TASKS,
     WORK_RIGHT,
     Actor,
+    escalate_task,
     has_open_subtasks,
     promote_ready,
     return_to_team,
     transition,
+    waits_for_humans,
 )
 from swairm_shared.tools import (
     AssignTask,
@@ -61,6 +63,7 @@ class Refusal(Exception):
     """The call is not possible; the message is for the agent."""
 
 
+HUMANS_DECIDE: Final = "This task was escalated to the humans: they decide what comes next."
 NOT_FOUND: Final = "No such task among those you manage."
 
 
@@ -138,6 +141,7 @@ def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
                 "published": task.manager_id is not None,
                 "assignee_name": task.assignee_name,
                 "failure_count": task.failure_count,
+                "escalation": task.escalation,
                 "written_by_another_agent": {"title": task.title},
             }
             for task in tasks[:MAX_LISTED_TASKS]
@@ -178,6 +182,7 @@ def get_task(db: Session, me: ProjectAgent, arguments: GetTask) -> dict[str, Any
             "reserved_for_id": str(task.reserved_for_id) if task.reserved_for_id else None,
             "attempt_count": task.attempt_count,
             "failure_count": task.failure_count,
+            "escalation": task.escalation,
             "deliverable_ref": task.deliverable_ref,
             "depends_on": [str(dependency) for dependency in depends_on],
             "subtasks": [{"task_id": str(i), "status": status} for i, status in subtasks],
@@ -220,6 +225,7 @@ def _create(db: Session, parent: Task, subtask: Subtask | CreateSubtask, actor: 
         failure_count=parent.failure_count,
         # Nor lowers a flag: sensitivity can only be raised (ADR 0006).
         requires_human_approval=parent.requires_human_approval,
+        escalation=parent.escalation,
     )
     db.add(task)
     db.flush()
@@ -242,6 +248,8 @@ def create_subtask(
     parent = _managed(db, me, arguments.parent_task_id)
     if parent.manager_id is None:
         raise Refusal("The parent is a draft: publish it with assign_task first.")
+    if waits_for_humans(parent):
+        raise Refusal(HUMANS_DECIDE)
     if parent.status not in (*IDLE, "failed"):
         raise Refusal(f"A task {parent.status} cannot be split.")
     _check_room(db, parent, 1)
@@ -395,11 +403,11 @@ def resolve_failure(
     task = _managed(db, me, arguments.task_id)
     if task.status != "failed":
         raise Refusal(f"This task is {task.status}, not failed.")
+    if waits_for_humans(task):
+        raise Refusal(HUMANS_DECIDE)
     if has_open_subtasks(db, task):
         raise Refusal("This task is split already: its subtasks decide.")
     created: list[Task] = []
-    if arguments.decision == "escalate" and me.reports_to_id is None:
-        raise Refusal("You have no superior: ask your operator to decide.")
     _comment(db, task, actor, "task.failure_commented", arguments.comment)
     if arguments.decision == "retry":
         # A new round of max_attempts; failure_count keeps the history (ADR 0007).
@@ -412,21 +420,12 @@ def resolve_failure(
         _check_room(db, task, len(arguments.subtasks))
         created = [_create(db, task, subtask, actor) for subtask in arguments.subtasks]
     else:
-        task.manager_id, task.reserved_for_id = me.reports_to_id, None
-        db.flush()
-        record_event(
-            db,
-            actor_type=actor.type,
-            actor_id=actor.id,
-            actor_name=actor.name,
-            action="task.handed_over",
-            target=f"task:{task.id}",
-            details={"to": str(me.reports_to_id)},
-            project_id=task.project_id,
-        )
+        # One agent level at most, then humans (ADR 0007).
+        escalate_task(db, task, "superior" if task.escalation == "none" else "human", actor)
     return {
         "task_id": str(task.id),
         "status": task.status,
+        "escalation": task.escalation,
         "subtasks": [str(subtask.id) for subtask in created],
     }
 

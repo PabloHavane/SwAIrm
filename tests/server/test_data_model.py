@@ -21,6 +21,8 @@ DOCUMENTED = {
     "project.workspace_type": values.WORKSPACE_TYPES,
     "task.status": values.TASK_STATUSES,
     "message.channel": values.MESSAGE_CHANNELS,
+    "task.escalation": values.TASK_ESCALATIONS,
+    "wake_request.kind": values.WAKE_KINDS,
     "approval.kind": values.APPROVAL_KINDS,
     "approval.decision": values.APPROVAL_DECISIONS,
     "approval.matched_rules": values.SENSITIVE_RULES,

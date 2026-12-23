@@ -314,6 +314,7 @@ def test_references_stay_inside_one_project(session: Session, world: World) -> N
         lambda: session.add(
             WakeRequest(
                 project_id=project_id,
+                kind="progress",
                 from_agent_id=world.worker.id,
                 from_agent_name="w",
                 to_agent_id=outsider.id,

@@ -13,7 +13,7 @@ allowed_tools = [
     "get_project_state", "get_team", "get_task",
     "create_subtask", "assign_task", "review_deliverable", "resolve_failure",
     "propose_plan", "propose_reorganization", "request_approval",
-    "send_message", "read_messages", "write_logbook",
+    "send_message", "read_messages", "report_progress", "escalate", "write_logbook",
 ]
 ```
 
@@ -63,7 +63,7 @@ The server refuses any other agent, an agent whose operator may not work on task
 ### `review_deliverable`
 
 - **`accept`**: the task goes to `awaiting_approval`. The server cannot analyse a deliverable until the forge connector exists (#32), and a deliverable that is not analysed is sensitive (rule S7, [Security model](security.md#sensitive-actions)): a human [decides](approvals.md#sensitive-work). With #32, a deliverable that is not sensitive will be merged into `develop` directly.
-- **`return`**, with a comment: the task goes back to `ready`, and the next worker reads the comment in `get_my_task` (`feedback`). It adds one to `failure_count`, which the server-triggered escalations (#29) will act on.
+- **`return`**, with a comment: the task goes back to `ready`, and the next worker reads the comment in `get_my_task` (`feedback`). It adds one to `failure_count`, which the [failure ladder](escalations.md#the-failure-ladder) acts on.
 
 An agent never reviews its own work.
 
@@ -71,11 +71,11 @@ An agent never reviews its own work.
 
 - **`retry`**: back to `ready` for a new round of `max_attempts`. `failure_count` is kept. The next worker reads this decision's `comment` only, not an earlier one. The task is offered to workers who report to the caller: a superior with only managers under it then calls `assign_task` to hand it to one of them.
 - **`split`**, with 2 to 5 `subtasks`: creates drafts under the failed task, to publish with `assign_task`.
-- **`escalate`**, with a comment: the task goes to the caller's superior, which then manages it. An agent without a superior asks its operator. Escalations triggered by the server come with #29.
+- **`escalate`**, with a comment: the task goes to the caller's superior, which then manages it. A task climbs one agent level only: escalated again, or by an agent without a superior, it is held for the [humans](escalations.md#tasks-held-for-humans), and no agent can act on it until they decide.
 
 ## Audit
 
-Each call is audited like the other [server tools](server-tools.md#audit), with the target `project_agent:<id>`. The changes add `task.created`, `task.published`, `task.status_changed`, `task.handed_over`, and `task.review_commented` or `task.failure_commented` with the comment, as untrusted text.
+Each call is audited like the other [server tools](server-tools.md#audit), with the target `project_agent:<id>`. The changes add `task.created`, `task.published`, `task.status_changed`, `task.escalated`, and `task.review_commented` or `task.failure_commented` with the comment, as untrusted text.
 
 ## Limits
 

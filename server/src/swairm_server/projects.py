@@ -42,6 +42,8 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     "approvals.read": EVERYONE,
     "approvals.request": frozenset({"owner", "maintainer"}),
     "approvals.decide": frozenset({"owner", "maintainer"}),
+    # The agents' messages and the director's logbook (docs/messaging.md).
+    "messages.read": EVERYONE,
     "members.read": EVERYONE,
     "members.invite": frozenset({"owner", "maintainer"}),
     "members.invite_owner": frozenset({"owner"}),

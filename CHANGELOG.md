@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Messaging: one team channel per manager (`send_message`, `read_messages`) and the director's logbook (`write_logbook`), readable by every agent of the project and by its members, delivered as untrusted data.
 - Human approvals: directors propose the plan (`propose_plan`), directors and managers propose reorganizations (`propose_reorganization`) and hold risky work, and directors ask for merges into `main` (`request_approval`). Owners and maintainers decide through the API. The server executes exactly what was shown, only after approval, and audits every decision.
 - Management tools: a director or a manager reads its team and tasks, splits tasks into subtasks, publishes them to its team, to one worker or to a manager, reviews deliverables, and retries, splits or hands over failed tasks. It is attached with `swairm-daemon mcp --agent`, and only if the operator's policy lists it in `management_agents` (ADR 0013). Accepted work waits for a human until the server can analyse deliverables.
 - Agents and organization chart: operators register agents on their daemons and attach them to a project; owners and maintainers place them (role, superior, domain) within the project's team size and depth; the lead owner designates the director; an agent becomes a manager only with its operator's personal consent.

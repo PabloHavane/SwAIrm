@@ -296,7 +296,7 @@ def test_references_stay_inside_one_project(session: Session, world: World) -> N
         lambda: session.add(
             Message(
                 project_id=project_id,
-                channel="team",
+                channel="logbook",
                 sender_id=outsider.id,
                 sender_name="x",
                 content="c",
@@ -441,8 +441,11 @@ def test_one_pending_request_for_the_same_thing(session: Session, world: World) 
 
 
 def test_message_recipient_only_on_direct_channel(session: Session, world: World) -> None:
-    def message(channel: str, recipient: ProjectAgent | None) -> Message:
+    def message(
+        channel: str, recipient: ProjectAgent | None, team: ProjectAgent | None = None
+    ) -> Message:
         return Message(
+            team_id=team.id if team else None,
             project_id=world.project.id,
             channel=channel,
             sender_id=world.worker.id,
@@ -456,6 +459,10 @@ def test_message_recipient_only_on_direct_channel(session: Session, world: World
     assert rejected(session, lambda: session.add(message("direct", None)))
     assert rejected(session, lambda: session.add(message("team", world.director)))
     assert rejected(session, lambda: session.add(message("chat", None)))
+    # A team channel names its team, and no other channel does.
+    assert not rejected(session, lambda: session.add(message("team", None, world.director)))
+    assert rejected(session, lambda: session.add(message("team", None)))
+    assert rejected(session, lambda: session.add(message("logbook", None, world.director)))
 
 
 def test_audit_event_actor_rules(session: Session, world: World) -> None:

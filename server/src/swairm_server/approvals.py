@@ -37,12 +37,40 @@ from swairm_server.task_lifecycle import (
     return_to_team,
     transition,
 )
-from swairm_shared.tools import ChartChange, Comment, ProposePlan, ProposeReorganization
+from swairm_shared.tools import (
+    MAX_CHART_CHANGES,
+    ChartChange,
+    Comment,
+    ProposePlan,
+    ProposeReorganization,
+)
 
 MAX_LISTED: Final = 100
 
 CanRead = Annotated[ProjectAccess, Depends(Permission("approvals.read"))]
 CanDecide = Annotated[ProjectAccess, Depends(Permission("approvals.decide"))]
+
+
+class Place(BaseModel):
+    """An agent's place in the chart. The superior comes with its id and its operator: two
+    agents may have the same name."""
+
+    agent_role: str
+    superior_id: uuid.UUID | None
+    superior_name: str | None
+    superior_operator: str | None
+    domain: str | None
+
+
+class PlacementChange(BaseModel):
+    """One change of a reorganization, as the server knows the agents: the ids an agent
+    writes in its request say nothing to a human."""
+
+    project_agent_id: uuid.UUID
+    agent_name: str
+    operator_name: str
+    current: Place
+    new: Place
 
 
 class Decision(BaseModel):
@@ -53,6 +81,8 @@ class Decision(BaseModel):
     commit_sha: str | None = Field(default=None, max_length=64)
     # The split tasks shown as finished by this approval (``also_finishes``), if any.
     also_finishes: list[uuid.UUID] = Field(default_factory=list, max_length=20)
+    # The changes shown for a reorganization (``placements``), if it is one.
+    placements: list[PlacementChange] | None = Field(default=None, max_length=MAX_CHART_CHANGES)
     comment: Comment | None = None
 
     @model_validator(mode="after")
@@ -67,18 +97,6 @@ class WrittenByAnAgent(BaseModel):
 
     justification: str | None
     payload: dict[str, Any] | None
-
-
-class PlacementChange(BaseModel):
-    """One change of a reorganization, as the server knows the agents: the ids an agent
-    writes in its request say nothing to a human."""
-
-    agent_name: str
-    operator_name: str
-    current_role: str
-    current_superior: str | None
-    new_role: str
-    new_superior: str
 
 
 class ApprovalInfo(BaseModel):
@@ -105,7 +123,7 @@ class ApprovalDetail(ApprovalInfo):
     analysis: dict[str, Any] | None
     # Split tasks that approving this work would also finish, with no review of their own.
     also_finishes: list[uuid.UUID]
-    # What a reorganization changes, by name; null if one of its agents is unknown.
+    # What a pending reorganization changes, by name; null if one of its agents is unknown.
     placements: list[PlacementChange] | None
     written_by_an_agent: WrittenByAnAgent
 
@@ -355,6 +373,8 @@ def _decide(
             raise _conflict("The project is not active.")
         if body.also_finishes != _also_finished(db, approval):
             raise _conflict("Approving would finish other tasks than shown: read it again.")
+        if body.placements != _placements(db, approval):
+            raise _conflict("The agents' places are not the ones shown: read it again.")
         try:
             _execute(db, project, approval, actor)
         except ValidationError:
@@ -443,7 +463,7 @@ def _also_finished(db: Session, approval: Approval) -> list[uuid.UUID]:
 
 
 def _placements(db: Session, approval: Approval) -> list[PlacementChange] | None:
-    if approval.kind != "reorganization":
+    if approval.decision != "pending" or approval.kind != "reorganization":
         return None
     try:
         changes = ProposeReorganization.model_validate(approval.payload).changes
@@ -458,18 +478,26 @@ def _placements(db: Session, approval: Approval) -> list[PlacementChange] | None
     operators = {member.id: name for member, name in rows}
     if any(c.project_agent_id not in agents or c.reports_to not in agents for c in changes):
         return None
+
+    def place(role: str, superior_id: uuid.UUID | None, domain: str | None) -> Place:
+        return Place(
+            agent_role=role,
+            superior_id=superior_id,
+            superior_name=agents[superior_id].agent_name if superior_id else None,
+            superior_operator=operators[superior_id] if superior_id else None,
+            domain=domain,
+        )
+
     shown = []
     for change in changes:
         agent = agents[change.project_agent_id]
-        superior = agents.get(agent.reports_to_id) if agent.reports_to_id else None
         shown.append(
             PlacementChange(
+                project_agent_id=agent.id,
                 agent_name=agent.agent_name,
                 operator_name=operators[agent.id],
-                current_role=agent.agent_role,
-                current_superior=superior.agent_name if superior else None,
-                new_role=change.agent_role,
-                new_superior=agents[change.reports_to].agent_name,
+                current=place(agent.agent_role, agent.reports_to_id, agent.domain),
+                new=place(change.agent_role, change.reports_to, change.domain),
             )
         )
     return shown

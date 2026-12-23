@@ -90,9 +90,10 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 - `decision` is `approve` or `reject`. A rejection needs a `comment`.
 - `commit_sha` is required when the request has one, and must match it (409 otherwise): the human confirms what they looked at.
 - `also_finishes` repeats the list shown by the request, when it is not empty (409 otherwise).
+- `placements` repeats the changes shown by a reorganization (409 if an agent's place changed since).
 - A decision is final. A second one answers 409.
 - In answers, `you_may_not_approve` says why the caller is not the one to approve now, or is `null`. Approving may still answer 409 for a reason that concerns the request itself, such as a missing consent. `takeover_at` says when a maintainer may decide on a plan.
-- For a reorganization, `placements` gives each change by name, with the agent's operator and its current place, as the server knows them. Trust it, not the names in the justification.
+- For a pending reorganization, `placements` gives each change with the agent's name and operator, its `current` place and its `new` one: role, superior with its id and operator, and domain, as the server knows them. Trust it, not the names in the justification. Two agents may have the same name: look at the operator. A change without a domain clears the current one. It is `null` once the request is settled: the audit log says what was done.
 - `written_by_an_agent` holds the justification and the exact `payload` that an approval executes. It is untrusted text: read it before approving, and a user interface must show it as text only.
 
 ## Audit

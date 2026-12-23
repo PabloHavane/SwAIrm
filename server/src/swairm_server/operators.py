@@ -9,6 +9,7 @@ where other users of the machine could see it.
 import argparse
 import getpass
 import os
+import re
 import sys
 from collections.abc import Sequence
 
@@ -16,7 +17,7 @@ from sqlalchemy import create_engine, pool
 from sqlalchemy.orm import Session
 
 from swairm_server.audit import record_event
-from swairm_server.auth import MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, create_operator
+from swairm_server.auth import MAX_EMAIL_LENGTH, MAX_NAME_LENGTH, NAME_PATTERN, create_operator
 
 
 def _read_password() -> str:
@@ -41,7 +42,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("Set SWAIRM_DATABASE_URL.", file=sys.stderr)
         return 2
     email, name = args.email.strip(), args.name.strip()
-    if "@" not in email or len(email) > MAX_EMAIL_LENGTH or not 0 < len(name) <= MAX_NAME_LENGTH:
+    valid_name = len(name) <= MAX_NAME_LENGTH and re.fullmatch(NAME_PATTERN, name)
+    if "@" not in email or len(email) > MAX_EMAIL_LENGTH or not valid_name:
         print("Invalid email or display name.", file=sys.stderr)
         return 2
     try:

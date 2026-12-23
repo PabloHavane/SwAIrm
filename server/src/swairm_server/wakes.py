@@ -90,7 +90,8 @@ def take_wake(
     be woken now. The caller holds the audit chain's lock."""
     now = now or datetime.now(UTC)
     waiting = _due(db, places, now)
-    # The agent wakes anyway: what waited beyond a quota costs nothing more.
+    # The agent wakes anyway: what waited beyond a quota goes with it. This wake counts for
+    # every sender whose requests it carries, so a quota limits deliveries, not only causes.
     for request in waiting:
         request.delivered_at = now
     db.flush()

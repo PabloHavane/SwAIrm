@@ -222,14 +222,24 @@ def _check_room(db: Session, parent: Task, wanted: int) -> None:
         ancestor = db.get_one(Task, ancestor.parent_task_id)
 
 
+def _failures_behind(db: Session, parent: Task) -> int:
+    """The count a new subtask starts from: its parent's, or that of a sibling that failed
+    and is not settled. A split does not start a fresh count (ADR 0007)."""
+    failed = db.scalar(
+        select(func.max(Task.failure_count)).where(
+            Task.parent_task_id == parent.id, Task.status == "failed"
+        )
+    )
+    return max(parent.failure_count, failed or 0)
+
+
 def _create(db: Session, parent: Task, subtask: Subtask | CreateSubtask, actor: Actor) -> Task:
     task = Task(
         project_id=parent.project_id,
         parent_task_id=parent.id,
         title=subtask.title,
         description=subtask.description,
-        # A split does not start a fresh count (ADR 0007).
-        failure_count=parent.failure_count,
+        failure_count=_failures_behind(db, parent),
         # Nor lowers a flag: sensitivity can only be raised (ADR 0006).
         requires_human_approval=parent.requires_human_approval,
         escalation=parent.escalation,

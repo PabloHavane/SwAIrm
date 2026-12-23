@@ -37,6 +37,7 @@ from swairm_server.task_lifecycle import (
     promote_ready,
     return_to_team,
     transition,
+    would_finish,
 )
 from swairm_server.wakes import notify
 from swairm_shared.tools import (
@@ -455,22 +456,11 @@ def _info(db: Session, access: ProjectAccess, approval: Approval) -> dict[str, A
 
 
 def _also_finished(db: Session, approval: Approval) -> list[uuid.UUID]:
-    """The parents whose last unfinished subtask is this task, from the nearest up."""
+    """The split tasks that approving this work would finish too."""
     if approval.decision != "pending" or approval.kind != "sensitive_action":
         return []
-    finished: list[uuid.UUID] = []
     task = db.get(Task, approval.task_id)
-    while task is not None and task.parent_task_id is not None:
-        waiting = exists().where(
-            Task.parent_task_id == task.parent_task_id,
-            Task.id != task.id,
-            Task.status.not_in(("done", "cancelled")),
-        )
-        if db.scalar(select(waiting)):
-            break
-        finished.append(task.parent_task_id)
-        task = db.get(Task, task.parent_task_id)
-    return finished
+    return would_finish(db, task, "done") if task is not None else []
 
 
 def _placements(db: Session, approval: Approval) -> list[PlacementChange] | None:

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from fastapi.testclient import TestClient
 
-from swairm_server import passwords
+from swairm_server import operators, passwords
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings, client_key, csrf_token, normalize_email, token_hash
 from swairm_server.passwords import (
@@ -166,3 +166,11 @@ def test_api_answers_are_never_cached() -> None:
     client = TestClient(create_app(settings=AuthSettings()))
 
     assert client.get("/api/unknown").headers["Cache-Control"] == "no-store"
+
+
+def test_the_command_line_refuses_a_name_on_several_lines(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("SWAIRM_DATABASE_URL", "postgresql+psycopg://unused")
+    assert operators.main(["create", "--email", "a@example.org", "--name", "Ada\nBob"]) == 2
+    assert "Invalid" in capsys.readouterr().err

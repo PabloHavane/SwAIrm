@@ -58,5 +58,5 @@ The server's own events (a task failed or was escalated, a human decided) follow
 
 ## Limits
 
-- Wake requests are recorded, but nothing delivers them to a running agent yet: that comes with #31.
+- A superior receives them only if its agent waits for events ([Wakes](direction.md#wakes)).
 - An agent has at most 20 requests waiting (provisional technical limit); past that, the tool refuses.

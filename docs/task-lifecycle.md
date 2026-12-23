@@ -104,5 +104,5 @@ The offer carries the Git identity the agent commits under. Its name is the agen
 ## Limits
 
 - One task per worker at a time. The daemon's own quota (`max_concurrent_tasks`) may refuse even that one.
-- A worker whose daemon is withdrawn or stopped keeps its task `in_progress` until withdrawal is handled (#31). The server takes it back at the 25-hour deadline at the latest.
+- A worker that goes offline without a withdrawal keeps its task until the 25-hour deadline at the latest. A [withdrawn](direction.md#withdrawal) worker's task goes back to `ready` at once.
 - The 25-hour deadline, the 5-minute offer timeout, the 5-minute refusal backoff and the 8 offers per heartbeat are provisional technical limits. The backoff is kept in memory (single server worker).

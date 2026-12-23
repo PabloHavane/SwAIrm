@@ -26,6 +26,7 @@ Each project route declares one action. The server refuses an action unless the 
 | `members.change_role` | owner | `PATCH /api/projects/{id}/members/{operator_id}` |
 | `members.remove` | owner | `DELETE /api/projects/{id}/members/{operator_id}` |
 | `project.set_interim` | owner | `PUT /api/projects/{id}/interim` (lead owner only) |
+| `project.set_objective` | owner | `PUT /api/projects/{id}/objective` ([Changing the goal](direction.md#changing-the-goal)) |
 
 - **Non-members**: an operator who is not a member gets 404 for every route of the project, as for an unknown project. The existence of a project is not revealed.
 - **Members without the right**: they get 403.
@@ -63,7 +64,7 @@ X-CSRF-Token: <the session's CSRF token>
 ## Not yet implemented
 
 - Deleting a project: no route deletes anything yet.
-- Editing the goal and the project settings: later alpha issues.
+- Editing the project settings, other than the goal: later alpha issues.
 - `workspace_ref` is stored as given. It must be checked against the forge settings before the server ever uses it.
 
 ## Interim director
@@ -72,7 +73,8 @@ X-CSRF-Token: <the session's CSRF token>
 
 - Only the lead owner may do this.
 - The interim must be an agent of the project whose operator is an owner or a maintainer, and not the director. Otherwise the answer is 409. An agent of another project answers 404.
-- The rule that an owner's agent takes precedence applies to the automatic choice when the director goes offline (#31). The lead owner's explicit choice is kept as long as it is eligible.
+- The agent's operator must have [consented](agents.md) to its leading others first (409 otherwise).
+- The interim takes over when the director is away ([Who directs](direction.md#who-directs)). Without a designated interim, the server picks nobody.
 
 ## Audit events
 
@@ -85,3 +87,4 @@ Every change is recorded, with the project and the operator who made it:
 | `member.role_changed` | A role changes (details: previous and new role) |
 | `member.removed` | A member is removed (details: role) |
 | `project.interim_set` | The interim is designated or cleared |
+| `project.objective_changed` | The goal changes (details: SHA-256 of the new text) |

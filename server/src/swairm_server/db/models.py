@@ -40,6 +40,7 @@ from swairm_server.db.values import (
     APPROVAL_DECISIONS,
     APPROVAL_KINDS,
     AUDIT_ACTOR_TYPES,
+    DIRECTIONS,
     MEMBERSHIP_ROLES,
     MESSAGE_CHANNELS,
     PROJECT_STATUSES,
@@ -198,6 +199,8 @@ class Project(Base):
     lead_owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operator.id"))
     lead_owner_name: Mapped[str] = mapped_column(Text)
     interim_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    # Who directs now (docs/direction.md): the director, its interim, or nobody.
+    direction: Mapped[str] = mapped_column(Text, server_default="director")
     created_at: Mapped[datetime] = _created_at()
 
     __table_args__ = (
@@ -220,6 +223,8 @@ class Project(Base):
         ),
         CheckConstraint(sql_in("workspace_type", WORKSPACE_TYPES), name="workspace_type"),
         CheckConstraint(sql_in("status", PROJECT_STATUSES), name="status"),
+        CheckConstraint(sql_in("direction", DIRECTIONS), name="direction"),
+        CheckConstraint("direction <> 'interim' OR interim_id IS NOT NULL", name="acting_interim"),
         CheckConstraint(
             "max_direct_reports > 0 AND max_depth > 0 AND wake_quota > 0",
             name="positive_limits",

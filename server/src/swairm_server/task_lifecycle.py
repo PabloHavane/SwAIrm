@@ -149,6 +149,7 @@ def _finish_parent(db: Session, parent_id: uuid.UUID) -> None:
     parent = db.get_one(Task, parent_id, with_for_update=True)
     if parent.status in UNREVIEWED:
         transition(db, parent, "done", SYSTEM, "subtasks_done")
+        notify(db, parent.manager_id, f"Task {parent.id} is done: all its subtasks are.")
 
 
 def promote_ready(db: Session, project_ids: list[uuid.UUID]) -> int:
@@ -250,6 +251,9 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
             ProjectAgent.agent_role == "worker",
             ProjectAgent.reports_to_id.is_not(None),
             Project.status == "active",
+            # With nobody to direct, workers finish their tasks and get no other.
+            Project.direction != "none",
+            Agent.status.not_in(("paused", "stopped")),
             ~busy,
         )
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
@@ -458,3 +462,4 @@ def return_to_team(db: Session, task: Task, actor: Actor, reason: str = "returne
 def submitted(db: Session, task: Task, actor: Actor) -> None:
     """The worker's final work arrived: the task waits for its review."""
     transition(db, task, "in_review", actor, "submitted")
+    notify(db, task.manager_id, f"Task {task.id} waits for your review.")

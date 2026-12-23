@@ -80,6 +80,6 @@ Each call is audited like the other [server tools](server-tools.md#audit), with 
 ## Limits
 
 - The reviewer cannot read the work through SwAIrm yet: the diff comes with the forge connector (#32).
-- Directors and managers are not woken yet (#31): they look at `get_team`.
+- Directors and managers wait for work with [`wait_for_events`](direction.md#wakes).
 - A task has at most 50 subtasks and tasks nest 5 levels deep; a project has at most 500 open tasks. These are provisional technical limits.
 - The tasks at the top come from the [approved plan](approvals.md#plan).

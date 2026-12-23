@@ -8,6 +8,7 @@ row: the state read here cannot change until the transaction ends.
 """
 
 import uuid
+from collections.abc import Collection
 from typing import Any, Final
 
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
@@ -24,6 +25,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.direction import seat_of
 from swairm_server.projects import allowed
 from swairm_server.task_lifecycle import (
     HELD,
@@ -67,14 +69,14 @@ HUMANS_DECIDE: Final = "This task was escalated to the humans: they decide what 
 NOT_FOUND: Final = "No such task among those you manage."
 
 
-def _scope(manager_id: uuid.UUID) -> ColumnElement[bool]:
-    """The tasks ``manager_id`` manages: published to it, or drafts under one of them."""
+def _scope(places: Collection[uuid.UUID]) -> ColumnElement[bool]:
+    """The tasks managed from these places: published to one, or drafts under one of those."""
     parent = aliased(Task)
     return or_(
-        Task.manager_id == manager_id,
+        Task.manager_id.in_(places),
         and_(
             Task.manager_id.is_(None),
-            exists().where(parent.id == Task.parent_task_id, parent.manager_id == manager_id),
+            exists().where(parent.id == Task.parent_task_id, parent.manager_id.in_(places)),
         ),
     )
 
@@ -82,7 +84,7 @@ def _scope(manager_id: uuid.UUID) -> ColumnElement[bool]:
 def _managed(db: Session, me: ProjectAgent, task_id: uuid.UUID) -> Task:
     task = db.scalar(
         select(Task)
-        .where(Task.id == task_id, Task.project_id == me.project_id, _scope(me.id))
+        .where(Task.id == task_id, Task.project_id == me.project_id, _scope(seat_of(db, me).leads))
         .with_for_update(of=Task)
         .execution_options(populate_existing=True)
     )
@@ -91,11 +93,11 @@ def _managed(db: Session, me: ProjectAgent, task_id: uuid.UUID) -> Task:
     return task
 
 
-def _reports(db: Session, me: ProjectAgent) -> list[ProjectAgent]:
+def _reports(db: Session, me: ProjectAgent, places: Collection[uuid.UUID]) -> list[ProjectAgent]:
     return list(
         db.scalars(
             select(ProjectAgent)
-            .where(ProjectAgent.project_id == me.project_id, ProjectAgent.reports_to_id == me.id)
+            .where(ProjectAgent.project_id == me.project_id, ProjectAgent.reports_to_id.in_(places))
             .order_by(ProjectAgent.created_at, ProjectAgent.id)
         )
     )
@@ -105,6 +107,7 @@ def _reports(db: Session, me: ProjectAgent) -> list[ProjectAgent]:
 
 
 def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
+    leads = seat_of(db, me).leads
     busy = set(
         db.scalars(
             select(Task.assignee_id).where(Task.project_id == me.project_id, Task.status.in_(HELD))
@@ -112,7 +115,11 @@ def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
     )
     tasks = db.scalars(
         select(Task)
-        .where(Task.project_id == me.project_id, Task.status.not_in(CLOSED), _scope(me.id))
+        .where(
+            Task.project_id == me.project_id,
+            Task.status.not_in(CLOSED),
+            _scope(leads),
+        )
         .order_by(Task.created_at, Task.id)
         .limit(MAX_LISTED_TASKS + 1)
     ).all()
@@ -131,7 +138,7 @@ def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
                 "domain": report.domain,
                 "working": report.id in busy,
             }
-            for report in _reports(db, me)
+            for report in _reports(db, me, leads)
         ],
         "tasks": [
             {
@@ -284,11 +291,17 @@ def assign_task(
         raise Refusal(f"A task {task.status} cannot be assigned.")
     if has_open_subtasks(db, task):
         raise Refusal("This task is split: assign its subtasks.")
-    reports = _reports(db, me)
+    # The place it is managed from: the acting interim has two, each with its team.
+    place = task.manager_id
+    if place is None:
+        place = db.scalar(select(Task.manager_id).where(Task.id == task.parent_task_id))
+    if place is None:
+        raise Refusal(NOT_FOUND)
+    reports = _reports(db, me, (place,))
     project = db.get_one(Project, me.project_id)
     if len(reports) > project.max_direct_reports:
         raise Refusal("Your team is larger than the project allows: ask for a reorganization.")
-    manager, reserved = me, None
+    manager, reserved = db.get_one(ProjectAgent, place), None
     if arguments.assign_to is not None:
         target = next((r for r in reports if r.id == arguments.assign_to), None)
         if target is None:

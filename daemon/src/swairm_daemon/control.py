@@ -23,7 +23,7 @@ from typing import Final
 import anyio
 
 from swairm_daemon.policy import Policy
-from swairm_shared.protocol import TOOL_NAME_PATTERN, Report, ReportEvent, ReportReason
+from swairm_shared.protocol import TOOL_NAME_PATTERN, Presence, Report, ReportEvent, ReportReason
 
 # Refusal reports wait here while the daemon is offline; beyond this, the oldest are
 # dropped. The operator's commands are never dropped.
@@ -273,7 +273,8 @@ class LocalControl:
                 self._report("resumed")
 
     def withdraw(self) -> None:
-        """Send each task's work in progress, then serve nothing more."""
+        """Serve nothing more; each task's work in progress is to be sent first, then
+        ``withdrawal_done`` reports it."""
         with self._lock:
             if self.state in (State.WITHDRAWN, State.STOPPED):
                 return
@@ -284,7 +285,21 @@ class LocalControl:
                     _log.exception("Sending the work in progress of task %s failed", task_id)
             self._tasks.clear()
             self.state = State.WITHDRAWN
-            self._report("withdrawn")
+
+    def withdrawal_done(self) -> None:
+        """Tell the server, which then gives the tasks to other workers: only once their
+        work is sent, since the server takes it from their worker alone."""
+        with self._lock:
+            if self.state is State.WITHDRAWN:
+                self._report("withdrawn")
+
+    def presence(self) -> Presence:
+        """The agents' state, as the server is told at each connection: without a usable
+        policy, no tool runs and nobody is there."""
+        with self._lock:
+            if self._general_refusal() is not None:
+                return "stopped"
+            return "paused" if self.state is State.PAUSED else "online"
 
     def emergency_stop(self) -> None:
         """Cut every tool at once, abandon the task workspaces, report it. Final."""

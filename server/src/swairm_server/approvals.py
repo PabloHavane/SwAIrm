@@ -29,6 +29,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.direction import seat_of
 from swairm_server.projects import RIGHTS, Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import (
     MAX_OPEN_TASKS,
@@ -37,6 +38,7 @@ from swairm_server.task_lifecycle import (
     return_to_team,
     transition,
 )
+from swairm_server.wakes import notify
 from swairm_shared.tools import (
     MAX_CHART_CHANGES,
     ChartChange,
@@ -170,7 +172,7 @@ def may_request(db: Session, requester: ProjectAgent, kind: str) -> str | None:
 
     Checked when it asks, and again when a human approves: both may have changed."""
     roles = SUPERIORS if kind == "reorganization" else frozenset({"director"})
-    if requester.agent_role not in roles:
+    if seat_of(db, requester).agent_role not in roles:
         return "Only the director may ask for this."
     role = db.scalar(
         select(Membership.role)
@@ -189,9 +191,11 @@ def _team_below(db: Session, requester: ProjectAgent) -> set[uuid.UUID]:
             ProjectAgent.project_id == requester.project_id
         )
     ).all()
-    if requester.agent_role == "director":
-        # The director proposes for the whole project, a manager for its own team.
-        return {agent for agent, _ in rows} - {requester.id}
+    seat = seat_of(db, requester)
+    if seat.agent_role == "director":
+        # The director proposes for the whole project, a manager for its own team. Its
+        # interim changes neither the director's place nor its own.
+        return {agent for agent, _ in rows} - set(seat.leads)
     below: set[uuid.UUID] = set()
     level = {requester.id}
     while level := {agent for agent, boss in rows if boss in level} - below - {requester.id}:
@@ -204,7 +208,7 @@ def out_of_scope(db: Session, requester: ProjectAgent, changes: list[ChartChange
     team = _team_below(db, requester)
     if any(change.project_agent_id not in team for change in changes):
         return "Changes are for agents of the requester's own team."
-    if any(change.reports_to not in team | {requester.id} for change in changes):
+    if any(change.reports_to not in team | set(seat_of(db, requester).leads) for change in changes):
         return "reports_to must be the requester or an agent of its team."
     return None
 
@@ -254,9 +258,11 @@ def _basis(
 
 
 def _execute_plan(db: Session, project: Project, approval: Approval, actor: Actor) -> None:
-    """Create the plan's tasks, published to the director that proposed it."""
+    """Create the plan's tasks, published to the director. An interim's plan goes to the
+    director's place too, which stays when the interim leaves."""
     plan = ProposePlan.model_validate(approval.payload)
-    director, _ = find_agent(db, project.id, approval.requested_by_id)
+    requester, _ = find_agent(db, project.id, approval.requested_by_id)
+    chair = seat_of(db, requester).chair
     still_open = db.scalar(
         select(func.count()).where(
             Task.project_id == project.id, Task.status.not_in(("done", "cancelled"))
@@ -270,7 +276,7 @@ def _execute_plan(db: Session, project: Project, approval: Approval, actor: Acto
             project_id=project.id,
             title=planned.title,
             description=planned.description,
-            manager_id=director.id,
+            manager_id=chair,
         )
         db.add(task)
         db.flush()
@@ -402,6 +408,11 @@ def _decide(
             "comment": body.comment,
         },
         project_id=project.id,
+    )
+    notify(
+        db,
+        approval.requested_by_id,
+        f"Your request {approval.id} ({approval.kind}) was {approval.decision} by a human.",
     )
     return access, approval
 

@@ -249,6 +249,7 @@ def test_agents_with_responsibilities_keep_their_role(world: World, engine: Engi
 
 def test_the_interim_is_not_also_the_director(world: World) -> None:
     member = world.attach("ada", "ada-1")
+    assert world.consent("ada", member) == 200
     url = f"/api/projects/{world.project}/interim"
     body = {"project_agent_id": member}
     assert world.api.call(world.users["ada"], "PUT", url, body).status_code == 200

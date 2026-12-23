@@ -23,8 +23,10 @@ from sqlalchemy.orm import Session
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed
 from swairm_server.db.models import Agent, Daemon, Membership, Project, ProjectAgent, Task
+from swairm_server.direction import director_of
 from swairm_server.projects import Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor
+from swairm_server.wakes import notify
 from swairm_shared.protocol import AGENT_NAME_PATTERN
 
 AgentRole = Literal["director", "manager", "worker"]
@@ -251,6 +253,9 @@ def place_agent(
         return
     member.agent_role, member.reports_to_id, member.domain = place
     db.flush()
+    if before[1] != reports_to_id:
+        notify(db, before[1], f"Agent {member.id} left your team.")
+        notify(db, reports_to_id, f"Agent {member.id} joined your team.")
     record_event(
         db,
         actor_type=actor.type,
@@ -362,6 +367,8 @@ def build_router() -> APIRouter:
         db.flush()
         db.refresh(member)
         _audit(db, access, "agent.attached", member, name=agent.name)
+        if (director := director_of(db, project.id)) is not None:
+            notify(db, director.id, f"Agent {member.id} joined the project, without a team yet.")
         return _member_info(member, agent)
 
     @router.put("/api/projects/{project_id}/agents/{member_id}/consent")

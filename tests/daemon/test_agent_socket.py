@@ -19,6 +19,7 @@ from mcp import types
 from swairm_daemon import agent_socket
 from swairm_daemon.agent_socket import AgentSocket, Request, peer_uid, socket_path
 from swairm_daemon.mcp_bridge import MAX_ANSWER_BYTES, Bridge, build_server, relay
+from swairm_shared.protocol import Wake
 from tests.daemon.test_tasks import World, accepted, anyio_backend, base_bundle, world
 from tests.daemon.test_workspace import commit
 
@@ -553,7 +554,7 @@ async def test_management_arguments_are_checked_before_leaving(world: World) -> 
 async def test_a_managers_bridge_lists_the_management_tools_only(state: Path) -> None:
     bridge = Bridge(socket_path(state), MANAGER)
     names = {tool.name for tool in bridge.tools}
-    assert names == set(agent_socket.MANAGEMENT_TOOLS)
+    assert names == {*agent_socket.MANAGEMENT_TOOLS, "wait_for_events"}
     assert "wait_for_task" not in names
     assert (await relay(bridge, "submit_work", {})).is_error is True
 
@@ -579,3 +580,40 @@ async def test_messages_are_relayed_with_plain_json_arguments(world: World) -> N
     )
     assert answer["ok"] is True
     assert world.transfer.tool_arguments == [{"channel": "team", "team": "mine", "before": before}]
+
+
+def _allow_waiting(world: World) -> None:
+    _allow_management(world, MANAGER)
+    assert world.control.policy is not None
+    tools = world.control.policy.allowed_tools | {"wait_for_events"}
+    world.control.policy = world.control.policy.model_copy(update={"allowed_tools": tools})
+
+
+async def test_a_wake_ends_the_wait_with_the_servers_events(world: World) -> None:
+    _allow_waiting(world)
+    world.transfer.tool_answer = ('{"events": [{"event": "x"}]}', False)
+    # For another agent: the policy does not name it.
+    world.tasks.on_wake(Wake(project_agent_id=uuid.uuid4()))
+    world.tasks.on_wake(Wake(project_agent_id=MANAGER))
+    tools = AgentSocket(world.control, world.tasks)
+    wait = _manage("wait_for_events", timeout_seconds=1)
+    assert (await tools.call(object(), wait))["result"] == {"events": [{"event": "x"}]}
+    assert world.transfer.tool_calls == [(MANAGER, "take_events")]
+    # The signal is used up; without a new one, the wait times out without a call.
+    assert (await tools.call(object(), wait))["result"] == {"events": []}
+    assert len(world.transfer.tool_calls) == 1
+
+
+async def test_a_withdrawal_ends_the_wait_for_events(world: World) -> None:
+    _allow_waiting(world)
+    tools = AgentSocket(world.control, world.tasks)
+    async with anyio.create_task_group() as group:
+
+        async def withdraw() -> None:
+            await anyio.sleep(0.05)
+            world.control.withdraw()
+
+        group.start_soon(withdraw)
+        answer = await tools.call(object(), _manage("wait_for_events", timeout_seconds=30))
+    assert answer["ok"] is False
+    assert "withdrawn" in str(answer["error"])

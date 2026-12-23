@@ -35,7 +35,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from swairm_server import escalations, management, messaging
+from swairm_server import escalations, events, management, messaging
 from swairm_server.agents import SUPERIORS
 from swairm_server.audit import record_event
 from swairm_server.auth import Limiters, client_key
@@ -50,6 +50,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.direction import ACTING_ROLE, seat_of
 from swairm_server.projects import allowed
 from swairm_server.ratelimit import SlidingWindowLimiter
 from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor, transition
@@ -120,6 +121,7 @@ TOOL_RULES: Final[dict[str, ToolRule]] = {
     "write_logbook": ToolRule(
         frozenset({"director"}), WORK_RIGHT, for_task=False, for_agent=True, writes=True
     ),
+    "take_events": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     "get_team": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     "get_task": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     **{
@@ -164,6 +166,14 @@ TOOLS: Final = [
             " your committed work first, then closes the task workspace."
         ),
         input_schema=input_schema(ReportFailure),
+    ),
+    types.Tool(
+        name="take_events",
+        description=(
+            "What happened since your last wake, and the project's state. For the daemon,"
+            " which serves it to the agent as wait_for_events."
+        ),
+        input_schema=input_schema(Arguments),
     ),
     *(
         types.Tool(
@@ -225,7 +235,8 @@ def resolve_caller(db: Session, token: str, task_id: uuid.UUID) -> Caller | None
 
 
 def resolve_superior(db: Session, token: str, project_agent_id: uuid.UUID) -> Caller | None:
-    """The director or manager itself, if the token's daemon runs it."""
+    """The director, the acting interim or the manager itself, if the token's daemon runs
+    it."""
     daemon = authenticate_daemon(db, token)
     if daemon is None:
         return None
@@ -235,10 +246,11 @@ def resolve_superior(db: Session, token: str, project_agent_id: uuid.UUID) -> Ca
             ProjectAgent.id,
             Agent.id,
             ProjectAgent.agent_name,
-            ProjectAgent.agent_role,
+            ACTING_ROLE,
             Membership.role,
         )
         .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .join(Project, Project.id == ProjectAgent.project_id)
         .outerjoin(
             Membership,
             (Membership.project_id == ProjectAgent.project_id)
@@ -246,7 +258,7 @@ def resolve_superior(db: Session, token: str, project_agent_id: uuid.UUID) -> Ca
         )
         .where(
             ProjectAgent.id == project_agent_id,
-            ProjectAgent.agent_role.in_(sorted(SUPERIORS)),
+            ACTING_ROLE.in_(sorted(SUPERIORS)),
             Agent.daemon_id == daemon.id,
         )
     ).one_or_none()
@@ -257,7 +269,7 @@ def _refreshed(db: Session, caller: Caller) -> tuple[str | None, Caller | None]:
     """The project's status and the caller as they are now; no caller once its daemon is
     revoked or its operator left the project."""
     row = db.execute(
-        select(Project.status, ProjectAgent.agent_role, Membership.role)
+        select(Project.status, ACTING_ROLE, Membership.role)
         .join(ProjectAgent, ProjectAgent.project_id == Project.id)
         .join(Agent, Agent.id == ProjectAgent.agent_id)
         .join(Daemon, Daemon.id == Agent.daemon_id)
@@ -424,7 +436,7 @@ def _management(
 
     def handler(db: Session, caller: Caller, arguments: Arguments) -> dict[str, Any] | ToolError:
         me = db.get_one(ProjectAgent, caller.project_agent_id, populate_existing=True)
-        if me.agent_role not in roles:
+        if seat_of(db, me).agent_role not in roles:
             return ToolError(REFUSED)
         if caller.task_id is not None and _own_task(db, caller) is None:
             return ToolError(NOT_YOURS)
@@ -436,6 +448,18 @@ def _management(
             return ToolError(f"Refused: {refusal}")
 
     return handler
+
+
+def take_events(db: Session, caller: Caller, arguments: Arguments) -> dict[str, Any]:
+    """What woke the agent, with the project's state: it remembers nothing between wakes."""
+    me = db.get_one(ProjectAgent, caller.project_agent_id, populate_existing=True)
+    project = db.get_one(Project, me.project_id, populate_existing=True)
+    return {
+        "events": events.take_events(db, me),
+        "acting_as_director": project.direction == "interim" and project.interim_id == me.id,
+        "project_state": get_project_state(db, caller, arguments),
+        "notice": UNTRUSTED_NOTICE,
+    }
 
 
 Handler = Callable[[Session, Caller, Arguments], dict[str, Any] | ToolError]
@@ -451,6 +475,7 @@ HANDLERS: Final[dict[str, tuple[type[Arguments], Handler]]] = {
     ),
     "escalate": (Escalate, _management(escalations.escalate, ALL_AGENT_ROLES)),
     "write_logbook": (WriteLogbook, _management(messaging.write_logbook)),
+    "take_events": (Arguments, take_events),
     "get_team": (Arguments, _management(lambda db, me, actor, a: management.get_team(db, me))),
     "get_task": (GetTask, _management(lambda db, me, actor, a: management.get_task(db, me, a))),
     "create_subtask": (CreateSubtask, _management(management.create_subtask)),

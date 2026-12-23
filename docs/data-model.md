@@ -137,7 +137,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - operator_session (**id**, #operator_id, operator_name, token_hash, created_at, last_seen_at, expires_at, revoked_at)
 - daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at)
 - agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
-- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
+- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, direction, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, escalation, created_at, updated_at, completed_at)
@@ -188,6 +188,7 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 | `project_agent.agent_role` | `director`, `manager`, `worker` |
 | `agent.status` | `online`, `offline`, `paused`, `stopped` |
 | `project.status` | `active`, `standby`, `archived` |
+| `project.direction` | `director`, `interim`, `none` |
 | `project.workspace_type` | `git` |
 | `task.status` | `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `failed`, `cancelled` |
 | `task.escalation` | `none`, `superior`, `human` |

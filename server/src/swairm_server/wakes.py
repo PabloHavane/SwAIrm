@@ -6,6 +6,7 @@ one wake, and a wake delivers everything that waits for that agent.
 """
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
@@ -54,14 +55,13 @@ def _within_quota(db: Session, agent_id: uuid.UUID, quota: int, now: datetime) -
     return (caused or 0) < quota
 
 
-def take_wake(db: Session, agent_id: uuid.UUID, now: datetime | None = None) -> list[WakeRequest]:
-    """The requests of one wake for this agent, oldest first, marked delivered; empty if it
-    is not to be woken now. The caller holds the audit chain's lock."""
-    now = now or datetime.now(UTC)
+def _due(db: Session, places: Collection[uuid.UUID], now: datetime) -> list[WakeRequest]:
+    """The requests waiting for an agent, oldest first; empty if it is not to be woken now.
+    ``places`` are those it leads: the acting interim gets the director's too."""
     waiting = list(
         db.scalars(
             select(WakeRequest)
-            .where(WakeRequest.to_agent_id == agent_id, WakeRequest.delivered_at.is_(None))
+            .where(WakeRequest.to_agent_id.in_(places), WakeRequest.delivered_at.is_(None))
             .order_by(WakeRequest.requested_at, WakeRequest.id)
         )
     )
@@ -76,6 +76,20 @@ def take_wake(db: Session, agent_id: uuid.UUID, now: datetime | None = None) -> 
     first = next((r for r in waiting if allowed[r.from_agent_id]), None)
     if first is None or first.requested_at + project.wake_grouping_window > now:
         return []
+    return waiting
+
+
+def wake_due(db: Session, places: Collection[uuid.UUID], now: datetime) -> bool:
+    return bool(_due(db, places, now))
+
+
+def take_wake(
+    db: Session, places: Collection[uuid.UUID], now: datetime | None = None
+) -> list[WakeRequest]:
+    """The requests of one wake, oldest first, marked delivered; empty if it is not to
+    be woken now. The caller holds the audit chain's lock."""
+    now = now or datetime.now(UTC)
+    waiting = _due(db, places, now)
     # The agent wakes anyway: what waited beyond a quota costs nothing more.
     for request in waiting:
         request.delivered_at = now

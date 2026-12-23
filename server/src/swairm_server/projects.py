@@ -6,6 +6,7 @@ which human roles may perform it. An action missing from ``RIGHTS`` is refused
 Agents never reach these routes: they need an operator's session.
 """
 
+import hashlib
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -20,6 +21,7 @@ from sqlalchemy.orm import Session
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed, normalize_email
 from swairm_server.db.models import Agent, Membership, Operator, Project, ProjectAgent
+from swairm_server.wakes import notify
 
 Role = Literal["owner", "maintainer", "developer", "observer"]
 EVERYONE: Final = frozenset({"owner", "maintainer", "developer", "observer"})
@@ -54,6 +56,7 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     "members.remove": frozenset({"owner"}),
     # Further restricted to the lead owner in the route.
     "project.set_interim": frozenset({"owner"}),
+    "project.set_objective": frozenset({"owner"}),
 }
 # Roles whose agent may be the interim director (docs/governance.md).
 INTERIM_ROLES: Final = frozenset({"owner", "maintainer"})
@@ -126,6 +129,7 @@ CanReadMembers = Annotated[ProjectAccess, Depends(Permission("members.read"))]
 CanInvite = Annotated[ProjectAccess, Depends(Permission("members.invite"))]
 CanChangeRoles = Annotated[ProjectAccess, Depends(Permission("members.change_role"))]
 CanRemoveMembers = Annotated[ProjectAccess, Depends(Permission("members.remove"))]
+CanSetObjective = Annotated[ProjectAccess, Depends(Permission("project.set_objective"))]
 CanSetInterim = Annotated[ProjectAccess, Depends(Permission("project.set_interim"))]
 
 
@@ -156,6 +160,10 @@ class InterimChoice(_Strict):
     project_agent_id: uuid.UUID | None
 
 
+class NewObjective(_Strict):
+    objective: str = Field(min_length=1, max_length=MAX_OBJECTIVE_LENGTH)
+
+
 class ProjectInfo(BaseModel):
     id: uuid.UUID
     name: str
@@ -166,6 +174,8 @@ class ProjectInfo(BaseModel):
     lead_owner_id: uuid.UUID
     lead_owner_name: str
     interim_id: uuid.UUID | None
+    # Who directs now: director, interim, or none (docs/direction.md).
+    direction: str
     created_at: datetime
     role: str
 
@@ -188,6 +198,7 @@ def _project_info(project: Project, role: str) -> ProjectInfo:
         lead_owner_id=project.lead_owner_id,
         lead_owner_name=project.lead_owner_name,
         interim_id=project.interim_id,
+        direction=project.direction,
         created_at=project.created_at,
         role=role,
     )
@@ -403,6 +414,30 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=409, detail="This member has records here.") from None
         _audit(db, access, "member.removed", f"operator:{operator_id}", role=member.role)
 
+    @router.put("/{project_id}/objective")
+    def set_objective(body: NewObjective, access: CanSetObjective, db: Db) -> ProjectInfo:
+        """Change the goal: a human's decision only, which wakes the director."""
+        access = lock_access(db, access)
+        project = access.project
+        objective = _clean(body.objective, "objective")
+        if objective != project.objective:
+            project.objective = objective
+            _audit(
+                db,
+                access,
+                "project.objective_changed",
+                f"project:{project.id}",
+                sha256=hashlib.sha256(objective.encode()).hexdigest(),
+            )
+            director = db.scalar(
+                select(ProjectAgent.id).where(
+                    ProjectAgent.project_id == project.id, ProjectAgent.agent_role == "director"
+                )
+            )
+            # Without a director, its interim directs from its own place.
+            notify(db, director or project.interim_id, "The humans changed the project's goal.")
+        return _project_info(project, access.role)
+
     @router.put("/{project_id}/interim")
     def set_interim(
         body: InterimChoice,
@@ -416,7 +451,7 @@ def build_router() -> APIRouter:
             raise HTTPException(status_code=403, detail="Only the lead owner may do this.")
         if body.project_agent_id is not None:
             row = db.execute(
-                select(ProjectAgent.agent_role, Membership.role)
+                select(ProjectAgent.agent_role, Membership.role, ProjectAgent.manager_consent_at)
                 .join(Agent, Agent.id == ProjectAgent.agent_id)
                 .join(
                     Membership,
@@ -432,13 +467,21 @@ def build_router() -> APIRouter:
             ).first()
             if row is None:
                 raise HTTPException(status_code=404, detail="No such agent in this project.")
-            agent_role, operator_role = row
+            agent_role, operator_role, consent = row
             if agent_role == "director" or operator_role not in INTERIM_ROLES:
                 raise HTTPException(
                     status_code=409,
                     detail="The interim must be the agent of an owner or a maintainer,"
                     " other than the director.",
                 )
+            if consent is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The agent's operator has not consented to its leading others.",
+                )
+        if project.direction == "interim" and project.interim_id != body.project_agent_id:
+            # Nobody directs until the next heartbeat looks for who can.
+            project.direction = "none"
         project.interim_id = body.project_agent_id
         _audit(
             db,

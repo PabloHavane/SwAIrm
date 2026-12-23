@@ -10,6 +10,8 @@ MEMBERSHIP_ROLES: Final = ("owner", "maintainer", "developer", "observer")
 AGENT_ROLES: Final = ("director", "manager", "worker")
 AGENT_STATUSES: Final = ("online", "offline", "paused", "stopped")
 PROJECT_STATUSES: Final = ("active", "standby", "archived")
+# Who directs the project now (docs/direction.md).
+DIRECTIONS: Final = ("director", "interim", "none")
 WORKSPACE_TYPES: Final = ("git",)
 TASK_STATUSES: Final = (
     "created",

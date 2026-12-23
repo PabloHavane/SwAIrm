@@ -178,6 +178,16 @@ def operator_held(db: Session, daemon: Daemon, hold: str, book: OfferBook | None
     _settle(db, _projects_of(db, daemon.id))
 
 
+def daemon_revoked(db: Session, daemon_id: uuid.UUID) -> None:
+    """The operator revoked this daemon: whatever its agents were asked before, their tasks
+    go back, and nothing they asked for or accepted goes on. The caller holds the audit
+    chain's lock. Doing it again changes nothing."""
+    agents = _agents_of(db, daemon_id)
+    withdraw(db, agents, "daemon_revoked")
+    _cancel_requests(db, agents, "daemon_revoked")
+    _settle(db, _projects_of(db, daemon_id))
+
+
 def silent(daemon: Daemon, now: datetime) -> bool:
     return daemon.last_seen_at is None or daemon.last_seen_at < now - OFFLINE_AFTER
 

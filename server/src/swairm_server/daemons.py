@@ -22,9 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server.audit import record_event
+from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed, token_hash
 from swairm_server.db.models import Daemon
+from swairm_server.direction import daemon_revoked
 from swairm_shared.protocol import TaskOffer
 
 # 256 random bits; the prefix makes a leaked token recognizable by secret scanners.
@@ -226,8 +227,10 @@ def build_router() -> APIRouter:
         """Revoke one of the operator's daemons, then close its live connections.
 
         The revocation is committed in its own transaction before any connection is
-        closed, so a reconnection already finds the token revoked. Another
-        operator's daemon answers 404, as an unknown one does.
+        closed, so a reconnection already finds the token revoked. The agents' tasks
+        and requests are settled last: trouble there cannot undo the revocation, and
+        the same request may be sent again. Another operator's daemon answers 404, as
+        an unknown one does.
         """
         factory: sessionmaker[Session] = request.app.state.sessions
         with factory() as db, db.begin():
@@ -251,5 +254,8 @@ def build_router() -> APIRouter:
         live: LiveConnections = request.app.state.live_connections
         # Sync routes run in a worker thread: close on the event loop and wait.
         anyio.from_thread.run(live.close_all, daemon_id)
+        with factory() as db, db.begin():
+            lock_chain(db)
+            daemon_revoked(db, daemon_id)
 
     return router

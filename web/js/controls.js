@@ -7,8 +7,9 @@ import { badge, el, mount, reveal, untrusted, when } from "./dom.js";
 const HOLDS = {
   none: "Nothing asked here.",
   paused: "Paused here: no new task.",
-  withdrawn: "Withdrawn here: their tasks went back to their teams.",
-  stopped: "Stopped here: no tool, no task, and their requests to humans are cancelled.",
+  withdrawn: "Withdrawn here: no tool, and their tasks went back to their teams.",
+  stopped: "Stopped here: no tool, no task, and their requests to humans are cancelled. Their"
+    + " programs still run on your machine: close them there.",
 };
 const REPORTS = {
   online: "running",
@@ -23,7 +24,8 @@ const ACTIONS = [
     hold: "withdrawn",
     label: "Withdraw",
     kind: "quiet",
-    ask: "Withdraw these agents? Their tasks go back to their teams, with the work already sent.",
+    ask: "Withdraw these agents? Their tasks go back to their teams, with the work already sent."
+      + " What they accepted is still merged: only an emergency stop cancels it.",
   },
   // Asks nothing: in an emergency, one click.
   { hold: "stopped", label: "Emergency stop", kind: "danger" },

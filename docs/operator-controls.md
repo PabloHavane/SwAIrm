@@ -25,7 +25,7 @@ A hold applies to all the agents of one daemon and stays until you lift it.
 | `stopped` | Emergency stop: as `withdrawn`, and the agents' pending requests to humans are cancelled, as well as the merges they accepted that did not happen yet |
 | `none` | The server's side allows the agents again |
 
-A withdrawal asked for here keeps the work the daemon already sent (every 15 minutes by default). What was committed since stays in the workspace on your machine. The daemon's own withdraw command sends it first: prefer it when you can.
+A withdrawal asked for here keeps the work the daemon already sent (every 15 minutes by default). What was committed since stays in the workspace on your machine. The daemon's own withdraw command sends it first: prefer it when you can. The merges that these agents accepted still happen; only an emergency stop or a revocation cancels them. A merge already sent to the forge cannot be called back.
 
 Only `none` makes a hold lighter: pausing agents that are stopped is refused (409), so that a late click cannot undo a stop.
 
@@ -40,7 +40,7 @@ There is none by default. The [local policy](daemon-policy.md) has its own limit
 
 ## Revoking a token
 
-Revoking is final: the daemon's connections close at once and its token is refused from then on ([Daemons](daemons.md)). Do it when a machine or a token may be in other hands.
+Revoking is final: the daemon's connections close at once and its token is refused from then on ([Daemons](daemons.md)). Its agents' tasks go back to their teams, and their pending requests and merges are cancelled, as with an emergency stop. Do it when a machine or a token may be in other hands.
 
 ## API
 

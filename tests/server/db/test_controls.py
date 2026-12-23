@@ -20,7 +20,7 @@ from swairm_server.task_lifecycle import OfferBook, assign_for_daemon, release_o
 from tests.server.db.test_bundles import LIMITS
 from tests.server.db.test_daemons import PASSWORD
 from tests.server.db.test_direction import Cast, _beat, _presence, cast
-from tests.server.db.test_management import Manager
+from tests.server.db.test_management import Manager, _add_agent
 from tests.server.db.test_task_lifecycle import Team, _status, _task
 
 pytestmark = pytest.mark.db
@@ -119,6 +119,35 @@ def test_neither_side_lifts_what_the_other_asked(
     assert _presence(engine, cast.bob.worker_id) == "stopped"
 
 
+def test_a_revocation_ends_everything_even_after_a_withdrawal(
+    client: TestClient, engine: Engine, cast: Cast
+) -> None:
+    task_id = _task(engine, cast.bob, status="awaiting_approval", assignee_id=cast.bob.worker_id)
+    with Session(engine) as db, db.begin():
+        db.add(
+            Approval(
+                project_id=cast.bob.project_id,
+                kind="sensitive_action",
+                task_id=task_id,
+                commit_sha="a" * 40,
+                requested_by_id=cast.bob.manager_id,
+                requested_by_name="manager-1",
+            )
+        )
+    assert _hold(client, cast.bob, "withdrawn") == 200
+    assert _status(engine, task_id).status == "awaiting_approval"
+    login = client.post("/api/auth/login", json={"email": "bob@example.org", "password": PASSWORD})
+    headers = {CSRF_HEADER: login.json()["csrf_token"]}
+    for _ in range(2):
+        answer = client.post(f"/api/daemons/{cast.bob.daemon_id}/revoke", headers=headers)
+        assert answer.status_code == 204
+    # At once: no other daemon had to call.
+    assert _status(engine, task_id).status == "in_review"
+    with Session(engine) as db:
+        assert db.scalars(select(Approval.decision)).one() == "cancelled"
+        assert db.scalars(select(Daemon.revoked_at)).all().count(None) == 1
+
+
 def test_a_held_daemon_that_was_silent_comes_back_held(
     client: TestClient, engine: Engine, cast: Cast
 ) -> None:
@@ -184,6 +213,37 @@ def test_the_operators_limits_apply_on_the_server(
     for tasks, minutes in ((0, None), (33, None), (None, 0), (None, 1441)):
         assert limit(tasks, minutes) == 422
     assert limit(None, None) == 200
+
+
+def test_the_limit_leaves_its_place_to_a_worker_that_has_a_task(
+    client: TestClient, engine: Engine, cast: Cast
+) -> None:
+    """The oldest worker has nothing to do in its team: the next one is served."""
+    other = _add_agent(engine, cast.bob, "other-manager", "manager", None)
+    late = _add_agent(engine, cast.bob, "late", "worker", other)
+    body = {"max_concurrent_tasks": 1, "max_task_minutes": None}
+    assert _put(client, "bob@example.org", cast.bob, "limits", body) == 200
+    ready = [_task(engine, cast.bob, status="ready", manager=other) for _ in range(2)]
+    assert _offers(engine, cast.bob) == ready[:1]
+    assert _status(engine, ready[0]).assignee_id == late
+    assert _offers(engine, cast.bob) == []
+
+
+@pytest.mark.parametrize("hold", ["paused", "withdrawn", "stopped"])
+def test_an_agent_added_to_a_held_daemon_is_held_at_once(
+    client: TestClient, engine: Engine, cast: Cast, hold: str
+) -> None:
+    assert _hold(client, cast.bob, hold) == 200
+    manager = _add_agent(engine, cast.bob, "new-manager", "manager", None)
+    _add_agent(engine, cast.bob, "new-worker", "worker", manager)
+    _task(engine, cast.bob, status="ready", manager=manager)
+    assert _presence(engine, manager) == "offline"
+    assert _offers(engine, cast.bob) == []
+    call = Manager(client, cast.bob, manager)
+    if hold == "paused":
+        call.ok("get_team")
+    else:
+        call.refused("get_team")
 
 
 def test_an_eligible_agent_is_named_while_there_is_no_interim(engine: Engine, cast: Cast) -> None:

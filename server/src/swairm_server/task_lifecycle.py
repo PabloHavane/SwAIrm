@@ -262,12 +262,13 @@ class OfferBook:
 
 def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agent]]:
     """The daemon's agents that may take a task now: workers with a superior, in an
-    active project, whose operator's role allows work, holding no task. No more of them
-    than the operator's limit on this daemon leaves (docs/operator-controls.md)."""
+    active project, whose operator's role allows work and holds nothing back, holding no
+    task."""
     busy = exists().where(Task.assignee_id == ProjectAgent.id, Task.status.in_(HELD))
     rows = db.execute(
         select(ProjectAgent, Agent, Membership.role)
         .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .join(Daemon, Daemon.id == Agent.daemon_id)
         .join(Project, Project.id == ProjectAgent.project_id)
         .join(
             Membership,
@@ -276,6 +277,8 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
         )
         .where(
             Agent.daemon_id == daemon_id,
+            # An agent added since has not got its status from the hold yet.
+            Daemon.hold == "none",
             ProjectAgent.agent_role == "worker",
             ProjectAgent.reports_to_id.is_not(None),
             Project.status == "active",
@@ -286,13 +289,15 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
         )
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
     ).all()
-    idle = [(worker, agent) for worker, agent, role in rows if allowed(role, WORK_RIGHT)]
+    return [(worker, agent) for worker, agent, role in rows if allowed(role, WORK_RIGHT)]
+
+
+def _room(db: Session, daemon_id: uuid.UUID) -> int:
+    """How many tasks may be offered now: no more than the operator's limit on this daemon
+    leaves (docs/operator-controls.md)."""
     limit = db.scalar(select(Daemon.max_concurrent_tasks).where(Daemon.id == daemon_id))
-    return idle if limit is None else idle[: max(0, limit - _held_count(db, daemon_id))]
-
-
-def _held_count(db: Session, daemon_id: uuid.UUID) -> int:
-    """The tasks this daemon's workers work on now."""
+    if limit is None:
+        return MAX_OFFERS_PER_HEARTBEAT
     held = (
         select(func.count())
         .select_from(Task)
@@ -300,7 +305,7 @@ def _held_count(db: Session, daemon_id: uuid.UUID) -> int:
         .join(Agent, Agent.id == ProjectAgent.agent_id)
         .where(Agent.daemon_id == daemon_id, Task.status.in_(HELD))
     )
-    return db.scalar(held) or 0
+    return min(MAX_OFFERS_PER_HEARTBEAT, limit - (db.scalar(held) or 0))
 
 
 def expire_offers(db: Session, now: datetime | None = None) -> int:
@@ -350,13 +355,13 @@ def assign_for_daemon(db: Session, daemon_id: uuid.UUID, book: OfferBook) -> lis
     A task goes only to a worker of its team: one reporting to the task's manager. The
     caller holds the audit chain's lock (``lock_chain``), so no worker changes place, and
     no other connection assigns, until the transaction ends."""
-    workers = _workers(db, daemon_id)
-    if not workers:
+    workers, room = _workers(db, daemon_id), _room(db, daemon_id)
+    if not workers or room <= 0:
         return []
     promote_ready(db, sorted({worker.project_id for worker, _ in workers}))
     offers: list[TaskOffer] = []
     for worker, agent in workers:
-        if len(offers) >= MAX_OFFERS_PER_HEARTBEAT:
+        if len(offers) >= room:
             break
         candidates = db.scalars(
             select(Task)

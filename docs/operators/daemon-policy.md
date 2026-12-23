@@ -42,6 +42,8 @@ The daemon refuses the file if any of these holds, and logs why:
 
 Fix the file, then restart the daemon: it reads the policy once, at start.
 
+`swairm-daemon setup` asks for the instance's address, the token and the agent's role, then writes these files. In the [operator's containers](containers.md), `./agent.sh setup` runs it.
+
 ## The isolation checklist (version 1)
 
 Set `isolation_checklist = 1` only once every item holds. The daemon cannot check these for you.

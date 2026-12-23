@@ -92,3 +92,5 @@ jobs:
       - name: Stop the stack
         if: always()
         run: docker compose down --volumes
+      - name: Check the operator's containers and their isolation
+        run: tests/containers/operator.sh

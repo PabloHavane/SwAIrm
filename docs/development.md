@@ -19,6 +19,8 @@ web/              templates, JavaScript and CSS of the web interface
 migrations/       Alembic migrations (configuration: alembic.ini)
 tests/            one subdirectory per package; tests/server/db needs PostgreSQL
 proxy/            the instance's HTTPS proxy (Caddy)
+operator/         the operator's containers: daemon, agent, network filter
+agent.sh          sets up and runs them
 install.sh        sets up and updates an instance
 compose.yml       the instance: proxy, server, PostgreSQL
 compose.test.yml  disposable test stack (database tests)
@@ -86,13 +88,13 @@ docker compose down       # add --volumes to delete the database and the bundles
 |---|---|
 | `lint` | `uv sync --locked`, Ruff lint and format, mypy |
 | `test` | pytest, then the database tests in `compose.test.yml` |
-| `compose` | `install.sh` starts the whole stack, which answers over HTTPS only, and keeps its configuration when run again |
+| `compose` | `install.sh` starts the whole stack, which answers over HTTPS only, and keeps its configuration when run again; the [operator's containers](operators/containers.md#checks) are isolated |
 
 The three jobs are required status checks on `develop` and `main`. The workflow token is read-only, checkouts keep no credentials, and actions and images are pinned by commit SHA or digest.
 
 ## Dependencies
 
-Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the Docker images of the server and the proxy (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
+Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the Docker images of the server, the proxy and the operator's containers (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
 
 ## Working with Claude Code
 

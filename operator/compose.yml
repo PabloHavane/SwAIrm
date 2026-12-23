@@ -1,0 +1,115 @@
+# The operator's side of SwAIrm, started by ./agent.sh (docs/operators/containers.md).
+# The daemon holds the token and the policy. The agent, in a container of its own, sees the
+# task workspaces and the daemon's socket, and reaches the network through egress only.
+
+services:
+  setup:
+    # Asks for the settings, writes them and exits. The only service that can change them.
+    profiles: [setup]
+    build: &daemon-build
+      context: ..
+      dockerfile: operator/Dockerfile
+      target: daemon
+    image: swairm-daemon:local
+    command: ["setup"]
+    network_mode: none
+    volumes:
+      - daemon-config:/home/swairm/.config/swairm
+      - agent-socket:/home/swairm/.local/state/swairm/agent
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  daemon:
+    build: *daemon-build
+    image: swairm-daemon:local
+    # Long enough to send the work in progress (docs/operators/daemon-policy.md).
+    stop_grace_period: 150s
+    # Never restarted by itself: a stop is a stop.
+    restart: "no"
+    networks: [outside]
+    volumes:
+      - daemon-config:/home/swairm/.config/swairm:ro
+      - daemon-state:/home/swairm/.local/state/swairm
+      - agent-socket:/home/swairm/.local/state/swairm/agent
+      - tasks:/srv/swairm-tasks
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+
+  egress:
+    # The agent's only way out: HTTPS to the domains allowed below, and nothing else.
+    build:
+      context: ..
+      dockerfile: operator/Dockerfile
+      target: egress
+    image: swairm-egress:local
+    environment:
+      # Separated by spaces; a leading dot allows the subdomains too (operator/.env).
+      SWAIRM_ALLOWED_DOMAINS: ${SWAIRM_ALLOWED_DOMAINS:-}
+    networks: [outside, agent]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 3128), 3).close()"
+      interval: 5s
+      timeout: 5s
+      retries: 6
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    restart: unless-stopped
+
+  agent:
+    # Started by the operator, never by SwAIrm: ./agent.sh work (ADR 0005).
+    profiles: [agent]
+    build:
+      context: ..
+      dockerfile: operator/Dockerfile
+      target: agent
+      args:
+        EXTRA_PACKAGES: ${SWAIRM_EXTRA_PACKAGES:-}
+    image: swairm-agent:local
+    depends_on:
+      egress:
+        condition: service_healthy
+    environment:
+      HTTPS_PROXY: http://egress:3128
+      HTTP_PROXY: http://egress:3128
+      NO_PROXY: localhost,127.0.0.1
+    stdin_open: true
+    tty: true
+    init: true
+    networks: [agent]
+    volumes:
+      # Its own sign-in, settings and caches. Nothing of the operator's.
+      - agent-home:/home/swairm
+      - agent-socket:/home/swairm/.local/state/swairm/agent
+      - tasks:/srv/swairm-tasks
+    read_only: true
+    tmpfs: ["/tmp:exec,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 2048
+
+networks:
+  outside:
+  # No route out: only egress is on both networks. Isolated: this machine has no address on
+  # it either, so its own services stay out of the agent's reach (Docker 28 or later).
+  agent:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  daemon-config:
+  daemon-state:
+  agent-socket:
+  agent-home:
+  tasks:

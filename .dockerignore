@@ -5,9 +5,9 @@
 .mypy_cache
 .ruff_cache
 .pytest_cache
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 .claude
 CLAUDE.local.md
 .vscode

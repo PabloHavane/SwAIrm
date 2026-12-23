@@ -124,11 +124,24 @@ def socket_path(state: Path) -> Path:
     return state / "agent" / "agent.sock"
 
 
-def peer_uid(sock: socket.socket) -> int:
-    """The user id of the process at the other end, as the kernel saw it connect."""
+@dataclass(frozen=True)
+class Peer:
+    """The process at the other end, as the kernel saw it connect."""
+
+    uid: int
+    # 0 when it runs in another container: this one does not see its process number.
+    pid: int
+
+
+def peer_of(sock: socket.socket) -> Peer:
     creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
-    _pid, uid, _gid = struct.unpack("3i", creds)
-    return int(uid)
+    pid, uid, _gid = struct.unpack("3i", creds)
+    return Peer(uid=int(uid), pid=int(pid))
+
+
+def contained() -> bool:
+    """Whether this daemon runs in SwAIrm's own container, apart from the agent's."""
+    return os.environ.get("SWAIRM_CONTAINED") == "1"
 
 
 @dataclass(eq=False)
@@ -145,7 +158,7 @@ class AgentSocket:
         self,
         control: LocalControl,
         tasks: Tasks,
-        peer: Callable[[socket.socket], int] = peer_uid,
+        peer: Callable[[socket.socket], Peer] = peer_of,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.control = control
@@ -207,12 +220,18 @@ class AgentSocket:
         async with stream:
             raw = stream.extra(SocketAttribute.raw_socket)  # noqa: S610 (anyio, not Django)
             try:
-                uid = self._peer(raw)
+                peer = self._peer(raw)
             except OSError:
-                uid = -1
-            if uid != os.getuid():
-                _log.warning("Refused a connection to the agent socket from user %s.", uid)
+                peer = Peer(uid=-1, pid=-1)
+            if peer.uid != os.getuid():
+                _log.warning("Refused a connection to the agent socket from user %s.", peer.uid)
                 return
+            if contained():
+                # The agent belongs in its own container, without the token and the policy.
+                if peer.pid != 0:
+                    _log.warning("Refused an agent that runs in the daemon's container.")
+                    return
+                _log.info("An agent connected from its own container.")
             if len(self._sessions) >= MAX_SESSIONS and not self._make_room():
                 await _send(stream, {"id": None, "ok": False, "error": "Too many sessions."})
                 return

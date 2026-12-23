@@ -370,6 +370,7 @@ def test_work_that_can_never_be_sent_does_not_stay_accepted_for_ever(
 def test_a_merge_whose_answer_was_lost_is_found_after_the_deadline(scene: Scene) -> None:
     task_id, commit = scene.work({"b.txt": "b\n"})
     scene.tick()
+    scene.tick()
     scene.accept(task_id)
     scene.forge.merged.append((1, commit, "merge"))
     scene.forge.down = True
@@ -379,6 +380,37 @@ def test_a_merge_whose_answer_was_lost_is_found_after_the_deadline(scene: Scene)
     scene.forge.down = False
     scene.tick(timedelta(hours=1))
     assert _status(scene.engine, task_id).status == "done"
+
+
+def test_a_forge_that_never_answers_does_not_hold_a_task_forever(scene: Scene) -> None:
+    task_id, _ = scene.work({"b.txt": "b\n"})
+    scene.tick()
+    scene.tick()
+    scene.accept(task_id)
+    scene.forge.down = True
+    scene.tick(timedelta(hours=25))
+    assert _status(scene.engine, task_id).status == "merging"
+    scene.tick(timedelta(hours=24))
+    assert _status(scene.engine, task_id).status == "ready"
+
+
+def test_a_project_gets_a_bounded_share_of_each_round(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connector_module, "MAX_JOBS_PER_PROJECT", 1)
+    scene.work({"b.txt": "b\n"})
+    other = _task(scene.engine, scene.team, status="in_review", assignee_id=scene.team.worker_id)
+    with Session(scene.engine) as db, db.begin():
+        db.add(
+            Delivery(
+                task_id=other,
+                project_id=scene.team.project_id,
+                commit_sha="a" * 40,
+                final=True,
+                next_try_at=scene.now - timedelta(hours=1),
+            )
+        )
+    assert [job.task_id for job in scene.connector._jobs()] == [other]
 
 
 def test_one_projects_heavy_work_leaves_time_to_the_others(

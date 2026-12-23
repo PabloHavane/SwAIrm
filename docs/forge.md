@@ -83,6 +83,7 @@ The states are those of `delivery.status` ([Data model](data-model.md#values)). 
    - holds a commit under another identity than the agent's;
    - contains what looks like a credential, in a file, a commit message or an earlier commit;
    - asks the forge to skip its checks, in a commit message;
+   - has a commit that declares another encoding than UTF-8, or a path that is too long or too deep;
    - is too large, or takes more than 2 minutes, to check in full.
 
    Refused final work goes back to `ready` with the reason as feedback, and counts as a failure of the task.

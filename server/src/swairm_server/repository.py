@@ -48,6 +48,10 @@ MAX_UNPACKED_BYTES: Final = 256 * 1024 * 1024
 # What cannot be read in full is refused: neither its rules nor its secrets are known.
 MAX_DIFF_BYTES: Final = 20 * 1024 * 1024
 MAX_FILES: Final = 3000
+MAX_PATH_CHARS: Final = 1024
+MAX_PATH_DEPTH: Final = 64
+# All the commits of one piece of work, without their files.
+MAX_COMMITS_BYTES: Final = 1024 * 1024
 MAX_CI_BYTES: Final = 2 * 1024 * 1024
 GIT_SECONDS: Final = 300
 # For all the commands that check one piece of work: one thread serves every project.
@@ -80,9 +84,10 @@ _OVERRIDES: Final = {
     "push.recurseSubmodules": "no",
     "submodule.recurse": "false",
 }
-# Marks that make a forge skip the checks of a commit.
+# Marks that make a forge skip the checks of a commit. Read on an agent's text: each part
+# stays on one line, so that the time taken grows with the text's length only.
 _SKIPS_CHECKS: Final = re.compile(
-    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^\s*skip-checks\s*:",
+    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^[^\S\n]*skip-checks[^\S\n]*:",
     re.IGNORECASE | re.MULTILINE,
 )
 _deadline: ContextVar[float | None] = ContextVar("deadline", default=None)
@@ -433,6 +438,32 @@ class Repository:
         return False
 
 
+def _in_time() -> None:
+    """Between the steps that Git does not run: its commands watch the time themselves."""
+    deadline = _deadline.get()
+    if deadline is not None and time.monotonic() > deadline:
+        raise TooSlow("the check took too long")
+
+
+def _raw_commits(git_dir: Path, commits: bytes) -> list[bytes]:
+    """The commits as the forge would receive them, headers included."""
+    output = _git(
+        "cat-file",
+        "--batch",
+        "--buffer",
+        git_dir=git_dir,
+        stdin=commits,
+        max_output=MAX_COMMITS_BYTES,
+    )
+    raw, start = [], 0
+    while start < len(output):
+        end = output.index(b"\n", start)
+        size = int(output[start:end].split()[2])
+        raw.append(output[end + 1 : end + 1 + size])
+        start = end + size + 2
+    return raw
+
+
 def _check_history(git_dir: Path, author: Identity) -> None:
     new = (TASK_REF, f"^{TARGET_REF}")
     objects = _git("rev-list", "--objects", *new, git_dir=git_dir)
@@ -466,12 +497,21 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
     )
     if len(net) > MAX_FILES or len(history) > MAX_FILES:
         raise TooLarge("too many files")
+    if any(
+        len(change.path) > MAX_PATH_CHARS or change.path.count("/") > MAX_PATH_DEPTH
+        for change in history
+    ):
+        raise WorkRefused("A path is too long or too deep.")
+    raw = _raw_commits(git_dir, commits)
+    if any(b"\nencoding " in commit.partition(b"\n\n")[0] for commit in raw):
+        raise WorkRefused("Commit messages must be in UTF-8: a commit declares another encoding.")
     # Everything the forge would receive: each commit's added lines, even in files Git takes
-    # for binary, the commits' messages and the paths.
+    # for binary, the commits themselves and the paths.
     added = _git("log", "-p", "-U0", "--text", "--format=", *_DIFF, *new, git_dir=git_dir).decode(
         "latin-1"
     )
-    messages = _git("log", "--format=%B", *new, git_dir=git_dir).decode("latin-1")
+    messages = b"\n".join(raw).decode("latin-1")
+    _in_time()
     if _SKIPS_CHECKS.search(messages):
         raise WorkRefused(
             "A commit message asks the forge to skip its checks. Start again without it."
@@ -491,6 +531,7 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
     changed = "\n".join(
         line for line in patch.decode("latin-1").split("\n") if line.startswith(("+", "-"))
     )
+    _in_time()
     result = analyse(
         net,
         changed,
@@ -500,6 +541,7 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
         max_lines=rules.max_lines,
         max_deleted_files=rules.max_deleted_files,
     )
+    _in_time()
     return Checked(result, patch)
 
 

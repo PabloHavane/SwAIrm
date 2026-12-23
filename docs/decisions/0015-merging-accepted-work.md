@@ -13,6 +13,7 @@
 - **The background thread does the network and Git work**, outside any transaction. Each result is written only if the work is still the one it is about.
 - **The server decides on what it read itself**: the diff between the project's own copy and the received commit. Nothing said by the daemon, the agent or the forge's page about the content is used.
 - **Work matching S7 is not sent before a human approves it**, as S1 is never sent: a branch on the forge is already public for an open repository, and may start its CI.
+- **Work too large or too slow to check in full is refused**, where ADR 0006 foresees S7 for a timeout: nobody could tell a human which rules it matches, nor whether it holds a credential.
 - **Checks are required by default.** A repository without CI needs an explicit option of the administrator.
 - **Only the instance's administrator connects a repository**, with the database owner's account. The App may reach several repositories: a project's owner must not choose among them.
 - **A new branch for each attempt that starts over**, instead of a force push, which the forge identity then never needs.

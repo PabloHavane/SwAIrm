@@ -552,7 +552,7 @@ class Delivery(Base):
     status: Mapped[str] = mapped_column(Text, server_default="received")
     matched_rules: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
-    # What the work changes, as Git shows it; written by an agent. Empty when too large.
+    # What the work changes, as Git shows it; written by an agent.
     patch: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     branch_round: Mapped[int] = mapped_column(Integer, server_default="1")
     pushed_sha: Mapped[str | None] = mapped_column(Text)

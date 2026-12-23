@@ -256,7 +256,7 @@ def build_router() -> APIRouter:
             or delivery.commit_sha != commit
             or delivery.patch is None
         ):
-            raise HTTPException(status_code=404, detail="No such work, or too large to show.")
+            raise HTTPException(status_code=404, detail="No such work.")
         return Response(
             delivery.patch,
             media_type="text/plain; charset=utf-8",

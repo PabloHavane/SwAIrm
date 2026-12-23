@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from swairm_server import repository
+from swairm_server.analysis import secrets_in
 from swairm_server.repository import (
     TARGET_REF,
     GitError,
@@ -269,6 +271,37 @@ def test_an_unreadable_ci_configuration_leaves_the_decision_to_a_human(
 def test_a_commit_cannot_ask_to_skip_the_checks(forge: Forge, repo: Repository, mark: str) -> None:
     commit = forge.commit({"b.txt": "b\n"}, message=f"Add b {mark}")
     with pytest.raises(WorkRefused, match="skip its checks"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
+
+
+def test_a_message_made_of_line_breaks_takes_no_time(forge: Forge, repo: Repository) -> None:
+    message = "a" + "\n" * 900_000 + "b"
+    started = time.monotonic()
+    assert not repository._SKIPS_CHECKS.search(message)
+    assert not secrets_in(message)
+    assert time.monotonic() - started < 5
+    tree = git(forge.clone, "rev-parse", "HEAD^{tree}")
+    path = forge.root / "message"
+    path.write_text(message + "\n" * 200_000 + "c")
+    commit = git(forge.clone, "commit-tree", tree, "-p", "HEAD", "-F", str(path))
+    git(forge.clone, "reset", "--quiet", "--hard", commit)
+    with pytest.raises(WorkRefused, match="too large to check"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
+
+
+def test_a_message_cannot_hide_behind_an_encoding(forge: Forge, repo: Repository) -> None:
+    git(forge.clone, "config", "i18n.commitEncoding", "UTF-7")
+    commit = forge.commit({"b.txt": "b\n"})
+    with pytest.raises(WorkRefused, match="UTF-8"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
+
+
+@pytest.mark.parametrize("path", ["d/" * 70 + "f", "/".join(["d" * 200] * 6)])
+def test_a_path_that_costs_too_much_to_check_is_refused(
+    forge: Forge, repo: Repository, path: str
+) -> None:
+    commit = forge.commit({path: "b\n"})
+    with pytest.raises(WorkRefused, match="path is too"):
         repo.check(forge.bundle(), commit, AGENT, RULES)
 
 

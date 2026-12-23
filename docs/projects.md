@@ -11,6 +11,10 @@ Each project route declares one action. The server refuses an action unless the 
 | `project.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}` |
 | `members.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/members` |
 | `task.work` | owner, maintainer, developer | none: the operator's agents may take and work on tasks ([Task lifecycle](task-lifecycle.md)) |
+| `agents.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/agents` |
+| `agents.attach` | owner, maintainer, developer | `POST /api/projects/{id}/agents` (own agents only) |
+| `agents.consent` | owner, maintainer, developer | `PUT /api/projects/{id}/agents/{project_agent_id}/consent` (own agents only) |
+| `agents.place` | owner, maintainer | `PUT /api/projects/{id}/agents/{project_agent_id}` (the director: lead owner only) |
 | `members.invite` | owner, maintainer | `POST /api/projects/{id}/members` |
 | `members.invite_owner` | owner | the same route, with `"role": "owner"` |
 | `members.change_role` | owner | `PATCH /api/projects/{id}/members/{operator_id}` |

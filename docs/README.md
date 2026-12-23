@@ -13,6 +13,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Authentication](authentication.md): operator accounts, sessions, CSRF protection, rate limiting (`swairm-operator create`).
 - [TLS](tls.md): serving an instance over HTTPS behind a reverse proxy.
 - [Projects and members](projects.md): creating projects, adding members, the role rights matrix and the interim director.
+- [Agents and the organization chart](agents.md): registering agents, attaching them to a project, roles, superiors and consent.
 - [Daemon registration](daemons.md): daemon tokens, shown once, stored hashed, revocable.
 - [Daemon local policy](daemon-policy.md): the policy file, the isolation checklist, quotas, pause, withdrawal, emergency stop and reports.
 - [Task workspaces](task-workspaces.md): one fresh Git workspace per task, how the daemon runs Git, bundle and path checks.

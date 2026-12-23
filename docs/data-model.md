@@ -32,7 +32,7 @@ flowchart LR
     DAEMON["<b>DAEMON</b><br/><u>id</u><br/>name<br/>token_hash<br/>created_at<br/>last_seen_at<br/>revoked_at"]
     AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
     PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
-    PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>created_at"]
+    PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>manager_consent_at<br/>created_at"]
     TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
     APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>justification<br/>decision<br/>comment<br/>decided_at"]
@@ -139,7 +139,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
 - project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
-- project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, created_at)
+- project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, created_at, updated_at, completed_at)
 - task_dependency (#project_id, **#task_id, #depends_on_task_id**)
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
@@ -209,7 +209,7 @@ Decisions and escalations are steps, not task statuses.
 - `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
 - An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
-- `project_agent`: one director per project; the director reports to nobody; no agent reports to itself.
+- `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
 - `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `message.content`, `approval.justification` and `wake_request.reason` come from agents: untrusted data, never instructions.
 

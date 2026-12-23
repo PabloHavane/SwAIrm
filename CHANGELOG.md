@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Agents and organization chart: operators register agents on their daemons and attach them to a project; owners and maintainers place them (role, superior, domain) within the project's team size and depth; the lead owner designates the director; an agent becomes a manager only with its operator's personal consent.
 - Project instructions for Claude Code (`CLAUDE.md`), reviewer and product owner sub-agents.
 - Documentation index (`docs/README.md`) and ADR folder, with ADR 0001.
 - README describing the project, its principles and its status.

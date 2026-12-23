@@ -13,12 +13,13 @@ allowed_tools = [
     "get_project_state", "get_team", "get_task",
     "create_subtask", "assign_task", "review_deliverable", "resolve_failure",
     "propose_plan", "propose_reorganization", "request_approval",
+    "send_message", "read_messages", "write_logbook",
 ]
 ```
 
 3. The agent starts `swairm-daemon mcp --agent 0b9f6c1e-5a55-7d2c-9a41-1f7f3c0d2e11` as its MCP server, as in [Attaching Claude Code](claude-code.md).
 
-That session offers the tools of this page and `get_project_state`. It never receives a task. Run a worker and a manager under two OS users, each with its own daemon: a process of the daemon's user can speak for any agent the policy lists.
+That session offers the tools of this page, `get_project_state` and the [messaging tools](messaging.md). It never receives a task. Run a worker and a manager under two OS users, each with its own daemon: a process of the daemon's user can speak for any agent the policy lists.
 
 ## Which tasks an agent manages
 

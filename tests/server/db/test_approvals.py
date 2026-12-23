@@ -80,6 +80,12 @@ def _decide(world: World, who: str, approval: str, decision: str, **body: Any) -
     return world.api.call(world.users[who], "POST", url, {"decision": decision, **body})
 
 
+def _shown(world: World, approval: str) -> Any:
+    """The changes of a reorganization, as a human reads them before deciding."""
+    url = f"/api/projects/{world.project}/approvals/{approval}"
+    return world.api.call(world.users["ada"], "GET", url).json()["placements"]
+
+
 def _row(engine: Engine, approval: str) -> Approval:
     with Session(engine) as db:
         row = db.get_one(Approval, uuid.UUID(approval))
@@ -290,21 +296,66 @@ def test_a_promotion_needs_a_human_and_the_operators_own_consent(
             rows = [db.get_one(ProjectAgent, uuid.UUID(member)) for member in (lead, other)]
             return [(row.agent_role, str(row.reports_to_id)) for row in rows]
 
-    url = f"/api/projects/{world.project}/approvals/{approval}"
-    shown = world.api.call(world.users["mia"], "GET", url).json()["placements"]
-    assert [(p["agent_name"], p["operator_name"], p["new_superior"]) for p in shown] == [
-        ("lead", "dan", "director"),
-        ("other", "mia", "lead"),
+    shown = _shown(world, approval)
+    assert [(p["agent_name"], p["operator_name"]) for p in shown] == [
+        ("lead", "dan"),
+        ("other", "mia"),
     ]
+    assert shown[1]["current"] == {
+        "agent_role": "worker",
+        "superior_id": director,
+        "superior_name": "director",
+        "superior_operator": "ada",
+        "domain": None,
+    }
+    assert shown[1]["new"] == {
+        "agent_role": "worker",
+        "superior_id": lead,
+        "superior_name": "lead",
+        "superior_operator": "dan",
+        "domain": None,
+    }
     before = places()
     # The approver, even the lead owner, never consents for Dan.
-    assert _decide(world, "ada", approval, "approve").status_code == 409
+    assert _decide(world, "ada", approval, "approve", placements=shown).status_code == 409
     assert world.consent("ada", lead) == 403
     assert (places(), _row(engine, approval).decision) == (before, "pending")
     assert world.consent("dan", lead) == 200
-    assert _decide(world, "dan", approval, "approve").status_code == 403
-    assert _decide(world, "mia", approval, "approve").status_code == 200
+    assert _decide(world, "dan", approval, "approve", placements=shown).status_code == 403
+    assert _decide(world, "mia", approval, "approve", placements=shown).status_code == 200
     assert places() == [("manager", director), ("worker", lead)]
+    # The chart moves on: what it shows now is not what was approved.
+    assert _shown(world, approval) is None
+
+
+def test_a_reorganization_is_approved_as_it_was_shown(world: World, engine: Engine) -> None:
+    director = world.director()
+    lead, member = world.manager("mia", "lead", director), world.attach("mia", "member")
+    assert world.place("ada", member, "worker", lead) == 200
+    change = {"project_agent_id": member, "agent_role": "worker", "reports_to": lead}
+    change["domain"] = "api"
+    approval = _ask(
+        world, "ada", director, "propose_reorganization", justification="j", changes=[change]
+    )
+    shown = _shown(world, approval)
+    assert (shown[0]["current"]["domain"], shown[0]["new"]["domain"]) == (None, "api")
+    assert world.place("ada", member, "worker", director) == 200
+    for stale in ({}, {"placements": shown}):
+        refused = _decide(world, "ada", approval, "approve", **stale)
+        assert (refused.status_code, "read it again" in refused.json()["detail"]) == (409, True)
+    assert _row(engine, approval).decision == "pending"
+    again = _shown(world, approval)
+    assert again[0]["current"]["superior_name"] == "director"
+    assert _decide(world, "ada", approval, "approve", placements=again).status_code == 200
+
+
+def test_the_limit_on_waiting_reorganizations_is_per_agent(world: World) -> None:
+    director = world.director()
+    lead, member = world.manager("mia", "lead", director), world.attach("mia", "member")
+    assert world.place("ada", member, "worker", lead) == 200
+    change = {"project_agent_id": member, "agent_role": "worker", "reports_to": lead}
+    for who, agent in (("ada", director), ("mia", lead)):
+        _ask(world, who, agent, "propose_reorganization", justification="j", changes=[change])
 
 
 def test_a_refused_change_undoes_the_whole_reorganization(world: World, engine: Engine) -> None:
@@ -322,7 +373,8 @@ def test_a_refused_change_undoes_the_whole_reorganization(world: World, engine: 
             {"project_agent_id": second, "agent_role": "manager", "reports_to": director},
         ],
     )
-    assert _decide(world, "ada", approval, "approve").status_code == 409
+    refused = _decide(world, "ada", approval, "approve", placements=_shown(world, approval))
+    assert refused.status_code == 409
     with Session(engine) as db:
         assert db.get_one(ProjectAgent, uuid.UUID(first)).agent_role == "worker"
         placed = select(func.count()).where(
@@ -347,7 +399,9 @@ def test_a_reorganization_that_left_its_requesters_reach_is_not_executed(
     assert world.place("ada", member, "worker", theirs) == 200
     if lost == "requester_demoted":
         assert world.place("ada", mine, "worker", director) == 200
-    assert _decide(world, "ada", approval, "approve").status_code == 409
+    refused = _decide(world, "ada", approval, "approve", placements=_shown(world, approval))
+    assert refused.status_code == 409
+    assert "read it again" not in refused.json()["detail"]
     with Session(engine) as db:
         row = db.get_one(ProjectAgent, uuid.UUID(member))
         assert (str(row.reports_to_id), row.domain) == (theirs, None)

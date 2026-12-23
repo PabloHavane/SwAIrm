@@ -35,7 +35,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from swairm_server import management
+from swairm_server import management, messaging
 from swairm_server.agents import SUPERIORS
 from swairm_server.audit import record_event
 from swairm_server.auth import Limiters, client_key
@@ -58,16 +58,21 @@ from swairm_shared.protocol import MAX_MCP_REQUEST_BYTES, MCP_AGENT_HEADER, MCP_
 from swairm_shared.tools import (
     MANAGEMENT_ARGUMENTS,
     MANAGEMENT_DESCRIPTIONS,
+    MESSAGING_ARGUMENTS,
+    MESSAGING_DESCRIPTIONS,
     Arguments,
     AssignTask,
     CreateSubtask,
     GetTask,
     ProposePlan,
     ProposeReorganization,
+    ReadMessages,
     ReportFailure,
     RequestApproval,
     ResolveFailure,
     ReviewDeliverable,
+    SendMessage,
+    WriteLogbook,
     input_schema,
 )
 
@@ -106,6 +111,11 @@ TOOL_RULES: Final[dict[str, ToolRule]] = {
     "get_project_state": ToolRule(ALL_AGENT_ROLES, "project.read", for_agent=True),
     # A failure can be reported whatever the project's status: it frees the task.
     "report_failure": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT),
+    "send_message": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT, for_agent=True, writes=True),
+    "read_messages": ToolRule(ALL_AGENT_ROLES, "project.read", for_agent=True),
+    "write_logbook": ToolRule(
+        frozenset({"director"}), WORK_RIGHT, for_task=False, for_agent=True, writes=True
+    ),
     "get_team": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     "get_task": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     **{
@@ -154,10 +164,10 @@ TOOLS: Final = [
     *(
         types.Tool(
             name=name,
-            description=MANAGEMENT_DESCRIPTIONS[name],
+            description=(MESSAGING_DESCRIPTIONS | MANAGEMENT_DESCRIPTIONS)[name],
             input_schema=input_schema(model),
         )
-        for name, model in MANAGEMENT_ARGUMENTS.items()
+        for name, model in (MESSAGING_ARGUMENTS | MANAGEMENT_ARGUMENTS).items()
     ),
 ]
 
@@ -403,14 +413,17 @@ def report_failure(db: Session, caller: Caller, arguments: Arguments) -> dict[st
 
 def _management(
     run: Callable[[Session, ProjectAgent, Actor, Any], dict[str, Any]],
+    roles: frozenset[str] = SUPERIORS,
 ) -> Callable[[Session, Caller, Arguments], dict[str, Any] | ToolError]:
     """Run a management function for the calling agent, whose place is read again: it may
     have changed since the caller was resolved."""
 
     def handler(db: Session, caller: Caller, arguments: Arguments) -> dict[str, Any] | ToolError:
         me = db.get_one(ProjectAgent, caller.project_agent_id, populate_existing=True)
-        if me.agent_role not in SUPERIORS:
+        if me.agent_role not in roles:
             return ToolError(REFUSED)
+        if caller.task_id is not None and _own_task(db, caller) is None:
+            return ToolError(NOT_YOURS)
         actor = Actor("agent", caller.agent_id, caller.agent_name)
         try:
             with db.begin_nested():
@@ -426,6 +439,9 @@ HANDLERS: Final[dict[str, tuple[type[Arguments], Handler]]] = {
     "get_my_task": (Arguments, get_my_task),
     "get_project_state": (Arguments, get_project_state),
     "report_failure": (ReportFailure, report_failure),
+    "send_message": (SendMessage, _management(messaging.send_message, ALL_AGENT_ROLES)),
+    "read_messages": (ReadMessages, _management(messaging.read_messages, ALL_AGENT_ROLES)),
+    "write_logbook": (WriteLogbook, _management(messaging.write_logbook)),
     "get_team": (Arguments, _management(lambda db, me, actor, a: management.get_team(db, me))),
     "get_task": (GetTask, _management(lambda db, me, actor, a: management.get_task(db, me, a))),
     "create_subtask": (CreateSubtask, _management(management.create_subtask)),
@@ -481,15 +497,14 @@ def run_tool(
     audit("agent_tool.called" if allowed_call else "agent_tool.denied")
     if parsed is None:
         return ToolError(REFUSED)
-    if TOOL_RULES[tool].writes:
-        # ``audit`` holds the chain's lock: a change of status or of rights waits, or is
-        # seen here, even one committed while this call was waiting.
-        status, now = _refreshed(db, caller)
-        if now is None or not permitted(now, tool):
-            audit("agent_tool.denied")
-            return ToolError(REFUSED)
-        if status != "active":
-            return ToolError(INACTIVE)
+    # ``audit`` holds the chain's lock: a change of status or of rights waits, or is seen
+    # here, even one committed while this call was waiting.
+    status, now = _refreshed(db, caller)
+    if now is None or not permitted(now, tool):
+        audit("agent_tool.denied")
+        return ToolError(REFUSED)
+    if TOOL_RULES[tool].writes and status != "active":
+        return ToolError(INACTIVE)
     if tool in BEFORE and (error := BEFORE[tool](db, caller, parsed)) is not None:
         return error
     try:

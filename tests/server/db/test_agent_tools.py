@@ -113,6 +113,8 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "get_my_task",
         "get_project_state",
         "report_failure",
+        "send_message",
+        "read_messages",
         "get_team",
         "get_task",
         "create_subtask",
@@ -122,6 +124,7 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "propose_plan",
         "propose_reorganization",
         "request_approval",
+        "write_logbook",
     ]
 
 

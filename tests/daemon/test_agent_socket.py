@@ -9,15 +9,16 @@ import tempfile
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import anyio
 import pytest
+from anyio.abc import SocketStream
 from mcp import types
 
 from swairm_daemon import agent_socket
 from swairm_daemon.agent_socket import AgentSocket, Request, peer_uid, socket_path
-from swairm_daemon.mcp_bridge import Bridge, build_server, relay
+from swairm_daemon.mcp_bridge import MAX_ANSWER_BYTES, Bridge, build_server, relay
 from tests.daemon.test_tasks import World, accepted, anyio_backend, base_bundle, world
 from tests.daemon.test_workspace import commit
 
@@ -416,6 +417,37 @@ def test_the_peer_is_identified_by_the_kernel() -> None:
         assert peer_uid(left) == os.getuid()
 
 
+def _full_page() -> dict[str, object]:
+    """The largest answer a server gives: 20 messages of 2,000 characters of 4 bytes."""
+    message = {
+        "message_id": str(uuid.uuid4()),
+        "sender_name": "n" * 64,
+        "sender_id": str(uuid.uuid4()),
+        "sender_operator": "o" * 200,
+        "sender_leads_this_team": False,
+        "sent_at": "2026-12-23T12:00:00.000000+00:00",
+        "written_by_another_agent": {"content": "\U0001f41d" * 2000},
+    }
+    return {"messages": [message] * 20, "notice": "n" * 400}
+
+
+class _Stream:
+    def __init__(self) -> None:
+        self.sent = b""
+
+    async def send(self, data: bytes) -> None:
+        self.sent += data
+
+
+async def test_a_full_page_of_messages_fits_the_bridges_limit() -> None:
+    stream = _Stream()
+    answer = {"id": 1, "ok": True, "result": _full_page()}
+    await agent_socket._send(cast(SocketStream, stream), answer)
+    assert len(stream.sent) < MAX_ANSWER_BYTES
+    assert stream.sent.count(b"\n") == 1
+    assert json.loads(stream.sent) == answer
+
+
 async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> None:
     server = build_server(Bridge(socket_path(state)))
     assert server.create_initialization_options().server_name == "swairm"
@@ -427,6 +459,8 @@ async def test_the_bridge_lists_the_tools_and_refuses_others(state: Path) -> Non
         "get_my_task",
         "get_project_state",
         "report_failure",
+        "send_message",
+        "read_messages",
     }
 
 
@@ -529,3 +563,17 @@ async def test_the_bridge_names_its_agent(world: World, state: Path, served: Age
     answer = await Bridge(socket_path(state), MANAGER).call("get_team", {})
     assert answer.is_error is False
     assert world.transfer.tool_calls == [(MANAGER, "get_team")]
+
+
+async def test_messages_are_relayed_with_plain_json_arguments(world: World) -> None:
+    before = str(uuid.uuid4())
+    _allow_management(world, MANAGER)
+    assert world.control.policy is not None
+    tools = world.control.policy.allowed_tools | {"read_messages"}
+    world.control.policy = world.control.policy.model_copy(update={"allowed_tools": tools})
+    world.transfer.tool_answer = (json.dumps(_full_page()), False)
+    answer = await AgentSocket(world.control, world.tasks).call(
+        object(), _manage("read_messages", channel="team", team="mine", before=before)
+    )
+    assert answer["ok"] is True
+    assert world.transfer.tool_arguments == [{"channel": "team", "team": "mine", "before": before}]

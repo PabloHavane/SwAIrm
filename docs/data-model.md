@@ -142,7 +142,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, created_at, updated_at, completed_at)
 - task_dependency (#project_id, **#task_id, #depends_on_task_id**)
-- message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
+- message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, #team_id, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, payload, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash, hash)
@@ -150,8 +150,8 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 ### From MCD to MLD
 
 - A (1,1) association becomes a foreign key on the (1,1) side, for example `task.project_id` for "contains".
-- A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `message.recipient_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
-- `task.manager_id`, `task.assignee_id`, `task.reserved_for_id`, `message.sender_id`, `message.recipient_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
+- A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `message.recipient_id`, `message.team_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
+- `task.manager_id`, `task.assignee_id`, `task.reserved_for_id`, `message.sender_id`, `message.recipient_id`, `message.team_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
 - These references, and `task.parent_task_id`, `task_dependency.task_id`, `task_dependency.depends_on_task_id`, `approval.task_id` and `project_agent.reports_to_id`, are composite foreign keys that include `project_id`: the database refuses a reference to another project's agent or task. Likewise `agent` references `daemon` by `(daemon_id, operator_id)`, so an agent always runs on its own operator's daemon.
 - `project (id, lead_owner_id)` references `membership`: the lead owner is a member. The check is deferred to the end of the transaction, so a project and its creator's membership are inserted together.
 - A (n,n) association becomes a table whose primary key combines both keys: `membership` (with its `role`) and `task_dependency`.
@@ -199,7 +199,7 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 Decisions and escalations are steps, not task statuses.
 
 - `agent.status`: `stopped` is the operator's emergency stop; `paused` is a pause set by the operator.
-- `message.channel`: `logbook` is the director's journal; `team` reaches the project's agents; `direct` reaches one agent, named by `recipient_id`, which only this channel has. Who may write to which channel is enforced by the server (#28).
+- `message.channel`: `logbook` is the director's journal; `team` is one channel per manager or director, named by `team_id`, which only this channel has; `direct` reaches one agent, named by `recipient_id`, which only this channel has. Who may write to which channel is enforced by the server ([Messaging](messaging.md)).
 - `approval.matched_rules`: the sensitive-action rules matched by the server's analysis ([Security model](security.md#default-rules)), `large_diff` for the thresholds above, `flag` for a reviewer's or an operator's flag.
 
 ## Rules on columns

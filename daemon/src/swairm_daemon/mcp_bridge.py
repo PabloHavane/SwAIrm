@@ -21,12 +21,14 @@ from swairm_daemon.agent_socket import WAIT_DEFAULT_SECONDS, WAIT_MAX_SECONDS
 from swairm_shared.tools import (
     MANAGEMENT_ARGUMENTS,
     MANAGEMENT_DESCRIPTIONS,
+    MESSAGING_ARGUMENTS,
+    MESSAGING_DESCRIPTIONS,
     Arguments,
     ReportFailure,
     input_schema,
 )
 
-# The daemon's answers carry at most a task offer (about 50 KB once escaped).
+# The largest answer is a page of 20 messages of 2,000 characters, 4 bytes each at most.
 MAX_ANSWER_BYTES: Final = 256 * 1024
 
 INSTRUCTIONS: Final = (
@@ -100,6 +102,14 @@ TOOLS.extend(
             ),
             input_schema=input_schema(ReportFailure),
         ),
+        *(
+            types.Tool(
+                name=name,
+                description=MESSAGING_DESCRIPTIONS[name],
+                input_schema=input_schema(model),
+            )
+            for name, model in MESSAGING_ARGUMENTS.items()
+        ),
     ]
 )
 
@@ -122,10 +132,10 @@ MANAGEMENT_TOOLS: Final = [
     *(
         types.Tool(
             name=name,
-            description=MANAGEMENT_DESCRIPTIONS[name],
+            description=(MESSAGING_DESCRIPTIONS | MANAGEMENT_DESCRIPTIONS)[name],
             input_schema=input_schema(model),
         )
-        for name, model in MANAGEMENT_ARGUMENTS.items()
+        for name, model in (MESSAGING_ARGUMENTS | MANAGEMENT_ARGUMENTS).items()
     ),
 ]
 

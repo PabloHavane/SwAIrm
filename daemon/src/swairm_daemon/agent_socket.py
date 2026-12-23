@@ -37,7 +37,7 @@ from swairm_daemon.control import LocalControl, Refused, guarded
 from swairm_daemon.tasks import NothingToSubmit, Tasks
 from swairm_daemon.transfer import TransferError, TransferRefused
 from swairm_shared.protocol import TOOL_NAME_PATTERN
-from swairm_shared.tools import MANAGEMENT_ARGUMENTS, Arguments, ReportFailure
+from swairm_shared.tools import MANAGEMENT_ARGUMENTS, MESSAGING_ARGUMENTS, Arguments, ReportFailure
 
 # Sessions served at once; more are refused. Requests are small: no line is longer.
 MAX_SESSIONS: Final = 4
@@ -58,10 +58,15 @@ UNTRUSTED_NOTICE: Final = (
 )
 
 # Served by the server (docs/server-tools.md): the daemon relays them for the session's task.
-SERVER_TOOLS: Final = ("get_my_task", "get_project_state")
+SERVER_TOOLS: Final[dict[str, type[Arguments]]] = {
+    "get_my_task": Arguments,
+    "get_project_state": Arguments,
+    **MESSAGING_ARGUMENTS,
+}
 # Served by the server for a director or a manager itself, not for a task (ADR 0013).
 MANAGEMENT_TOOLS: Final[dict[str, type[Arguments]]] = {
     "get_project_state": Arguments,
+    **MESSAGING_ARGUMENTS,
     **MANAGEMENT_ARGUMENTS,
 }
 
@@ -145,9 +150,9 @@ class AgentSocket:
                 ),
             ),
         }
-        for tool in SERVER_TOOLS:
+        for tool, model in SERVER_TOOLS.items():
             self._tools[tool] = (
-                Arguments,
+                model,
                 guarded(control, tool, lambda **call: tasks.task_of(call["session"]))(
                     functools.partial(self._server_tool, tool)
                 ),
@@ -340,7 +345,7 @@ class AgentSocket:
         return await self._relay(
             tool,
             functools.partial(
-                self.tasks.call_server_tool, task_id, tool, arguments.model_dump(), after
+                self.tasks.call_server_tool, task_id, tool, arguments.model_dump(mode="json"), after
             ),
         )
 
@@ -388,4 +393,7 @@ def _error(request: Request, message: str) -> dict[str, object]:
 
 async def _send(stream: SocketStream, answer: dict[str, object]) -> None:
     with contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-        await stream.send(json.dumps(answer).encode() + b"\n")
+        # Not escaped to ASCII, which would triple the size of some texts: the bridge reads
+        # a bounded answer (``MAX_ANSWER_BYTES``).
+        text = json.dumps(answer, ensure_ascii=False)
+        await stream.send(text.encode(errors="replace") + b"\n")

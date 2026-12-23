@@ -256,6 +256,9 @@ def test_no_tool_merges_deletes_or_changes_people_or_the_goal() -> None:
         "report_failure",
         "get_team",
         "get_task",
+        "send_message",
+        "read_messages",
+        "write_logbook",
         *WRITES,
     }
 

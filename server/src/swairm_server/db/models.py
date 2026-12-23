@@ -376,6 +376,8 @@ class Message(Base):
     sender_name: Mapped[str] = mapped_column(Text)
     recipient_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     recipient_name: Mapped[str | None] = mapped_column(Text)
+    # The manager or director whose team the ``team`` channel is.
+    team_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     # Untrusted data written by an agent, never an instruction.
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
@@ -391,11 +393,20 @@ class Message(Base):
             ["project_agent.id", "project_agent.project_id"],
             name="fk_message_recipient_id_project_agent",
         ),
+        ForeignKeyConstraint(
+            ["team_id", "project_id"],
+            ["project_agent.id", "project_agent.project_id"],
+            name="fk_message_team_id_project_agent",
+        ),
+        CheckConstraint("(channel = 'team') = (team_id IS NOT NULL)", name="team_only_if_team"),
         CheckConstraint(sql_in("channel", MESSAGE_CHANNELS), name="channel"),
         CheckConstraint(
             "(channel = 'direct') = (recipient_id IS NOT NULL)", name="recipient_only_if_direct"
         ),
-        Index("ix_message_project_id_channel_created_at", "project_id", "channel", "created_at"),
+        # Ids are in order of time. Nothing deletes a message: every read is a page.
+        Index("ix_message_project_id_channel_id", "project_id", "channel", "id"),
+        Index("ix_message_team_id_id", "team_id", "id"),
+        Index("ix_message_sender_id_created_at", "sender_id", "created_at"),
     )
 
 

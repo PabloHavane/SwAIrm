@@ -109,7 +109,17 @@ def _audit(engine: Engine, project_id: uuid.UUID) -> list[tuple[str, Any]]:
 def test_the_tools_are_listed(setup: Setup) -> None:
     response = _post(setup, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     names = [tool["name"] for tool in response.json()["result"]["tools"]]
-    assert names == ["get_my_task", "get_project_state", "report_failure"]
+    assert names == [
+        "get_my_task",
+        "get_project_state",
+        "report_failure",
+        "get_team",
+        "get_task",
+        "create_subtask",
+        "assign_task",
+        "review_deliverable",
+        "resolve_failure",
+    ]
 
 
 def test_get_my_task_returns_the_task_as_untrusted_data(setup: Setup, engine: Engine) -> None:
@@ -126,7 +136,11 @@ def test_get_my_task_returns_the_task_as_untrusted_data(setup: Setup, engine: En
     assert data["task"]["task_id"] == str(setup.task_id)
     assert data["task"]["status"] == "in_progress"
     assert data["task"]["depends_on"] == [{"task_id": str(other_id), "status": "done"}]
-    assert data["task"]["written_by_another_agent"] == {"title": "t", "description": "d"}
+    assert data["task"]["written_by_another_agent"] == {
+        "title": "t",
+        "description": "d",
+        "feedback": None,
+    }
     assert "data" in data["notice"]
     assert _audit(engine, setup.project_id) == [("agent_tool.called", {"tool": "get_my_task"})]
 

@@ -52,6 +52,8 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "done": frozenset(),
     "cancelled": frozenset(),
 }
+# From these, only a split task goes to done.
+UNREVIEWED: Final = ("created", "ready", "failed")
 # Statuses in which a task is held by its assignee.
 HELD: Final = ("assigned", "in_progress")
 # An offer the daemon neither accepts nor refuses in this time goes back to ready.
@@ -92,6 +94,9 @@ def transition(db: Session, task: Task, to: str, actor: Actor, reason: str | Non
     """Move ``task`` to ``to``, in the caller's transaction, and audit it."""
     if to not in TRANSITIONS.get(task.status, frozenset()):
         raise InvalidTransition(f"{task.status} -> {to}")
+    if to == "done" and task.status in UNREVIEWED and not has_open_subtasks(db, task):
+        # Only a split task ends without a review of its own: its subtasks had theirs.
+        raise InvalidTransition(f"{task.status} -> {to}, not split")
     details = {"from": task.status, "to": to}
     if reason is not None:
         details["reason"] = reason
@@ -139,7 +144,7 @@ def _finish_parent(db: Session, parent_id: uuid.UUID) -> None:
     if statuses - {"cancelled"} != {"done"}:
         return
     parent = db.get_one(Task, parent_id, with_for_update=True)
-    if parent.status in ("created", "ready", "failed"):
+    if parent.status in UNREVIEWED:
         transition(db, parent, "done", SYSTEM, "subtasks_done")
 
 

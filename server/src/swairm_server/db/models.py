@@ -319,6 +319,8 @@ class Task(Base):
     deliverable_ref: Mapped[str | None] = mapped_column(Text)
     # How far the task climbed because of its failures (ADR 0007): never lowered.
     escalation: Mapped[str] = mapped_column(Text, server_default="none")
+    # The place it was escalated from: the agent there does not settle it from another.
+    escalated_from_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     # The manager's last words on the task: untrusted data, never an instruction.
     feedback: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
@@ -344,6 +346,11 @@ class Task(Base):
             ["reserved_for_id", "project_id"],
             ["project_agent.id", "project_agent.project_id"],
             name="fk_task_reserved_for_id_project_agent",
+        ),
+        ForeignKeyConstraint(
+            ["escalated_from_id", "project_id"],
+            ["project_agent.id", "project_agent.project_id"],
+            name="fk_task_escalated_from_id_project_agent",
         ),
         CheckConstraint(sql_in("status", TASK_STATUSES), name="status"),
         CheckConstraint(sql_in("escalation", TASK_ESCALATIONS), name="escalation"),
@@ -514,9 +521,12 @@ class WakeRequest(Base):
     id: Mapped[uuid.UUID] = _uuid_pk()
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"))
     kind: Mapped[str] = mapped_column(Text)
-    # Empty when the server itself wakes the agent (an event): no quota applies.
+    # Empty when the server itself wakes the agent (an event).
     from_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     from_agent_name: Mapped[str | None] = mapped_column(Text)
+    # For an event an agent's daemon can repeat at will (its presence): that agent. One such
+    # event waits at a time, and a quota applies.
+    about_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     to_agent_id: Mapped[uuid.UUID] = mapped_column(UUID)
     to_agent_name: Mapped[str] = mapped_column(Text)
     # Untrusted data written by an agent, never an instruction.
@@ -537,7 +547,13 @@ class WakeRequest(Base):
             ["project_agent.id", "project_agent.project_id"],
             name="fk_wake_request_to_agent_id_project_agent",
         ),
+        ForeignKeyConstraint(
+            ["about_agent_id", "project_id"],
+            ["project_agent.id", "project_agent.project_id"],
+            name="fk_wake_request_about_agent_id_project_agent",
+        ),
         CheckConstraint("from_agent_id <> to_agent_id", name="not_self"),
+        CheckConstraint("about_agent_id IS NULL OR kind = 'event'", name="about_only_if_event"),
         CheckConstraint(sql_in("kind", WAKE_KINDS), name="kind"),
         CheckConstraint("(kind = 'event') = (from_agent_id IS NULL)", name="event_from_server"),
         Index("ix_wake_request_from_agent_id_requested_at", "from_agent_id", "requested_at"),
@@ -546,6 +562,13 @@ class WakeRequest(Base):
             "to_agent_id",
             "requested_at",
             postgresql_where=text("delivered_at IS NULL"),
+        ),
+        Index(
+            "uq_wake_request_pending_about",
+            "to_agent_id",
+            "about_agent_id",
+            unique=True,
+            postgresql_where=text("delivered_at IS NULL AND about_agent_id IS NOT NULL"),
         ),
     )
 

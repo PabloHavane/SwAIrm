@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed
 from swairm_server.db.models import Agent, Daemon, Membership, Project, ProjectAgent, Task
-from swairm_server.direction import director_of
+from swairm_server.direction import director_of, settle_direction
 from swairm_server.projects import Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor
 from swairm_server.wakes import notify
@@ -390,6 +390,9 @@ def build_router() -> APIRouter:
             member.manager_consent_at = datetime.now(UTC) if body.manager else None
             db.flush()
             _audit(db, access, "agent.manager_consent", member, given=str(body.manager).lower())
+            if project.interim_id == member.id:
+                # It directs, or stops directing, at once.
+                settle_direction(db, project)
         return _member_info(member, agent)
 
     @router.put("/api/projects/{project_id}/agents/{member_id}")

@@ -5,6 +5,8 @@ Revises: 0010
 Create Date: 2026-12-23
 
 - project.direction: the director, its interim while it is away, or nobody.
+- task.escalated_from_id: the place a task was escalated from.
+- wake_request.about_agent_id: the agent an event about presence concerns; one waits.
 - approval.decision may be cancelled: by the server, with a date but no human.
 """
 
@@ -18,6 +20,8 @@ down_revision: str | None = "0010"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+_PLACES = (("task", "escalated_from_id"), ("wake_request", "about_agent_id"))
+
 
 def upgrade() -> None:
     op.add_column(
@@ -30,6 +34,27 @@ def upgrade() -> None:
         op.f("ck_project_acting_interim"),
         "project",
         "direction <> 'interim' OR interim_id IS NOT NULL",
+    )
+    for table, column in _PLACES:
+        op.add_column(table, sa.Column(column, sa.UUID(), nullable=True))
+        op.create_foreign_key(
+            op.f(f"fk_{table}_{column}_project_agent"),
+            table,
+            "project_agent",
+            [column, "project_id"],
+            ["id", "project_id"],
+        )
+    op.create_check_constraint(
+        op.f("ck_wake_request_about_only_if_event"),
+        "wake_request",
+        "about_agent_id IS NULL OR kind = 'event'",
+    )
+    op.create_index(
+        "uq_wake_request_pending_about",
+        "wake_request",
+        ["to_agent_id", "about_agent_id"],
+        unique=True,
+        postgresql_where=sa.text("delivered_at IS NULL AND about_agent_id IS NOT NULL"),
     )
     _decisions(
         "decision IN ('pending', 'approved', 'rejected', 'cancelled')",
@@ -52,6 +77,11 @@ def downgrade() -> None:
         "(decision = 'pending') = (decided_at IS NULL)"
         " AND (decision = 'pending') = (decided_by_operator_id IS NULL)",
     )
+    op.drop_index("uq_wake_request_pending_about", table_name="wake_request")
+    op.drop_constraint(op.f("ck_wake_request_about_only_if_event"), "wake_request", type_="check")
+    for table, column in _PLACES:
+        op.drop_constraint(op.f(f"fk_{table}_{column}_project_agent"), table, type_="foreignkey")
+        op.drop_column(table, column)
     op.drop_constraint(op.f("ck_project_acting_interim"), "project", type_="check")
     op.drop_constraint(op.f("ck_project_direction"), "project", type_="check")
     op.drop_column("project", "direction")

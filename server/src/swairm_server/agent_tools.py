@@ -266,8 +266,8 @@ def resolve_superior(db: Session, token: str, project_agent_id: uuid.UUID) -> Ca
 
 
 def _refreshed(db: Session, caller: Caller) -> tuple[str | None, Caller | None]:
-    """The project's status and the caller as they are now; no caller once its daemon is
-    revoked or its operator left the project."""
+    """The project's status and the caller as they are now; no caller once it is stopped,
+    its daemon is revoked or its operator left the project."""
     row = db.execute(
         select(Project.status, ACTING_ROLE, Membership.role)
         .join(ProjectAgent, ProjectAgent.project_id == Project.id)
@@ -281,6 +281,7 @@ def _refreshed(db: Session, caller: Caller) -> tuple[str | None, Caller | None]:
             ProjectAgent.id == caller.project_agent_id,
             Daemon.id == caller.daemon_id,
             Daemon.revoked_at.is_(None),
+            Agent.status != "stopped",
         )
     ).one_or_none()
     if row is None:

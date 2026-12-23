@@ -5,6 +5,7 @@ events have no quota. Requests are never dropped: they wait, close ones are grou
 one wake, and a wake delivers everything that waits for that agent.
 """
 
+import json
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
@@ -16,10 +17,27 @@ from sqlalchemy.orm import Session
 from swairm_server.db.models import Project, ProjectAgent, WakeRequest
 
 
-def notify(db: Session, to_agent_id: uuid.UUID | None, reason: str) -> None:
-    """The server asks for a wake about an event; ``reason`` holds no text by an agent."""
+def notify(
+    db: Session, to_agent_id: uuid.UUID | None, reason: str, about: uuid.UUID | None = None
+) -> None:
+    """The server asks for a wake about an event; ``reason`` holds no text by an agent.
+
+    ``about`` names the agent whose daemon can cause such events at will: only the last one
+    waits, and they wake within the project's quota."""
     if to_agent_id is None:
         return
+    if about is not None:
+        waiting = db.scalar(
+            select(WakeRequest).where(
+                WakeRequest.to_agent_id == to_agent_id,
+                WakeRequest.about_agent_id == about,
+                WakeRequest.delivered_at.is_(None),
+            )
+        )
+        if waiting is not None:
+            waiting.reason = reason
+            db.flush()
+            return
     to = db.get_one(ProjectAgent, to_agent_id)
     db.add(
         WakeRequest(
@@ -27,6 +45,7 @@ def notify(db: Session, to_agent_id: uuid.UUID | None, reason: str) -> None:
             kind="event",
             to_agent_id=to.id,
             to_agent_name=to.agent_name,
+            about_agent_id=about,
             reason=reason,
         )
     )
@@ -41,14 +60,23 @@ def pending_from(db: Session, agent_id: uuid.UUID) -> int:
 
 
 QUOTA_PERIOD: Final = timedelta(hours=1)
+# The text one wake carries at most, as JSON; the rest waits for the next one.
+MAX_WAKE_BYTES: Final = 100_000
 
 
-def _within_quota(db: Session, agent_id: uuid.UUID, quota: int, now: datetime) -> bool:
-    """Whether this agent caused fewer wakes than its quota in the last hour. Requests
-    delivered together are one wake."""
+def _within_quota(db: Session, request: WakeRequest, quota: int, now: datetime) -> bool:
+    """Whether the agent behind this request caused fewer wakes than its quota in the last
+    hour. Requests delivered together are one wake. Its own requests and the events about
+    its presence count apart."""
+    if request.from_agent_id is not None:
+        same = WakeRequest.from_agent_id == request.from_agent_id
+    elif request.about_agent_id is not None:
+        same = WakeRequest.about_agent_id == request.about_agent_id
+    else:
+        return True
     caused = db.scalar(
         select(func.count(WakeRequest.delivered_at.distinct())).where(
-            WakeRequest.from_agent_id == agent_id,
+            same,
             WakeRequest.delivered_at > now - QUOTA_PERIOD,
         )
     )
@@ -68,15 +96,22 @@ def _due(db: Session, places: Collection[uuid.UUID], now: datetime) -> list[Wake
     if not waiting:
         return []
     project = db.get_one(Project, waiting[0].project_id)
+    behind = {(r.from_agent_id, r.about_agent_id): r for r in waiting}
     allowed = {
-        sender: sender is None or _within_quota(db, sender, project.wake_quota, now)
-        for sender in {request.from_agent_id for request in waiting}
+        who: _within_quota(db, request, project.wake_quota, now) for who, request in behind.items()
     }
     # The window opens with the first request that may wake: later ones join it.
-    first = next((r for r in waiting if allowed[r.from_agent_id]), None)
+    first = next((r for r in waiting if allowed[(r.from_agent_id, r.about_agent_id)]), None)
     if first is None or first.requested_at + project.wake_grouping_window > now:
         return []
-    return waiting
+    size = 0
+    carried: list[WakeRequest] = []
+    for request in waiting:
+        size += len(json.dumps(request.reason)) + 200
+        if carried and size > MAX_WAKE_BYTES:
+            break
+        carried.append(request)
+    return carried
 
 
 def wake_due(db: Session, places: Collection[uuid.UUID], now: datetime) -> bool:

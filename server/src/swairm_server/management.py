@@ -222,6 +222,16 @@ def _check_room(db: Session, parent: Task, wanted: int) -> None:
         ancestor = db.get_one(Task, ancestor.parent_task_id)
 
 
+def _check_independent(me: ProjectAgent, task: Task) -> None:
+    """An interim acting from the director's place does not settle the failure of a task
+    that it worked on, or that was escalated from its own place."""
+    if task.manager_id != me.id and me.id in (task.escalated_from_id, task.assignee_id):
+        raise Refusal(
+            "This failure is yours or was escalated from you: another agent settles it."
+            " Use resolve_failure with escalate to hand it to the humans."
+        )
+
+
 def _failures_behind(db: Session, parent: Task) -> int:
     """The count a new subtask starts from: its parent's, or that of a sibling that failed
     and is not settled. A split does not start a fresh count (ADR 0007)."""
@@ -243,6 +253,7 @@ def _create(db: Session, parent: Task, subtask: Subtask | CreateSubtask, actor: 
         # Nor lowers a flag: sensitivity can only be raised (ADR 0006).
         requires_human_approval=parent.requires_human_approval,
         escalation=parent.escalation,
+        escalated_from_id=parent.escalated_from_id,
     )
     db.add(task)
     db.flush()
@@ -269,6 +280,8 @@ def create_subtask(
         raise Refusal(HUMANS_DECIDE)
     if parent.status not in (*IDLE, "failed"):
         raise Refusal(f"A task {parent.status} cannot be split.")
+    if parent.status == "failed":
+        _check_independent(me, parent)
     _check_room(db, parent, 1)
     depends_on = set(arguments.depends_on)
     if depends_on:
@@ -430,6 +443,8 @@ def resolve_failure(
         raise Refusal(HUMANS_DECIDE)
     if has_open_subtasks(db, task):
         raise Refusal("This task is split already: its subtasks decide.")
+    if arguments.decision != "escalate":
+        _check_independent(me, task)
     created: list[Task] = []
     _comment(db, task, actor, "task.failure_commented", arguments.comment)
     if arguments.decision == "retry":

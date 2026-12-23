@@ -13,6 +13,7 @@ Every failed attempt, every overdue task taken back and every returned deliverab
 | `max_failures_human` in all (9) | The task is `failed` and is held for the humans, whatever the agents decided. |
 
 - `task.escalation` records the step: `none`, `superior`, `human`. It never goes back.
+- `task.escalated_from_id` is the place the task came from. An [acting interim](direction.md#who-directs) never receives its own task that way: it goes to the humans.
 - A task climbs **one** agent level. A manager's own `escalate` decision counts as that step; escalated again, the task goes to the humans.
 - Subtasks start from their parent's `escalation`, and from its `failure_count` or that of a `failed` sibling if it is higher: splitting restarts nothing.
 

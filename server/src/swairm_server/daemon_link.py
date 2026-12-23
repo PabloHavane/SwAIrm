@@ -96,7 +96,7 @@ def _record_report(
         )
         if report.event in ("task_accepted", "task_refused") and report.task_id is not None:
             daemon_answered(db, daemon_id, report.task_id, report.event == "task_accepted", book)
-        daemon_commanded(db, daemon_id, report.event)
+        daemon_commanded(db, daemon_id, report.event, book)
 
 
 def _record_hello(factory: sessionmaker[Session], daemon_id: uuid.UUID, hello: Hello) -> None:

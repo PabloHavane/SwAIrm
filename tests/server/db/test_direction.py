@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from swairm_server import wakes
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings
 from swairm_server.bundles import BundleStore
@@ -29,8 +30,8 @@ from swairm_server.db.models import (
 )
 from swairm_server.direction import OFFLINE_AFTER, daemon_commanded, daemon_connected, heartbeat
 from swairm_server.events import due_wakes
-from swairm_server.task_lifecycle import OfferBook, assign_for_daemon
-from swairm_server.wakes import notify
+from swairm_server.task_lifecycle import SYSTEM, OfferBook, assign_for_daemon, report_failure
+from swairm_server.wakes import notify, take_wake
 from swairm_shared import protocol
 from tests.server.db.test_agents import make_world
 from tests.server.db.test_bundles import LIMITS, _daemon
@@ -203,6 +204,22 @@ def test_a_revoked_daemons_tasks_are_taken_back(engine: Engine, cast: Cast) -> N
     _beat(engine, cast.ada)
     assert _status(engine, held).status == "ready"
     assert _presence(engine, cast.interim) == "stopped"
+
+
+def test_a_daemon_that_connects_stopped_or_is_revoked_later_keeps_no_task(
+    engine: Engine, cast: Cast
+) -> None:
+    held: dict[str, Any] = {"status": "in_progress", "assignee_id": cast.bob.worker_id}
+    first = _task(engine, cast.bob, **held)
+    with Session(engine) as db, db.begin():
+        daemon_connected(db, cast.bob.daemon_id, "stopped")
+    assert _status(engine, first).status == "ready"
+    # Stopped already when its token is revoked.
+    second = _task(engine, cast.bob, **held)
+    with Session(engine) as db, db.begin():
+        db.get_one(Daemon, cast.bob.daemon_id).revoked_at = datetime.now(UTC)
+    _beat(engine, cast.ada)
+    assert _status(engine, second).status == "ready"
 
 
 @pytest.mark.parametrize("event", ["emergency_stop", "withdrawn"])
@@ -406,6 +423,105 @@ def test_submitted_work_wakes_its_manager_and_a_worker_gets_no_events(
     assert f"Task {task_id} waits for your review." in _reasons(engine, cast.ada.manager_id)
     worker = Manager(client, cast.ada, cast.ada.worker_id)
     assert worker.raw("take_events").status_code == 404
+
+
+def test_an_interim_does_not_settle_its_own_failures_from_the_directors_place(
+    client: TestClient, engine: Engine, cast: Cast
+) -> None:
+    team = cast.bob
+    climbing = _task(engine, team, status="in_progress", assignee_id=team.worker_id)
+    escalated = _task(
+        engine,
+        team,
+        status="failed",
+        manager=cast.director,
+        escalation="superior",
+        escalated_from_id=cast.interim,
+        failure_count=6,
+    )
+    own = _task(engine, team, status="failed", manager=cast.director, assignee_id=cast.interim)
+    _beat(engine, cast.bob, silent=cast.ada)
+    assert _project(engine, cast)[0] == "interim"
+    # It would climb to the place the same agent leads: it goes to the humans.
+    with Session(engine) as db, db.begin():
+        task = db.get_one(Task, climbing)
+        task.failure_count = 5
+        report_failure(db, task, SYSTEM)
+    task = _status(engine, climbing)
+    assert (task.status, task.escalation, task.manager_id) == ("failed", "human", cast.interim)
+    interim = Manager(client, team, cast.interim)
+    part = {"title": "t", "description": "d"}
+    for task_id in (str(escalated), str(own)):
+        for tool, arguments in (
+            ("resolve_failure", {"task_id": task_id, "decision": "retry"}),
+            (
+                "resolve_failure",
+                {"task_id": task_id, "decision": "split", "subtasks": [part, part]},
+            ),
+            ("create_subtask", {"parent_task_id": task_id, **part}),
+        ):
+            assert "another agent settles it" in interim.refused(tool, **arguments)
+    interim.ok("resolve_failure", task_id=str(escalated), decision="escalate", comment="c")
+    assert _status(engine, escalated).escalation == "human"
+
+
+def test_a_daemon_that_comes_and_goes_wakes_its_superior_within_the_quota(
+    engine: Engine, cast: Cast
+) -> None:
+    start = datetime.now(UTC)
+    woken = 0
+    for n in range(20):
+        _command(engine, cast.bob, "withdrawn")
+        _command(engine, cast.bob, "resumed")
+        with Session(engine) as db, db.begin():
+            db.execute(
+                update(WakeRequest)
+                .where(WakeRequest.delivered_at.is_(None))
+                .values(requested_at=start + timedelta(minutes=2 * n))
+            )
+            taken = take_wake(db, (cast.director,), start + timedelta(minutes=2 * n + 2))
+        assert len(taken) <= 1
+        woken += bool(taken)
+    assert woken == 6
+    # What waits is one line, about the last state.
+    (last,) = _reasons(engine, cast.director)[-1:]
+    assert last == f"Agent {cast.interim} of your team is now online."
+
+
+def test_a_wake_carries_a_bounded_amount_of_text(
+    engine: Engine, cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakes, "MAX_WAKE_BYTES", 500)
+    with Session(engine) as db, db.begin():
+        take_wake(db, (cast.director,), datetime.now(UTC) + timedelta(hours=1))
+        for n in range(3):
+            notify(db, cast.director, f"Event {n}")
+        later = datetime.now(UTC) + timedelta(hours=1)
+        assert [r.reason for r in take_wake(db, (cast.director,), later)] == ["Event 0", "Event 1"]
+        assert [r.reason for r in take_wake(db, (cast.director,), later)] == ["Event 2"]
+
+
+def test_a_stopped_agent_can_call_no_tool(client: TestClient, engine: Engine, cast: Cast) -> None:
+    interim = Manager(client, cast.bob, cast.interim)
+    interim.ok("get_team")
+    _command(engine, cast.bob, "emergency_stop")
+    interim.refused("get_team")
+    _command(engine, cast.bob, "resumed")
+    interim.ok("get_team")
+
+
+def test_a_task_left_by_a_worker_does_not_go_straight_back_to_it(
+    engine: Engine, cast: Cast
+) -> None:
+    task_id = _task(engine, cast.bob, status="in_progress", assignee_id=cast.bob.worker_id)
+    book = OfferBook()
+    with Session(engine) as db, db.begin():
+        daemon_commanded(db, cast.bob.daemon_id, "withdrawn", book)
+        daemon_commanded(db, cast.bob.daemon_id, "resumed", book)
+        assert assign_for_daemon(db, cast.bob.daemon_id, book) == []
+        assert [
+            offer.task_id for offer in assign_for_daemon(db, cast.bob.daemon_id, OfferBook())
+        ] == [task_id]
 
 
 def test_the_goal_is_changed_by_an_owner_only_and_wakes_the_director(

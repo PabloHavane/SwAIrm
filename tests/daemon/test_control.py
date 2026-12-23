@@ -148,7 +148,10 @@ def test_presence_tells_what_the_operator_decided() -> None:
     assert control.presence() == "online"
     control.pause()
     assert control.presence() == "paused"
+    # While the work is being sent, its tasks are still held.
     control.withdraw()
+    assert control.presence() == "paused"
+    control.withdrawal_done()
     assert control.presence() == "stopped"
     assert LocalControl(None).presence() == "stopped"
 

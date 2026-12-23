@@ -10,7 +10,7 @@ The server follows which agents are there, passes the direction of a project to 
 |---|---|
 | `online` | The daemon is connected |
 | `paused` | The operator paused it: no new task, but tools still run |
-| `stopped` | The operator withdrew the agent or used the emergency stop, the daemon has no usable policy, or its token is revoked |
+| `stopped` | The operator withdrew the agent or used the emergency stop, the daemon connected without a usable policy, or its token is revoked |
 | `offline` | The daemon has not been heard of for 5 minutes (provisional technical limit) |
 
 The server looks at each heartbeat of any daemon of the project. The operator's commands apply at once. Presence tells that the daemon is there, not that the agent itself is running.
@@ -20,10 +20,10 @@ The server looks at each heartbeat of any daemon of the project. The operator's 
 When an agent is withdrawn or stopped, or its daemon revoked, each task it holds goes back to `ready`:
 
 - it is not a failure: neither `attempt_count` nor `failure_count` changes;
-- a reservation for that worker is lifted, so that the team may take the task;
+- a reservation for that worker is lifted, so that the team may take the task, and it is not offered to the same worker again for 5 minutes;
 - the work already sent is kept ([Bundles](daemon-protocol.md#bundles)), and the task's manager is woken.
 
-On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`). Work submitted for review is not touched.
+On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`), as the revocation of its daemon does. The tools refuse a stopped agent. Work submitted for review is not touched.
 
 An `offline` worker keeps its task: its daemon may come back. The [deadline](task-lifecycle.md) takes it back in the end.
 
@@ -39,7 +39,7 @@ An `offline` worker keeps its task: its daemon may come back. The [deadline](tas
 
 The interim acts only if it is present, its operator is still an owner or a maintainer, and that operator has [consented](agents.md) to its leading agents.
 
-**While it acts**, the interim keeps its place in the chart, and also works from the director's: it manages the director's tasks and team, writes the logbook, proposes plans and reorganizations, and receives the director's wakes. It keeps its own team. `team: mine` in [messaging](messaging.md) then names the director's team. It never has more rights than its own operator, and its plan is approved by that operator or an owner. Tasks of an approved plan belong to the director's place, so they stay there when the director returns.
+**While it acts**, the interim keeps its place in the chart, and also works from the director's: it manages the director's tasks and team, writes the logbook, proposes plans and reorganizations, and receives the director's wakes. It keeps its own team. `team: mine` in [messaging](messaging.md) then names the director's team. It cannot settle, from the director's place, the failure of a task it worked on or that was escalated from its own place: it hands it to the humans. A task that would climb from the interim to the director goes to the humans directly. It never has more rights than its own operator, and its plan is approved by that operator or an owner. Tasks of an approved plan belong to the director's place, so they stay there when the director returns.
 
 **When the director returns**, the direction comes back to it at once. A request of the interim that still waits can then only be rejected.
 
@@ -67,6 +67,8 @@ The daemon serves it in a session started with `swairm-daemon mcp --agent <proje
 | Nothing for `fallback_wake_interval` (30 minutes) while work is open | Each director and manager |
 
 - Close events are grouped (`wake_grouping_window`, 2 minutes) into one wake.
+- Events about an agent that comes, goes or leaves its task are limited, since its daemon can repeat them: only the last one waits, and they cause at most `wake_quota` wakes an hour.
+- One wake carries at most about 100 kB of text. The rest waits for the next one.
 - The server signals the wake to the daemon at its heartbeat (`wake`, without content), again and again until the agent takes the events. The daemon then asks for them with the server's `take_events` tool.
 - An event says what happened, not what to do. Text by another agent is under `written_by_another_agent`.
 - The agent remembers nothing between wakes: `project_state` and the logbook tell it where the project is.
@@ -80,7 +82,7 @@ The daemon serves it in a session started with `swairm-daemon mcp --agent <proje
 | Action | Details |
 |---|---|
 | `agent.status_changed` | From, to, reason |
-| `project.direction_changed` | From, to |
+| `project.direction_changed` | From, to; by the lead owner when they replace the acting interim |
 | `project.status_changed` | From, to |
 | `approval.cancelled` | Kind, reason |
 | `project.objective_changed` | `sha256` |

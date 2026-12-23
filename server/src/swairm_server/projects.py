@@ -482,6 +482,13 @@ def build_router() -> APIRouter:
         if project.direction == "interim" and project.interim_id != body.project_agent_id:
             # Nobody directs until the next heartbeat looks for who can.
             project.direction = "none"
+            _audit(
+                db,
+                access,
+                "project.direction_changed",
+                f"project:{project.id}",
+                **{"from": "interim", "to": "none"},
+            )
         project.interim_id = body.project_agent_id
         _audit(
             db,

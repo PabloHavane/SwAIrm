@@ -29,7 +29,7 @@ from swairm_server.db.models import (
     Task,
 )
 from swairm_server.projects import INTERIM_ROLES
-from swairm_server.task_lifecycle import HELD, SYSTEM, transition
+from swairm_server.task_lifecycle import HELD, SYSTEM, OfferBook, transition
 from swairm_server.wakes import notify
 
 # A daemon unheard of for this long is offline. It pings every 20 seconds, and
@@ -103,7 +103,8 @@ def set_presence(db: Session, agents: Sequence[Agent], status: str, reason: str)
             )
         ).all()
         for member_id, superior_id in members:
-            notify(db, superior_id, f"Agent {member_id} of your team is now {status}.")
+            text = f"Agent {member_id} of your team is now {status}."
+            notify(db, superior_id, text, about=member_id)
 
 
 def _agents_of(db: Session, daemon_id: uuid.UUID) -> Sequence[Agent]:
@@ -112,25 +113,42 @@ def _agents_of(db: Session, daemon_id: uuid.UUID) -> Sequence[Agent]:
 
 def daemon_connected(db: Session, daemon_id: uuid.UUID, status: str) -> None:
     """A daemon said hello: its agents are as it says, whatever they were before."""
-    set_presence(db, _agents_of(db, daemon_id), status, "connected")
+    agents = _agents_of(db, daemon_id)
+    if status == "stopped":
+        # It serves no tool, and its report may have been lost: nobody works on its tasks.
+        withdraw(db, agents, "stopped")
+    else:
+        set_presence(db, agents, status, "connected")
+    _settle(db, _projects_of(db, daemon_id))
 
 
-def daemon_commanded(db: Session, daemon_id: uuid.UUID, event: str) -> None:
-    """The operator paused, resumed, withdrew or stopped their agents, locally."""
+def daemon_commanded(
+    db: Session, daemon_id: uuid.UUID, event: str, book: OfferBook | None = None
+) -> None:
+    """The operator paused, resumed, withdrew or stopped their agents, locally. ``book``
+    keeps a task from going straight back to the worker that left it."""
     if event in ("paused", "resumed"):
         set_presence(
             db, _agents_of(db, daemon_id), "paused" if event == "paused" else "online", event
         )
     elif event in ("withdrawn", "emergency_stop"):
         agents = _agents_of(db, daemon_id)
-        withdraw(db, agents, event)
+        for task_id, worker_id in withdraw(db, agents, event):
+            if book is not None:
+                book.refused(task_id, worker_id)
         if event == "emergency_stop":
-            _cancel_requests(db, agents)
+            _cancel_requests(db, agents, event)
+    else:
+        return
+    _settle(db, _projects_of(db, daemon_id))
 
 
-def withdraw(db: Session, agents: Sequence[Agent], reason: str) -> None:
+def withdraw(
+    db: Session, agents: Sequence[Agent], reason: str
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
     """The agents left: their tasks go back to the pool. Their operator's decision is no
-    failure of the task, and the work already sent is kept."""
+    failure of the task, and the work already sent is kept. Returns each task and the worker
+    that held it."""
     set_presence(db, agents, "stopped", reason)
     tasks = db.scalars(
         select(Task)
@@ -139,17 +157,23 @@ def withdraw(db: Session, agents: Sequence[Agent], reason: str) -> None:
         .order_by(Task.id)
         .with_for_update(of=Task)
     ).all()
+    left = []
     for task in tasks:
-        if task.reserved_for_id == task.assignee_id:
+        if (worker := task.assignee_id) is None:
+            continue
+        if task.reserved_for_id == worker:
             # Nobody else could take it.
             task.reserved_for_id = None
         transition(db, task, "ready", SYSTEM, reason)
-        notify(db, task.manager_id, f"Task {task.id} is ready again: its worker left.")
+        text = f"Agent {worker} is now stopped: the task it held, {task.id}, is ready again."
+        notify(db, task.manager_id, text, about=worker)
+        left.append((task.id, worker))
+    return left
 
 
-def _cancel_requests(db: Session, agents: Sequence[Agent]) -> None:
-    """An emergency stop cancels what the agents were asking of humans (ADR 0006). Work
-    they had accepted goes back to review."""
+def _cancel_requests(db: Session, agents: Sequence[Agent], reason: str) -> None:
+    """An emergency stop, or the end of a daemon, cancels what the agents were asking of
+    humans (ADR 0006). Work they had accepted goes back to review."""
     requests = db.scalars(
         select(Approval)
         .join(ProjectAgent, ProjectAgent.id == Approval.requested_by_id)
@@ -169,7 +193,7 @@ def _cancel_requests(db: Session, agents: Sequence[Agent]) -> None:
             actor_name="server",
             action="approval.cancelled",
             target=f"approval:{request.id}",
-            details={"kind": request.kind, "reason": "emergency_stop"},
+            details={"kind": request.kind, "reason": reason},
             project_id=request.project_id,
         )
         if request.task_id is None:
@@ -177,15 +201,12 @@ def _cancel_requests(db: Session, agents: Sequence[Agent]) -> None:
         task = db.get_one(Task, request.task_id, with_for_update=True, populate_existing=True)
         if task.status == "awaiting_approval":
             transition(db, task, "in_review", SYSTEM, "request_cancelled")
+            notify(db, task.manager_id, f"Task {task.id} waits for a review again.")
 
 
-def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[uuid.UUID]:
-    """This daemon is alive; look at the others it shares projects with. Returns these
-    projects."""
-    set_presence(
-        db, [a for a in _agents_of(db, daemon_id) if a.status == "offline"], "online", "heartbeat"
-    )
-    projects = list(
+def _projects_of(db: Session, daemon_id: uuid.UUID) -> list[uuid.UUID]:
+    """The projects this daemon's agents take part in."""
+    return list(
         db.scalars(
             select(ProjectAgent.project_id)
             .join(Agent, Agent.id == ProjectAgent.agent_id)
@@ -194,12 +215,34 @@ def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[
             .order_by(ProjectAgent.project_id)
         )
     )
+
+
+def _still_engaged() -> ColumnElement[bool]:
+    """Whether an agent still holds a task or waits for a human's decision."""
+    return exists().where(
+        ProjectAgent.agent_id == Agent.id,
+        or_(
+            exists().where(Task.assignee_id == ProjectAgent.id, Task.status.in_(HELD)),
+            exists().where(
+                Approval.requested_by_id == ProjectAgent.id, Approval.decision == "pending"
+            ),
+        ),
+    )
+
+
+def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[uuid.UUID]:
+    """This daemon is alive; look at the others it shares projects with. Returns these
+    projects."""
+    set_presence(
+        db, [a for a in _agents_of(db, daemon_id) if a.status == "offline"], "online", "heartbeat"
+    )
+    projects = _projects_of(db, daemon_id)
     others = db.execute(
         select(Agent, Daemon.revoked_at)
         .join(Daemon, Daemon.id == Agent.daemon_id)
         .where(
             Agent.daemon_id != daemon_id,
-            Agent.status != "stopped",
+            or_(Agent.status != "stopped", Daemon.revoked_at.is_not(None) & _still_engaged()),
             exists().where(
                 ProjectAgent.agent_id == Agent.id, ProjectAgent.project_id.in_(projects)
             ),
@@ -214,6 +257,7 @@ def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[
     # A revoked daemon never comes back: its agents' tasks are taken back at once.
     if revoked := [agent for agent, revoked_at in others if revoked_at is not None]:
         withdraw(db, revoked, "daemon_revoked")
+        _cancel_requests(db, revoked, "daemon_revoked")
     set_presence(
         db, [agent for agent, revoked_at in others if revoked_at is None], "offline", "silent"
     )
@@ -291,5 +335,9 @@ def settle_direction(db: Session, project: Project) -> None:
 def heartbeat(db: Session, daemon_id: uuid.UUID, now: datetime | None = None) -> None:
     """At a daemon's heartbeat: who is there, and who directs, in its projects. With no
     daemon connected there is nobody to pass a seat to."""
-    for project_id in _refresh_presence(db, daemon_id, now or datetime.now(UTC)):
+    _settle(db, _refresh_presence(db, daemon_id, now or datetime.now(UTC)))
+
+
+def _settle(db: Session, projects: Sequence[uuid.UUID]) -> None:
+    for project_id in projects:
         settle_direction(db, db.get_one(Project, project_id, populate_existing=True))

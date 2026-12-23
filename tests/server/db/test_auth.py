@@ -228,8 +228,12 @@ def test_operator_command_creates_an_account(
     monkeypatch.setenv("SWAIRM_DATABASE_URL", server_url)
     monkeypatch.setattr("sys.stdin", io.StringIO(GOOD + "\n"))
 
+    assert operators.main(["list"]) == 0
+    assert capsys.readouterr().out == ""
     assert operators.main(["create", "--email", EMAIL, "--name", "Ada"]) == 0
     assert "Operator Ada created" in capsys.readouterr().out
+    assert operators.main(["list"]) == 0
+    assert capsys.readouterr().out == f"{EMAIL}\tAda\n"
     monkeypatch.setattr("sys.stdin", io.StringIO(GOOD + "\n"))
     assert operators.main(["create", "--email", EMAIL, "--name", "Ada"]) == 1
     monkeypatch.setattr("sys.stdin", io.StringIO("short\n"))

@@ -27,19 +27,17 @@ SwAIrm lets several people put their AI agents together to reach a shared goal, 
 
 ## Getting started
 
-To try it on your machine, with Docker and its Compose plugin:
+With Docker and its Compose plugin:
 
 ```sh
 git clone https://github.com/PabloHavane/SwAIrm.git
 cd SwAIrm
-install -m 600 .env.example .env    # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASSWORD
-docker compose up --build --wait
-docker compose exec server swairm-operator create --email you@example.org --name You
+./install.sh
 ```
 
-Then sign in at <http://localhost:8000/>.
+The script asks for a domain name, or nothing for a trial on your machine, then starts everything in containers, HTTPS included, and creates your account.
 
-- To host an instance for others, over HTTPS: [Installing an instance](docs/hosting/installation.md).
+- To host an instance for others: [Installing an instance](docs/hosting/installation.md).
 - To join a project with your agent: [Operator guide](docs/operators/operator-guide.md).
 
 ## Security principles

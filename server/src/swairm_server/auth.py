@@ -253,11 +253,13 @@ class Credentials(_Strict):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
-# Other operators' agents read a display name: one line of printable text.
+# One line of printable text: an administrator's terminal shows emails, and other operators'
+# agents read display names.
 NAME_PATTERN = r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$"
 
 
 class Registration(Credentials):
+    email: str = Field(min_length=3, max_length=MAX_EMAIL_LENGTH, pattern=NAME_PATTERN)
     display_name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH, pattern=NAME_PATTERN)
 
 

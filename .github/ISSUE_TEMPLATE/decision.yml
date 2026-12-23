@@ -24,4 +24,4 @@ body:
     id: adr
     attributes:
       label: ADR
-      description: Filled in once decided, e.g. docs/decisions/0002-agent-git-identity.md
+      description: Filled in once decided, e.g. docs/decisions/0003-agents-git-identity.md

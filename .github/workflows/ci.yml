@@ -66,18 +66,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Create a throwaway .env
-        run: >-
-          sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/"
-          -e "s/^SWAIRM_SERVER_DB_PASSWORD=.*/SWAIRM_SERVER_DB_PASSWORD=$(openssl rand -hex 24)/"
-          .env.example > .env
       - name: Pull images anonymously
         # Drop any registry credentials preconfigured on the runner: public images need none.
         run: docker logout || true
-      - name: Start the stack and wait for health checks
-        run: docker compose up --detach --build --wait --wait-timeout 240
-      - name: Check the server health endpoint
-        run: curl --fail --silent --show-error http://127.0.0.1:8000/health
+      - name: Install the instance as a person would
+        run: ./install.sh --domain localhost --no-account
+      - name: Reach the server over HTTPS only
+        run: |
+          docker compose exec -T proxy cat /data/caddy/pki/authorities/local/root.crt > "$RUNNER_TEMP/root.crt"
+          curl --fail --silent --show-error --cacert "$RUNNER_TEMP/root.crt" https://localhost/health
+          test "$(curl --silent --output /dev/null --write-out '%{redirect_url}' http://localhost/)" = https://localhost/
+          ! curl --silent --max-time 5 http://127.0.0.1:8000/health
+      - name: Create an account
+        run: |
+          openssl rand -hex 24 | docker compose exec -T server swairm-operator create --email ci@example.org --name CI
+          docker compose exec -T server swairm-operator list | grep --quiet ci@example.org
+      - name: Install again, which keeps the configuration
+        run: |
+          before=$(sha256sum .env)
+          ./install.sh
+          test "$before" = "$(sha256sum .env)"
       - name: Show logs on failure
         if: failure()
         run: docker compose logs

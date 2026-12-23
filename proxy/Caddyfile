@@ -1,0 +1,37 @@
+# The instance's HTTPS proxy (docs/hosting/tls.md). SWAIRM_DOMAIN comes from .env.
+{
+	# No remote control, and nothing to write outside the certificates' volume.
+	admin off
+	persist_config off
+	skip_install_trust
+	# Inside the container, whose user may not open the usual ports: Compose maps 80 and 443.
+	http_port 8080
+	https_port 8443
+	servers {
+		# HTTP/3 needs UDP, which Compose does not publish.
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			read_body 10m
+			idle 2m
+		}
+		max_header_size 16KB
+	}
+}
+
+{$SWAIRM_DOMAIN} {
+	reverse_proxy server:8000 {
+		transport http {
+			max_conns_per_host 400
+		}
+	}
+	# Not on localhost, where it would apply to every other program one develops.
+	@public not host localhost
+	header @public Strict-Transport-Security "max-age=31536000"
+}
+
+# For the container's own health check.
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond "ok"
+}

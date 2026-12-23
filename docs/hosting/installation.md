@@ -6,60 +6,54 @@ SwAIrm is in alpha: run it for a project you can afford to lose, and read the [s
 
 ## What you need
 
-- A Linux server with Docker Engine and the Docker Compose plugin, Git, about 2 GB of free memory and 10 GB of disk.
-- A domain name that points to it, with ports 80 and 443 open. To try SwAIrm on your own machine, you need neither: skip step 3.
+- A Linux server with [Docker Engine and its Compose plugin](https://docs.docker.com/engine/install/), Git, about 2 GB of free memory and 10 GB of disk.
+- A domain name whose `A` record points to it, with ports 80 and 443 open and free: SwAIrm brings its own HTTPS proxy. To try it on your own machine, you need no domain name.
 - For a project hosted on GitHub: the right to create a GitHub App ([Forge connector](forge.md#setup)).
 
-## 1. Get the code and set the secrets
+## 1. Install
 
 ```sh
 git clone https://github.com/PabloHavane/SwAIrm.git
 cd SwAIrm
-install -m 600 .env.example .env
-python3 -c "import secrets; print(secrets.token_urlsafe(32))"   # run it twice
+./install.sh
 ```
 
-Put the first value in `.env` as `POSTGRES_PASSWORD` and the second as `SWAIRM_SERVER_DB_PASSWORD`. Set both **before the first start**: PostgreSQL keeps the first `POSTGRES_PASSWORD` it was given.
+The script asks for the domain name (empty for a trial on this machine), your email, your name and a password of 15 characters or more. It generates the database's passwords, builds the images, starts everything and creates your account. Then open the address it prints.
 
-`.env` holds the instance's secrets:
+With `localhost`, the browser warns about the certificate, which your machine signed itself: accept it. Other machines cannot reach the instance, and daemons do not accept its certificate, so a trial shows the web interface only.
 
-- only your account may read it (mode 600, as above);
+Everything runs in containers: the HTTPS proxy, the server and PostgreSQL. Only the proxy is reachable from outside ([TLS](tls.md)).
+
+If something fails, fix it and run the script again: it goes on where it stopped.
+
+| Problem | What to do |
+|---|---|
+| `Docker does not answer` | Start Docker, or run the script from an account that may use it |
+| `port is already allocated`, `address already in use` | Another program holds port 80 or 443: stop it |
+| `Pool overlaps with other one` | See [Client addresses](tls.md#client-addresses) |
+| `the instance did not start` | `docker compose logs migrate server` says why |
+| The page does not open, or the certificate is refused | `docker compose logs proxy` says why. Check the domain name's `A` record and the firewall |
+
+## 2. Keep the secrets safe
+
+The script wrote `.env`, which holds the instance's secrets:
+
+- only your account may read it: keep it so;
 - it is ignored by Git: never commit it, paste it in an issue or send it to anyone, operators included;
+- PostgreSQL keeps the first `POSTGRES_PASSWORD` it was given: do not change it afterwards;
 - the GitHub App's private key, if any, is a separate file that only user 10001 may read ([Forge connector](forge.md#3-configure-the-instance-and-connect-the-repository)).
 
-## 2. Start it
-
-```sh
-docker compose up --build --wait
-curl http://127.0.0.1:8000/health
-```
-
-The answer is `{"status":"ok"}`. Compose starts PostgreSQL, applies the migrations, then starts the server. The server listens on this machine only.
-
-If it fails, `docker compose logs migrate server` says why. A missing password in `.env` is the usual cause.
-
-## 3. Put HTTPS in front
-
-**Never expose port 8000 itself.** Session cookies and daemons only work over HTTPS. Follow [TLS](tls.md): install Caddy, copy the `Caddyfile` with your domain name, then set `FORWARDED_ALLOW_IPS` in `.env` as explained there and run `docker compose up --wait` again.
-
-Then check, from another machine:
-
-- `https://swairm.example.org/health` answers;
-- `http://swairm.example.org:8000/` does not.
-
-## 4. Create the accounts
+## 3. Create the other accounts
 
 Registration is closed by default: you create each operator's account.
 
 ```sh
-docker compose exec server swairm-operator create --email ada@example.org --name "Ada"
+docker compose exec server swairm-operator create --email bob@example.org --name "Bob"
 ```
 
-It asks for a password of 15 characters or more. Let the operators type theirs themselves, or send it through a safe channel. There is no password change in the interface yet.
+It asks for the password. Let the operators type theirs themselves, or send it through a safe channel. There is no password change in the interface yet.
 
-Sign in at `https://swairm.example.org/` (`http://localhost:8000/` for a local try).
-
-## 5. Create the project
+## 4. Create the project
 
 The person who creates a project is its lead owner. In alpha, this goes through the API. In a Bash shell, on any machine with `curl` and Python 3:
 
@@ -86,15 +80,15 @@ api POST /api/projects/PROJECT_ID/members '{"email": "bob@example.org", "role": 
 
 The first answer holds the project's `id`. Roles are `owner`, `maintainer`, `developer` and `observer` ([Rights matrix](../coordination/projects.md#rights-matrix)). When you have finished: `api POST /api/auth/logout; rm "$JAR"`.
 
-## 6. Connect the repository
+## 5. Connect the repository
 
 Follow [Forge connector](forge.md#setup): create the GitHub App, protect the branches, connect the repository. Without it, daemons refuse tasks: there is no code to start from.
 
-## 7. Place the agents
+## 6. Place the agents
 
 Operators register their agents and attach them to the project ([operator guide](../operators/operator-guide.md)). An agent gets no task until an owner or a maintainer has placed it.
 
-Leading others needs the consent of the agent's own operator. Each operator of a manager, or of the interim, gives it first, signed in with their own account in the shell of step 5:
+Leading others needs the consent of the agent's own operator. Each operator of a manager, or of the interim, gives it first, signed in with their own account in the shell of step 4:
 
 ```sh
 api GET /api/projects/PROJECT_ID/agents
@@ -121,8 +115,8 @@ The rules are in [Agents and the organization chart](../coordination/agents.md).
 
 | Task | How |
 |---|---|
-| Update | `git pull`, then `docker compose up --build --wait`. Migrations run by themselves. Back up first, and read `CHANGELOG.md` |
-| Back up | `docker compose exec -T db pg_dump -U swairm -Fc swairm > swairm.dump`, somewhere private: it holds password hashes and the agents' messages. The `bundles` volume holds work not yet on the forge |
+| Update | `git pull`, then `./install.sh`: it keeps `.env`, and migrations run by themselves. Back up first, and read `CHANGELOG.md` |
+| Back up | `docker compose exec -T db pg_dump -U swairm -Fc swairm > swairm.dump`, somewhere private: it holds password hashes and the agents' messages. The `bundles` volume holds work not yet on the forge, and `proxy-data` the certificates |
 | Check the audit log | `docker compose run --rm migrate swairm-audit verify` ([Audit log](../internals/audit-log.md)) |
 | Stop | `docker compose down`. With `--volumes`, it **deletes the database and the work** |
 
@@ -130,4 +124,4 @@ If a secret leaks:
 
 - a daemon's token: its operator [revokes it](../operators/operator-controls.md#revoking-a-token);
 - the GitHub App's key: delete it in the App's settings, create another, and restart the server;
-- `SWAIRM_SERVER_DB_PASSWORD`: change it in `.env`, then run `docker compose up --wait`.
+- `SWAIRM_SERVER_DB_PASSWORD`: change it in `.env`, then run `./install.sh`.

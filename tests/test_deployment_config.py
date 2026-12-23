@@ -6,6 +6,7 @@ from CLAUDE.md or docs/development.md.
 
 import json
 import re
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 COMPOSE: dict[str, Any] = yaml.safe_load((ROOT / "compose.yml").read_text(encoding="utf-8"))
 SERVICES: dict[str, dict[str, Any]] = COMPOSE["services"]
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
+CADDYFILE = (ROOT / "proxy" / "Caddyfile").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("name", sorted(SERVICES))
@@ -66,15 +68,41 @@ def test_server_starts_after_a_successful_migration() -> None:
     }
 
 
-def test_server_listens_on_localhost_only_with_read_only_filesystem() -> None:
-    server = SERVICES["server"]
+def test_only_the_proxy_is_published() -> None:
+    assert {name for name, service in SERVICES.items() if "ports" in service} == {"proxy"}
+    # IPv4 only: Docker hides the address of IPv6 clients, who would share their limits.
+    # This machine only by default.
+    assert SERVICES["proxy"]["ports"] == [
+        "${SWAIRM_BIND:-127.0.0.1}:80:8080",
+        "${SWAIRM_BIND:-127.0.0.1}:443:8443",
+    ]
+    assert not any("network_mode" in service for service in SERVICES.values())
 
-    assert all(str(port).startswith("127.0.0.1:") for port in server["ports"])
-    assert server["read_only"] is True
+
+def test_the_proxy_reaches_the_server_and_not_the_database() -> None:
+    assert set(SERVICES["proxy"]["networks"]) == {"edge"}
+    assert set(SERVICES["server"]["networks"]) == {"backend", "edge"}
+    assert SERVICES["db"]["networks"] == SERVICES["migrate"]["networks"] == ["backend"]
 
 
-def test_server_image_runs_as_non_root_with_pinned_bases() -> None:
-    dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8")
+def test_the_proxy_holds_no_secret_but_its_certificates() -> None:
+    proxy = SERVICES["proxy"]
+
+    assert set(proxy["environment"]) == {"SWAIRM_DOMAIN"}
+    assert "secrets" not in proxy
+    assert proxy["volumes"] == ["proxy-data:/data"]
+    assert proxy["read_only"] is SERVICES["server"]["read_only"] is True
+
+
+def test_the_proxy_cannot_be_controlled_and_sends_clients_to_https() -> None:
+    assert re.search(r"^\tadmin off$", CADDYFILE, flags=re.MULTILINE)
+    assert "auto_https" not in CADDYFILE
+    assert "trusted_proxies" not in CADDYFILE
+
+
+@pytest.mark.parametrize("image", ["server", "proxy"])
+def test_images_run_as_non_root_with_pinned_bases(image: str) -> None:
+    dockerfile = (ROOT / image / "Dockerfile").read_text(encoding="utf-8")
     users = re.findall(r"^USER\s+(\S+)", dockerfile, flags=re.MULTILINE)
     stages = set(re.findall(r"^FROM\s+\S+\s+AS\s+(\S+)", dockerfile, flags=re.MULTILINE))
     sources = re.findall(r"^(?:FROM|COPY --from=)\s*(\S+)", dockerfile, flags=re.MULTILINE)
@@ -91,8 +119,8 @@ def _uvicorn_option(name: str) -> int:
     return int(arguments[arguments.index(name) + 1])
 
 
-def test_connections_are_bounded_by_uvicorn_and_the_documented_proxy() -> None:
-    proxy = (ROOT / "docs" / "hosting" / "tls.md").read_text(encoding="utf-8").split("```")[1]
+def test_connections_are_bounded_by_uvicorn_and_the_proxy() -> None:
+    proxy = CADDYFILE
     upstream = re.search(r"^\s*max_conns_per_host (\d+)$", proxy, flags=re.MULTILINE)
     header = re.search(r"^\s*read_header (\d+)s$", proxy, flags=re.MULTILINE)
     body = re.search(r"^\s*read_body (\d+)m$", proxy, flags=re.MULTILINE)
@@ -114,6 +142,8 @@ def test_env_example_holds_no_secret() -> None:
     lines = (ROOT / ".env.example").read_text(encoding="utf-8").splitlines()
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
+    assert values["SWAIRM_DOMAIN"] == ""
+    assert values["SWAIRM_BIND"] == "127.0.0.1"
     assert values["POSTGRES_PASSWORD"] == ""
     assert values["SWAIRM_SERVER_DB_PASSWORD"] == ""
 
@@ -192,4 +222,18 @@ def test_registration_is_closed_unless_the_operator_opens_it() -> None:
     server = SERVICES["server"]["environment"]
 
     assert server["SWAIRM_REGISTRATION"] == "${SWAIRM_REGISTRATION:-closed}"
-    assert server["FORWARDED_ALLOW_IPS"] == "${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}"
+
+
+def test_the_server_believes_the_proxy_only_about_client_addresses() -> None:
+    proxy, server = (
+        SERVICES[name]["networks"]["edge"]["ipv4_address"] for name in ("proxy", "server")
+    )
+    subnet = COMPOSE["networks"]["edge"]["ipam"]["config"][0]["subnet"]
+
+    assert SERVICES["server"]["environment"]["FORWARDED_ALLOW_IPS"] == proxy != server
+    default = "${SWAIRM_EDGE_PREFIX:-10.213.77}"
+    network = ip_network(subnet.replace(default, "10.213.77"))
+    assert network.is_private
+    assert {ip_address(part.replace(default, "10.213.77")) for part in (proxy, server)} < set(
+        network.hosts()
+    )

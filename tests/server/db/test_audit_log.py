@@ -166,6 +166,9 @@ def test_application_role_privileges(session: Session) -> None:
             "daemon": {"SELECT", "INSERT"},
             # Agents' messages and the logbook stay as written.
             "message": {"SELECT", "INSERT"},
+            # Only the administrator connects a repository; deliveries are never deleted.
+            "forge_repository": {"SELECT"},
+            "delivery": {"SELECT", "INSERT", "UPDATE"},
         }.get(table, {"SELECT", "INSERT", "UPDATE", "DELETE"})
         assert rights == expected, table
 

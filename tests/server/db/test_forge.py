@@ -392,8 +392,8 @@ def test_work_with_a_credential_goes_nowhere(scene: Scene) -> None:
     assert (task.status, task.failure_count) == ("ready", 1)
     assert "GitHub token" in (task.feedback or "")
     assert f"swairm/task-{task_id}" not in scene.branches()
-    assert scene.delivery(task_id).patch is None
     with Session(scene.engine) as db:
+        assert db.get_one(Delivery, task_id).patch is None
         events = db.scalars(select(AuditEvent.details)).all()
     assert token not in str(events) + str(task.feedback)
 

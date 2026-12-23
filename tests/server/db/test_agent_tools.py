@@ -120,6 +120,7 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "escalate",
         "get_team",
         "get_task",
+        "read_deliverable",
         "create_subtask",
         "assign_task",
         "review_deliverable",

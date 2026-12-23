@@ -1,6 +1,7 @@
 """Directors' and managers' tools, against the development database (issue #27)."""
 
 import json
+import threading
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from swairm_server import agent_tools, management
 from swairm_server.app import create_app
+from swairm_server.audit import lock_chain
 from swairm_server.auth import AuthSettings
 from swairm_server.bundles import BundleStore
 from swairm_server.db.models import (
@@ -163,6 +165,37 @@ def test_an_agent_never_has_more_rights_than_its_operator(
         agent_tools.REFUSED
     )
     manager.ok("get_team")
+
+
+@pytest.mark.parametrize("lost", ["operator_role", "agent_role", "daemon"])
+def test_a_right_lost_while_waiting_for_the_lock_is_refused(
+    engine: Engine, team: Team, manager: Manager, lost: str
+) -> None:
+    task_id = _task(engine, team, status="failed")
+    answers: list[str] = []
+    with Session(engine) as db, db.begin():
+        lock_chain(db)
+        waiting = threading.Thread(
+            target=lambda: answers.append(
+                manager.refused("resolve_failure", task_id=str(task_id), decision="retry")
+            )
+        )
+        waiting.start()
+        waiting.join(1)
+        assert waiting.is_alive()
+        if lost == "operator_role":
+            db.execute(update(Membership).values(role="observer"))
+        elif lost == "agent_role":
+            db.execute(
+                update(ProjectAgent)
+                .where(ProjectAgent.id == team.manager_id)
+                .values(agent_role="worker")
+            )
+        else:
+            db.execute(update(Daemon).values(revoked_at=Daemon.created_at))
+    waiting.join(10)
+    assert answers == [agent_tools.REFUSED]
+    assert _status(engine, task_id).status == "failed"
 
 
 def test_writes_need_an_active_project(engine: Engine, team: Team, manager: Manager) -> None:

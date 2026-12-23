@@ -21,7 +21,7 @@ import logging
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final
 
 import anyio.to_thread
@@ -41,7 +41,15 @@ from swairm_server.audit import record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.bundles import ACTIVE_STATUSES
 from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
-from swairm_server.db.models import Agent, Membership, Project, ProjectAgent, Task, TaskDependency
+from swairm_server.db.models import (
+    Agent,
+    Daemon,
+    Membership,
+    Project,
+    ProjectAgent,
+    Task,
+    TaskDependency,
+)
 from swairm_server.projects import allowed
 from swairm_server.ratelimit import SlidingWindowLimiter
 from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor, transition
@@ -213,6 +221,29 @@ def resolve_superior(db: Session, token: str, project_agent_id: uuid.UUID) -> Ca
         )
     ).one_or_none()
     return Caller(daemon.id, None, *row) if row is not None else None
+
+
+def _refreshed(db: Session, caller: Caller) -> tuple[str | None, Caller | None]:
+    """The project's status and the caller as they are now; no caller once its daemon is
+    revoked or its operator left the project."""
+    row = db.execute(
+        select(Project.status, ProjectAgent.agent_role, Membership.role)
+        .join(ProjectAgent, ProjectAgent.project_id == Project.id)
+        .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .join(Daemon, Daemon.id == Agent.daemon_id)
+        .join(
+            Membership,
+            (Membership.project_id == Project.id) & (Membership.operator_id == Agent.operator_id),
+        )
+        .where(
+            ProjectAgent.id == caller.project_agent_id,
+            Daemon.id == caller.daemon_id,
+            Daemon.revoked_at.is_(None),
+        )
+    ).one_or_none()
+    if row is None:
+        return None, None
+    return row[0], replace(caller, agent_role=row[1], operator_role=row[2])
 
 
 def permitted(caller: Caller, tool: str) -> bool:
@@ -429,8 +460,12 @@ def run_tool(
     if parsed is None:
         return ToolError(REFUSED)
     if TOOL_RULES[tool].writes:
-        # ``audit`` holds the chain's lock: a change of status waits, or is seen here.
-        status = db.scalar(select(Project.status).where(Project.id == caller.project_id))
+        # ``audit`` holds the chain's lock: a change of status or of rights waits, or is
+        # seen here, even one committed while this call was waiting.
+        status, now = _refreshed(db, caller)
+        if now is None or not permitted(now, tool):
+            audit("agent_tool.denied")
+            return ToolError(REFUSED)
         if status != "active":
             return ToolError(INACTIVE)
     if tool in BEFORE and (error := BEFORE[tool](db, caller, parsed)) is not None:

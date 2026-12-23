@@ -222,8 +222,8 @@ def test_a_daemon_that_connects_stopped_or_is_revoked_later_keeps_no_task(
     assert _status(engine, second).status == "ready"
 
 
-@pytest.mark.parametrize("event", ["emergency_stop", "withdrawn"])
-def test_an_emergency_stop_cancels_what_the_agent_asked_of_humans(
+@pytest.mark.parametrize("event", ["emergency_stop", "revoked", "withdrawn"])
+def test_an_emergency_stop_or_a_revocation_cancels_what_the_agent_asked_of_humans(
     client: TestClient, engine: Engine, cast: Cast, event: str
 ) -> None:
     task_id = _task(
@@ -237,10 +237,17 @@ def test_an_emergency_stop_cancels_what_the_agent_asked_of_humans(
     director = Manager(client, cast.ada, cast.director)
     director.ok("review_deliverable", task_id=str(task_id), decision="accept")
     director.ok("request_approval", kind="merge_main", justification="j", commit_sha="b" * 40)
-    _command(engine, cast.ada, event)
+    if event == "revoked":
+        with Session(engine) as db, db.begin():
+            db.get_one(Daemon, cast.ada.daemon_id).revoked_at = datetime.now(UTC)
+        _beat(engine, cast.bob)
+    else:
+        _command(engine, cast.ada, event)
+    stopped = event != "withdrawn"
+    woken = f"Task {task_id} waits for a review again." in _reasons(engine, cast.director)
+    assert woken == stopped
     with Session(engine) as db:
         rows = db.scalars(select(Approval)).all()
-        stopped = event == "emergency_stop"
         assert [row.decision for row in rows] == ["cancelled" if stopped else "pending"] * 2
         assert all(row.decided_by_operator_id is None for row in rows)
     assert _status(engine, task_id).status == ("in_review" if stopped else "awaiting_approval")
@@ -337,6 +344,49 @@ def test_a_withdrawn_director_leaves_its_seat_at_once(engine: Engine, cast: Cast
     _command(engine, cast.ada, "withdrawn")
     _beat(engine, cast.bob)
     assert _project(engine, cast)[0] == "interim"
+
+
+def test_losing_consent_or_the_designation_ends_the_interim_at_once(
+    server_url: str, engine: Engine
+) -> None:
+    with make_world(server_url) as world:
+        director, interim = world.director(), world.attach("mia", "mia-1")
+        assert world.consent("mia", interim) == 200
+        url = f"/api/projects/{world.project}/interim"
+
+        def designate(member: str | None) -> int:
+            body = {"project_agent_id": member}
+            return world.api.call(world.users["ada"], "PUT", url, body).status_code
+
+        def changes() -> list[tuple[str, dict[str, Any] | None]]:
+            with Session(engine) as db:
+                rows = db.execute(
+                    select(AuditEvent.actor_type, AuditEvent.details)
+                    .where(AuditEvent.action == "project.direction_changed")
+                    .order_by(AuditEvent.id)
+                )
+                return [(actor, details) for actor, details in rows]
+
+        def direction() -> str:
+            with Session(engine) as db:
+                return db.scalars(select(Project.direction)).one()
+
+        assert designate(interim) == 200
+        with Session(engine) as db, db.begin():
+            for member, status in ((director, "stopped"), (interim, "online")):
+                agent_id = db.get_one(ProjectAgent, uuid.UUID(member)).agent_id
+                db.get_one(Agent, agent_id).status = status
+            db.execute(update(Project).values(direction="interim"))
+        # No heartbeat comes in between.
+        assert world.consent("mia", interim, given=False) == 200
+        assert direction() == "none"
+        assert changes() == [("system", {"from": "interim", "to": "none"})]
+        assert world.consent("mia", interim) == 200
+        assert direction() == "interim"
+        assert designate(None) == 200
+        assert direction() == "none"
+        assert changes()[-1] == ("operator", {"from": "interim", "to": "none"})
+        assert len(changes()) == 3
 
 
 def test_a_project_without_a_director_yet_is_left_alone(client: TestClient, engine: Engine) -> None:
@@ -492,6 +542,23 @@ def test_a_daemon_that_comes_and_goes_wakes_its_superior_within_the_quota(
     assert last == f"Agent {cast.interim} of your team is now online."
 
 
+def test_a_worker_that_comes_back_does_not_hide_the_tasks_it_left(
+    engine: Engine, cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakes, "MAX_TASKS_NAMED", 2)
+    worker = cast.bob.worker_id
+    left = []
+    for _ in range(3):
+        left.append(_task(engine, cast.bob, status="in_progress", assignee_id=worker))
+        _command(engine, cast.bob, "withdrawn")
+        _command(engine, cast.bob, "resumed")
+    about = [r for r in _reasons(engine, cast.interim) if str(worker) in r]
+    assert about[-1].splitlines() == [
+        f"Agent {worker} of your team is now online.",
+        *(f"It left task {task_id}, which is ready again." for task_id in left[1:]),
+    ]
+
+
 def test_a_wake_carries_a_bounded_amount_of_text(
     engine: Engine, cast: Cast, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -514,14 +581,19 @@ def test_a_stopped_agent_can_call_no_tool(client: TestClient, engine: Engine, ca
     interim.ok("get_team")
 
 
+@pytest.mark.parametrize("reconnects", [False, True])
 def test_a_task_left_by_a_worker_does_not_go_straight_back_to_it(
-    engine: Engine, cast: Cast
+    engine: Engine, cast: Cast, reconnects: bool
 ) -> None:
     task_id = _task(engine, cast.bob, status="in_progress", assignee_id=cast.bob.worker_id)
     book = OfferBook()
     with Session(engine) as db, db.begin():
-        daemon_commanded(db, cast.bob.daemon_id, "withdrawn", book)
-        daemon_commanded(db, cast.bob.daemon_id, "resumed", book)
+        if reconnects:
+            daemon_connected(db, cast.bob.daemon_id, "stopped", book)
+            daemon_connected(db, cast.bob.daemon_id, "online", book)
+        else:
+            daemon_commanded(db, cast.bob.daemon_id, "withdrawn", book)
+            daemon_commanded(db, cast.bob.daemon_id, "resumed", book)
         assert assign_for_daemon(db, cast.bob.daemon_id, book) == []
         assert [
             offer.task_id for offer in assign_for_daemon(db, cast.bob.daemon_id, OfferBook())

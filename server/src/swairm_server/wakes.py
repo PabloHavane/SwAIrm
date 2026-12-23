@@ -16,16 +16,25 @@ from sqlalchemy.orm import Session
 
 from swairm_server.db.models import Project, ProjectAgent, WakeRequest
 
+# How many of the tasks an agent left are named in the event that waits about it.
+MAX_TASKS_NAMED: Final = 20
+
 
 def notify(
-    db: Session, to_agent_id: uuid.UUID | None, reason: str, about: uuid.UUID | None = None
+    db: Session,
+    to_agent_id: uuid.UUID | None,
+    reason: str,
+    about: uuid.UUID | None = None,
+    left: uuid.UUID | None = None,
 ) -> None:
     """The server asks for a wake about an event; ``reason`` holds no text by an agent.
 
-    ``about`` names the agent whose daemon can cause such events at will: only the last one
-    waits, and they wake within the project's quota."""
+    ``about`` names the agent whose daemon can cause such events at will: one waits at a
+    time, with its last state, and they wake within the project's quota. ``left`` is a task
+    that agent no longer holds: later states do not erase it."""
     if to_agent_id is None:
         return
+    tasks = [f"It left task {left}, which is ready again."] if left is not None else []
     if about is not None:
         waiting = db.scalar(
             select(WakeRequest).where(
@@ -35,7 +44,9 @@ def notify(
             )
         )
         if waiting is not None:
-            waiting.reason = reason
+            named = waiting.reason.splitlines()[1:]
+            tasks = [line for line in named if line not in tasks] + tasks
+            waiting.reason = "\n".join([reason, *tasks[-MAX_TASKS_NAMED:]])
             db.flush()
             return
     to = db.get_one(ProjectAgent, to_agent_id)
@@ -46,7 +57,7 @@ def notify(
             to_agent_id=to.id,
             to_agent_name=to.agent_name,
             about_agent_id=about,
-            reason=reason,
+            reason="\n".join([reason, *tasks]),
         )
     )
     db.flush()

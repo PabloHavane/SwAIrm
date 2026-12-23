@@ -99,10 +99,12 @@ def _record_report(
         daemon_commanded(db, daemon_id, report.event, book)
 
 
-def _record_hello(factory: sessionmaker[Session], daemon_id: uuid.UUID, hello: Hello) -> None:
+def _record_hello(
+    factory: sessionmaker[Session], daemon_id: uuid.UUID, hello: Hello, book: OfferBook
+) -> None:
     with factory() as db, db.begin():
         lock_chain(db)
-        daemon_connected(db, daemon_id, hello.status)
+        daemon_connected(db, daemon_id, hello.status, book)
 
 
 def _turn(
@@ -177,7 +179,7 @@ def build_router() -> APIRouter:
                 lambda: _check_token(factory, token),
                 lambda report: _record_report(factory, daemon_id, report, book),
                 lambda: [*live.take_offers(daemon_id), *_turn(factory, daemon_id, book)],
-                lambda hello: _record_hello(factory, daemon_id, hello),
+                lambda hello: _record_hello(factory, daemon_id, hello, book),
             )
         finally:
             forget()

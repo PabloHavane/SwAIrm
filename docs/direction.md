@@ -67,7 +67,7 @@ The daemon serves it in a session started with `swairm-daemon mcp --agent <proje
 | Nothing for `fallback_wake_interval` (30 minutes) while work is open | Each director and manager |
 
 - Close events are grouped (`wake_grouping_window`, 2 minutes) into one wake.
-- Events about an agent that comes, goes or leaves its task are limited, since its daemon can repeat them: only the last one waits, and they cause at most `wake_quota` wakes an hour.
+- Events about an agent that comes, goes or leaves its task are limited, since its daemon can repeat them: one waits at a time, with the agent's last state and the last 20 tasks it left, and they cause at most `wake_quota` wakes an hour.
 - One wake carries at most about 100 kB of text. The rest waits for the next one.
 - The server signals the wake to the daemon at its heartbeat (`wake`, without content), again and again until the agent takes the events. The daemon then asks for them with the server's `take_events` tool.
 - An event says what happened, not what to do. Text by another agent is under `written_by_another_agent`.

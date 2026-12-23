@@ -111,12 +111,15 @@ def _agents_of(db: Session, daemon_id: uuid.UUID) -> Sequence[Agent]:
     return db.scalars(select(Agent).where(Agent.daemon_id == daemon_id).order_by(Agent.id)).all()
 
 
-def daemon_connected(db: Session, daemon_id: uuid.UUID, status: str) -> None:
-    """A daemon said hello: its agents are as it says, whatever they were before."""
+def daemon_connected(
+    db: Session, daemon_id: uuid.UUID, status: str, book: OfferBook | None = None
+) -> None:
+    """A daemon said hello: its agents are as it says, whatever they were before. ``book``
+    is as for ``daemon_commanded``."""
     agents = _agents_of(db, daemon_id)
     if status == "stopped":
         # It serves no tool, and its report may have been lost: nobody works on its tasks.
-        withdraw(db, agents, "stopped")
+        _leave_alone(book, withdraw(db, agents, "stopped"))
     else:
         set_presence(db, agents, status, "connected")
     _settle(db, _projects_of(db, daemon_id))
@@ -133,14 +136,19 @@ def daemon_commanded(
         )
     elif event in ("withdrawn", "emergency_stop"):
         agents = _agents_of(db, daemon_id)
-        for task_id, worker_id in withdraw(db, agents, event):
-            if book is not None:
-                book.refused(task_id, worker_id)
+        _leave_alone(book, withdraw(db, agents, event))
         if event == "emergency_stop":
             _cancel_requests(db, agents, event)
     else:
         return
     _settle(db, _projects_of(db, daemon_id))
+
+
+def _leave_alone(book: OfferBook | None, left: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
+    if book is None:
+        return
+    for task_id, worker_id in left:
+        book.refused(task_id, worker_id)
 
 
 def withdraw(
@@ -165,8 +173,8 @@ def withdraw(
             # Nobody else could take it.
             task.reserved_for_id = None
         transition(db, task, "ready", SYSTEM, reason)
-        text = f"Agent {worker} is now stopped: the task it held, {task.id}, is ready again."
-        notify(db, task.manager_id, text, about=worker)
+        text = f"Agent {worker} of your team is now stopped."
+        notify(db, task.manager_id, text, about=worker, left=task.id)
         left.append((task.id, worker))
     return left
 

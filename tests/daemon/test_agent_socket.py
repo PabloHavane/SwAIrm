@@ -20,8 +20,9 @@ from swairm_daemon import agent_socket
 from swairm_daemon.agent_socket import (
     MAX_SERVER_ERROR_CHARS,
     AgentSocket,
+    Peer,
     Request,
-    peer_uid,
+    peer_of,
     socket_path,
 )
 from swairm_daemon.mcp_bridge import MAX_ANSWER_BYTES, Bridge, build_server, relay
@@ -388,7 +389,7 @@ async def test_a_process_of_another_user_is_refused(
     world: World, state: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     accepted(world)
-    tools = AgentSocket(world.control, world.tasks, peer=lambda _: os.getuid() + 1)
+    tools = AgentSocket(world.control, world.tasks, peer=lambda _: Peer(uid=os.getuid() + 1, pid=0))
     async with anyio.create_task_group() as group:
         group.start_soon(tools.run, state)
         with anyio.fail_after(5):
@@ -429,10 +430,27 @@ async def test_the_bridge_reports_a_daemon_that_is_not_running(state: Path) -> N
     assert "not running" in _text(answer)
 
 
+@needs_unix_sockets
+@pytest.mark.parametrize(("pid", "served"), [(0, True), (4321, False)])
+async def test_in_its_container_the_daemon_serves_another_container_only(
+    world: World, state: Path, monkeypatch: pytest.MonkeyPatch, pid: int, served: bool
+) -> None:
+    monkeypatch.setenv("SWAIRM_CONTAINED", "1")
+    tools = AgentSocket(world.control, world.tasks, peer=lambda _: Peer(uid=os.getuid(), pid=pid))
+    async with anyio.create_task_group() as group:
+        group.start_soon(tools.run, state)
+        with anyio.fail_after(5):
+            while not socket_path(state).exists():
+                await anyio.sleep(0.01)
+        answer = await Bridge(socket_path(state)).call("wait_for_task", {"timeout_seconds": 1})
+        group.cancel_scope.cancel()
+    assert answer.is_error is not served
+
+
 def test_the_peer_is_identified_by_the_kernel() -> None:
     left, right = socket.socketpair(socket.AF_UNIX)
     with left, right:
-        assert peer_uid(left) == os.getuid()
+        assert peer_of(left) == Peer(uid=os.getuid(), pid=os.getpid())
 
 
 def _full_page() -> dict[str, object]:

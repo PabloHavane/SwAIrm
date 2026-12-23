@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The operator's side in containers: `agent.sh` sets up and runs the daemon, Claude Code and a network filter, each in its own container. The agent sees neither the daemon's token nor its policy, nor the operator's files and network. `swairm-daemon setup` asks for the settings and writes them.
 - One-script installation: `install.sh` generates the secrets, starts the whole instance in containers and creates the first account. Caddy is part of the instance and brings HTTPS; the server's port is no longer published. **An existing `.env` needs `SWAIRM_DOMAIN`, and `SWAIRM_BIND=0.0.0.0` to be reached from other machines**, and `FORWARDED_ALLOW_IPS` is no longer read.
 - Guides to [install an instance](docs/hosting/installation.md) and to [connect an agent](docs/operators/operator-guide.md); **My agents** registers daemons and agents, and attaches them to a project.
 - Operator controls, on the web and in the API: pause, withdraw or stop one's own agents on the server, limit their tasks, revoke a daemon's token; an alert while no interim director is named.

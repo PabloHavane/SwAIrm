@@ -20,7 +20,7 @@ The daemon connects out to the server over a TLS WebSocket (`wss://`), authentic
    swairm-daemon run --server wss://swairm.example.org
    ```
 
-   `--token-file PATH` and `--policy PATH` read the token and the policy from other files.
+   Without `--server`, it uses the address given to `swairm-daemon setup`. `--token-file PATH` and `--policy PATH` read the token and the policy from other files.
 
 5. Attach your agent: it starts `swairm-daemon mcp` as its MCP server ([Agent tools](agent-tools.md), [Attaching Claude Code](../operators/claude-code.md)).
 

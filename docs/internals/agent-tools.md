@@ -23,6 +23,8 @@ Each connection to the socket is an **agent session**. `swairm-daemon mcp` opens
 
 Any process of the daemon's user can open a session. The socket does not tell the operator's agent from another program of the same user. Running the agent and the daemon under a dedicated OS user is what keeps other programs out (item 1 of the [isolation checklist](../operators/daemon-policy.md#the-isolation-checklist-version-1)).
 
+In the [operator's containers](../operators/containers.md), the socket's directory is a volume shared by the daemon and the agent. The daemon serves an agent that runs in its own container, and refuses one that runs next to its token.
+
 ## Tools
 
 This page covers the session of a worker. A session started with `swairm-daemon mcp --agent <project_agent_id>` serves a director or a manager instead: see [Management tools](../coordination/management.md).

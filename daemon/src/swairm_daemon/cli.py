@@ -1,6 +1,7 @@
 """``swairm-daemon``: run this machine's daemon, and control it locally.
 
-    swairm-daemon run --server wss://swairm.example.org [--token-file PATH] [--policy PATH]
+    swairm-daemon setup     (asks what it needs, and writes the files below)
+    swairm-daemon run [--server wss://swairm.example.org] [--token-file PATH] [--policy PATH]
     swairm-daemon pause | resume | withdraw | stop
     swairm-daemon mcp       (started by the agent: its stdio MCP server)
 
@@ -26,6 +27,7 @@ from swairm_daemon.config import ConfigError, Settings, connect_url, read_privat
 from swairm_daemon.control import LocalControl, Outbox
 from swairm_daemon.link import Stopped, open_channel, run
 from swairm_daemon.policy import Policy, load_policy
+from swairm_daemon.setup import DEFAULT_ROOT, read_default_agent, read_server, run_setup
 from swairm_daemon.tasks import Tasks
 from swairm_daemon.transfer import Transfer, server_of
 from swairm_daemon.workspace import WorkspaceError, Workspaces
@@ -34,6 +36,8 @@ CONFIG_DIR: Final = Path.home() / ".config" / "swairm"
 STATE_DIR: Final = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
 PID_FILE: Final = STATE_DIR / "swairm" / "daemon.pid"
 AGENT_STATE: Final = STATE_DIR / "swairm"
+# Next to the socket: what the agent's own container sees of the daemon.
+DEFAULT_AGENT: Final = AGENT_STATE / "agent" / "default-agent"
 # The emergency stop gives its report this long to reach the server, then exits anyway.
 STOP_REPORT_SECONDS: Final = 2.0
 WITHDRAW_REPORT_SECONDS: Final = 10.0
@@ -228,7 +232,8 @@ def local_control(
 
 
 def _run(args: argparse.Namespace) -> int:
-    settings = Settings(url=connect_url(args.server), token=read_token(args.token_file))
+    server = args.server or read_server(CONFIG_DIR)
+    settings = Settings(url=connect_url(server), token=read_token(args.token_file))
     try:
         policy = load_policy(args.policy)
     except ConfigError as error:
@@ -258,8 +263,14 @@ def main(argv: list[str] | None = None) -> int:
         prog="swairm-daemon", description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     commands = parser.add_subparsers(dest="command", required=True)
+    setup = commands.add_parser("setup", help="ask for the settings and write them")
+    setup.add_argument(
+        "--workspace-root", default=DEFAULT_ROOT, help=f"tasks' directory ({DEFAULT_ROOT})"
+    )
     start = commands.add_parser("run", help="connect to the server and serve the agent")
-    start.add_argument("--server", required=True, help="the server, as wss://host[:port]")
+    start.add_argument(
+        "--server", help="the server, as wss://host[:port]; by default, the one given to setup"
+    )
     start.add_argument(
         "--token-file",
         type=Path,
@@ -281,20 +292,28 @@ def main(argv: list[str] | None = None) -> int:
         "--agent",
         type=uuid.UUID,
         metavar="PROJECT_AGENT_ID",
-        help="serve this director or manager, listed in the policy's management_agents",
+        help="serve this director or manager, listed in the policy's management_agents;"
+        " by default, the one given to setup, if any",
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         if args.command == "run":
             return _run(args)
+        if args.command == "setup":
+            run_setup(CONFIG_DIR, DEFAULT_AGENT, args.workspace_root)
+            return 0
         if args.command == "mcp":
             # Imported here only: the MCP SDK's stack never loads in the daemon itself.
             from swairm_daemon import mcp_bridge
 
-            anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE), args.agent)
+            agent = args.agent or read_default_agent(DEFAULT_AGENT)
+            anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE), agent)
             return 0
         print(send_command(args.command))
+    except EOFError, KeyboardInterrupt:
+        print("\nswairm-daemon: interrupted.", file=sys.stderr)
+        return 1
     except (ConfigError, Stopped) as error:
         print(f"swairm-daemon: {error}", file=sys.stderr)
         return 1

@@ -1,6 +1,6 @@
 # Attaching Claude Code
 
-This guide attaches Claude Code to a SwAIrm daemon as the operator's agent, and confines it to the task workspaces. Any MCP-capable agent works the same way ([Agent tools](../internals/agent-tools.md)). The settings below were checked against the Claude Code documentation in December 2026. Check the documentation of your version, since setting names change.
+This guide attaches Claude Code to a SwAIrm daemon that runs without containers, and confines it to the task workspaces. The [operator's containers](containers.md) do all this by themselves. Any MCP-capable agent works the same way ([Agent tools](../internals/agent-tools.md)). The settings below were checked against the Claude Code documentation in December 2026. Check the documentation of your version, since setting names change.
 
 The daemon cannot confine Claude Code's own tools (shell, files, network). The settings below and the OS user they run under are what confine it. SwAIrm never handles your model provider credentials: Claude Code uses its own login or key, under your provider's terms ([ADR 0005](../decisions/0005-attached-agent-model.md)).
 

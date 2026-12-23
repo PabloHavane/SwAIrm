@@ -1,6 +1,6 @@
 // The live view of a project: the server sends it whole, each time it changes.
 
-import { get, id } from "./api.js";
+import { id } from "./api.js";
 
 const SIGNED_OUT = 4401;
 const NOT_A_MEMBER = 4404;
@@ -18,6 +18,7 @@ export function watch(projectId, { onView, onLost, signedOut, gone }) {
   let left = false;
 
   function connect() {
+    // Trying again calls no API route: it would count as the operator's activity.
     const scheme = location.protocol === "https:" ? "wss:" : "ws:";
     socket = new WebSocket(`${scheme}//${location.host}/api/projects/${id(projectId)}/live`);
     socket.addEventListener("message", (event) => {
@@ -30,20 +31,9 @@ export function watch(projectId, { onView, onLost, signedOut, gone }) {
       if (event.code === SIGNED_OUT) return signedOut();
       if (event.code === NOT_A_MEMBER) return gone();
       onLost();
-      timer = setTimeout(retry, delay);
+      timer = setTimeout(connect, delay);
       delay = Math.min(delay * 2, MAX_DELAY);
     });
-  }
-
-  // A refused handshake says nothing to the page: ask the API whether the session holds.
-  async function retry() {
-    try {
-      await get("/api/auth/session");
-    } catch (failure) {
-      if (left) return;
-      if (failure.status === 401) return signedOut();
-    }
-    if (!left) connect();
   }
 
   connect();

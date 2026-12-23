@@ -19,15 +19,14 @@ The page is read-only.
 
 | Refusal | Meaning |
 |---|---|
-| 403 | The `Origin` header is missing or names another address than the server's |
-| 401 | No valid session |
+| 403 | The `Origin` header is missing or names another address than the server's, or plain HTTP elsewhere than on `localhost` |
 | 429 | Too many requests, or too many open views (10 per operator, 100 in all) |
-| closed with 4401 | The session ended: the page asks to sign in again |
+| closed with 4401 | No valid session, at the start or later: the page asks to sign in again |
 | closed with 4404 | No such project, or the operator is not a member (any more) |
 
 - Browsers send the session cookie with a WebSocket whatever page opens it, so the server checks the origin. A reverse proxy must pass the `Host` header as it received it ([TLS](tls.md)).
 - The session and the membership are checked again before each look. Signing out or removing a member ends the view within seconds.
-- An open page is not activity: the session still ends after an hour without a request.
+- An open page is not activity, even when it reconnects: the session still ends after an hour without a request.
 
 `GET /api/projects/{id}/tasks/{task_id}` returns one task in full, to the project's members.
 
@@ -50,5 +49,5 @@ It can still lie: read it as the words of an agent.
 
 - Accounts, projects, members and agents are still created with the API.
 - The 2 seconds and the numbers of views, tasks and entries are provisional technical limits.
-- Each open view costs a few queries every 2 seconds.
+- Each open view costs a few queries every 2 seconds. At most 4 run at once, so that open pages never hold up the rest.
 - The scripts have no automated browser test: the tests check their sources, the headers and the server's side.

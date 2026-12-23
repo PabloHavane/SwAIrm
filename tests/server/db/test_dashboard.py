@@ -15,6 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 from swairm_server import dashboard
 from swairm_server.auth import SESSION_COOKIE
 from swairm_server.db.models import Delivery, Membership, Message, OperatorSession, Task
+from swairm_server.ratelimit import SlidingWindowLimiter
 from tests.server.db.test_agents import World, make_world
 
 pytestmark = pytest.mark.db
@@ -105,9 +106,19 @@ def test_another_sites_page_cannot_connect(world: World, origin: str | None) -> 
 
 
 def test_without_a_session_nothing_is_sent(world: World) -> None:
+    with _connect(world, None) as ws, pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_text()
+    assert closed.value.code == dashboard.CLOSE_SIGNED_OUT
+
+
+def test_connections_count_in_the_rate_limit(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    app: Any = world.api.client.app
+    monkeypatch.setattr(app.state.limiters, "requests", SlidingWindowLimiter(1, 60))
+    with _connect(world, "ada") as ws:
+        ws.receive_json()
     with pytest.raises(WebSocketDenialResponse) as refused:
-        _connect(world, None).__enter__()
-    assert refused.value.status_code == 401
+        _connect(world, "ada").__enter__()
+    assert refused.value.status_code == 429
 
 
 def test_a_stranger_learns_nothing(world: World) -> None:

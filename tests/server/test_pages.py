@@ -79,8 +79,9 @@ def test_no_script_can_turn_text_into_html(source: Path) -> None:
 
 def test_the_page_holds_nothing_inline_and_nothing_from_elsewhere() -> None:
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    assert re.findall(r"<script[^>]*>", html) == ['<script type="module" src="/js/app.js">']
-    assert not re.search(r"\son\w+=|\sstyle=|<style|javascript:", html)
+    scripts = re.findall(r"<script[^>]*>", html, flags=re.IGNORECASE)
+    assert scripts == ['<script type="module" src="/js/app.js">']
+    assert not re.search(r"\son\w+=|\sstyle=|<style|javascript:", html, flags=re.IGNORECASE)
     for source in SOURCES:
         text = source.read_text(encoding="utf-8").replace("http://www.w3.org/2000/svg", "")
         assert "http://" not in text
@@ -98,6 +99,7 @@ def test_the_page_holds_nothing_inline_and_nothing_from_elsewhere() -> None:
         ("https://swairm.example.org@evil.org", "swairm.example.org", False),
         ("https://swairm.example.org:444", "swairm.example.org", False),
         ("http://localhost:3000", "localhost:8000", False),
+        ("http://swairm.example.org", "swairm.example.org", False),
         ("null", "swairm.example.org", False),
         ("https://[", "swairm.example.org", False),
         (None, "swairm.example.org", False),
@@ -108,6 +110,13 @@ def test_the_live_view_answers_its_own_pages_only(
     origin: str | None, host: str | None, same: bool
 ) -> None:
     assert same_origin(origin, host) is same
+
+
+def test_a_page_that_reconnects_calls_no_api_route() -> None:
+    """It would count as activity, and keep an absent operator signed in."""
+    source = (WEB / "js" / "live.js").read_text(encoding="utf-8")
+    assert re.findall(r"import \{([^}]*)\} from", source) == [" id "]
+    assert "fetch" not in source
 
 
 def test_open_views_are_bounded() -> None:

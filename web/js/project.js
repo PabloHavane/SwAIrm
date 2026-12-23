@@ -145,7 +145,7 @@ function showTask(slots, task, projectId) {
     ["Commit", task.commit ?? "none"],
   ];
   if (task.delivery_status) rows.push(["On the forge", words(task.delivery_status)]);
-  if (task.delivery_detail) rows.push(["Detail", task.delivery_detail]);
+  if (task.delivery_detail) rows.push(["Detail", untrusted(task.delivery_detail)]);
   if (task.pull_number) rows.push(["Pull request", `#${task.pull_number}`]);
   slots["detail-facts"].replaceChildren(
     ...rows.flatMap(([name, value]) => [el("dt", {}, name), el("dd", {}, value)]));

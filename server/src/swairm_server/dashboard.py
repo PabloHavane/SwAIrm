@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, load_only, sessionmaker
 
 from swairm_server.auth import SESSION_COOKIE, Db, Limiters, client_key, peek_session
 from swairm_server.db.models import (
@@ -51,6 +51,20 @@ MAX_CLOSED_SHOWN: Final = 50
 MAX_AGENTS_SHOWN: Final = 500
 MAX_LOGBOOK_SHOWN: Final = 30
 
+# Looks at the same time, so that open pages never take all the threads and connections.
+MAX_LOOKS: Final = 4
+TASK_COLUMNS: Final = (
+    Task.parent_task_id,
+    Task.title,
+    Task.status,
+    Task.manager_id,
+    Task.assignee_name,
+    Task.escalation,
+    Task.failure_count,
+    Task.requires_human_approval,
+    Task.updated_at,
+)
+
 # WebSocket close codes: the page signs in again, or tries again later.
 CLOSE_SIGNED_OUT: Final = 4401
 CLOSE_NOT_A_MEMBER: Final = 4404
@@ -68,7 +82,8 @@ def view(db: Session, project: Project, role: str) -> dict[str, Any]:
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
         .limit(MAX_AGENTS_SHOWN)
     ).all()
-    mine = select(Task).where(Task.project_id == project.id)
+    # Descriptions are read one task at a time: this runs every few seconds.
+    mine = select(Task).options(load_only(*TASK_COLUMNS)).where(Task.project_id == project.id)
     tasks = [
         *db.scalars(
             mine.where(Task.status.not_in(CLOSED))
@@ -192,14 +207,19 @@ class Views:
 
 def same_origin(origin: str | None, host: str | None) -> bool:
     """Whether the page that opens the connection is this server's own. Browsers send the
-    session cookie whatever the page: only the origin tells them apart."""
+    session cookie whatever the page: only the origin tells them apart. Plain HTTP is for a
+    local instance only (docs/tls.md)."""
     if not origin or not host:
         return False
     try:
         page = urlsplit(origin)
     except ValueError:
         return False
-    return page.scheme in ("https", "http") and page.netloc.lower() == host.lower()
+    trusted = page.scheme == "https" or (page.scheme == "http" and page.hostname in LOCAL)
+    return trusted and page.netloc.lower() == host.lower()
+
+
+LOCAL: Final = ("localhost", "127.0.0.1", "::1")
 
 
 class _Gone(Exception):
@@ -229,11 +249,13 @@ def _look(factory: sessionmaker[Session], token: str | None, project_id: uuid.UU
         return json.dumps(view(db, row[0], row[1]))
 
 
-async def _watch(websocket: WebSocket, project_id: uuid.UUID, token: str | None) -> None:
+async def _watch(
+    websocket: WebSocket, project_id: uuid.UUID, token: str | None, looks: anyio.CapacityLimiter
+) -> None:
     factory: sessionmaker[Session] = websocket.app.state.sessions
     sent = None
     while True:
-        current = await anyio.to_thread.run_sync(_look, factory, token, project_id)
+        current = await anyio.to_thread.run_sync(_look, factory, token, project_id, limiter=looks)
         if current != sent:
             with anyio.fail_after(SEND_TIMEOUT_SECONDS):
                 await websocket.send_text(current)
@@ -241,14 +263,16 @@ async def _watch(websocket: WebSocket, project_id: uuid.UUID, token: str | None)
         await anyio.sleep(LOOK_SECONDS)
 
 
-async def _serve(websocket: WebSocket, project_id: uuid.UUID, token: str | None) -> None:
+async def _serve(
+    websocket: WebSocket, project_id: uuid.UUID, token: str | None, looks: anyio.CapacityLimiter
+) -> None:
     """Send the view until the browser leaves, says anything, or loses its access."""
     code = 1000
 
     async def watch() -> None:
         nonlocal code
         try:
-            await _watch(websocket, project_id, token)
+            await _watch(websocket, project_id, token, looks)
         except _Gone as gone:
             code = gone.code
         except TimeoutError, WebSocketDisconnect, RuntimeError:
@@ -274,7 +298,7 @@ async def _deny(websocket: WebSocket, status: int, detail: str) -> None:
 
 def build_router() -> APIRouter:
     router = APIRouter()
-    views = Views()
+    views, looks = Views(), anyio.CapacityLimiter(MAX_LOOKS)
 
     @router.websocket(LIVE_PATH)
     async def live(websocket: WebSocket, project_id: uuid.UUID) -> None:
@@ -290,7 +314,10 @@ def build_router() -> APIRouter:
         factory: sessionmaker[Session] = websocket.app.state.sessions
         operator_id = await anyio.to_thread.run_sync(_operator, factory, token)
         if operator_id is None:
-            await _deny(websocket, 401, "Sign in first.")
+            # Accepted first: a page cannot read the status of a refused handshake, and
+            # would have to ask the API, which counts as activity.
+            await websocket.accept()
+            await websocket.close(code=CLOSE_SIGNED_OUT)
             return
         if not views.enter(operator_id):
             await _deny(websocket, 429, "Too many open pages. Close one.")
@@ -298,7 +325,7 @@ def build_router() -> APIRouter:
         try:
             # The membership is checked before the first view is sent, and at each look.
             await websocket.accept()
-            await _serve(websocket, project_id, token)
+            await _serve(websocket, project_id, token, looks)
         finally:
             views.leave(operator_id)
 

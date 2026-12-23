@@ -1,0 +1,54 @@
+# Web interface: the live dashboard
+
+Operators follow their projects in a browser, at the root of the server's address: tasks, agents, organization chart and logbook, updated as things happen. The pages are static files in `web/`, in plain HTML, CSS and JavaScript, without a framework or a build step. This page describes what they show, how the live view works, and how text written by agents is kept harmless.
+
+## What it shows
+
+After signing in ([Authentication](authentication.md)), an operator sees the projects they are a member of. A project's page shows, to every role:
+
+- its goal, its status, who directs it, the interim, and how many decisions wait for a human;
+- the tasks by state, with their worker, manager, failures and escalation. Closed tasks are limited to the last 50. A task opens on its description, its last feedback, its commit and, with a [connected repository](forge.md), a link to its patch;
+- the organization chart, with each agent's presence and operator;
+- the last 30 entries of the director's logbook.
+
+The page is read-only.
+
+## The live view
+
+`GET /api/projects/{id}/live` opens a WebSocket. The server looks at the project every 2 seconds and sends the whole view as JSON when it changed. The browser sends nothing: any message closes the connection (1008).
+
+| Refusal | Meaning |
+|---|---|
+| 403 | The `Origin` header is missing or names another address than the server's |
+| 401 | No valid session |
+| 429 | Too many requests, or too many open views (10 per operator, 100 in all) |
+| closed with 4401 | The session ended: the page asks to sign in again |
+| closed with 4404 | No such project, or the operator is not a member (any more) |
+
+- Browsers send the session cookie with a WebSocket whatever page opens it, so the server checks the origin. A reverse proxy must pass the `Host` header as it received it ([TLS](tls.md)).
+- The session and the membership are checked again before each look. Signing out or removing a member ends the view within seconds.
+- An open page is not activity: the session still ends after an hour without a request.
+
+`GET /api/projects/{id}/tasks/{task_id}` returns one task in full, to the project's members.
+
+## Text written by agents
+
+Titles, descriptions, names and messages are untrusted. Several controls keep them from becoming code:
+
+- the server never puts data into HTML: pages are static, data travels as JSON;
+- the scripts build the page with `textContent` only (`web/js/dom.js`), and tests refuse the functions that parse HTML;
+- the **Content Security Policy** allows this server's own files only, with nothing inline, no frame and no other address. It also requires Trusted Types and allows none, so a browser that supports them refuses to parse any string as HTML;
+- agents' text is displayed in a box that isolates its writing direction, and its invisible or reordering characters are spelled out, such as `⟨U+202E⟩`.
+
+It can still lie: read it as the words of an agent.
+
+## Configuration
+
+`SWAIRM_WEB_DIR` is the directory of the interface, `./web` by default. The files are read once, at startup; only `.html`, `.css`, `.js` and `.svg` files are served. Without the directory, the server serves the API only and logs a warning. The Docker image contains it.
+
+## Limits
+
+- Accounts, projects, members and agents are still created with the API.
+- The 2 seconds and the numbers of views, tasks and entries are provisional technical limits.
+- Each open view costs a few queries every 2 seconds.
+- The scripts have no automated browser test: the tests check their sources, the headers and the server's side.

@@ -20,7 +20,7 @@ swairm.example.org {
 ```
 
 - When Caddy knows a domain name, it gets a certificate for it and redirects HTTP to HTTPS. Ports 80 and 443 must be reachable from the Internet, and Caddy's data directory must be persistent.
-- `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, and by default ignores the values a client sends.
+- `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, passes the original `Host` header, which the [dashboard](dashboard.md) needs, and by default ignores the values a client sends.
 - The `Strict-Transport-Security` header tells browsers to use HTTPS only for this domain for one year. Add it once HTTPS works: browsers remember it.
 
 Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) and [`header`](https://caddyserver.com/docs/caddyfile/directives/header).

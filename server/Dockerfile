@@ -36,6 +36,8 @@ COPY --from=builder /app/.venv /app/.venv
 # Migrations, for swairm-db setup and the server's startup check of the schema revision.
 COPY --from=builder /app/alembic.ini /app/alembic.ini
 COPY --from=builder /app/migrations /app/migrations
+# The web interface: static files, read at startup.
+COPY --from=builder /app/web /app/web
 WORKDIR /app
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \

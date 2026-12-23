@@ -9,7 +9,7 @@ import pytest
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, APIWebSocketRoute
 
-from swairm_server import bundles, daemon_link
+from swairm_server import bundles, daemon_link, dashboard, pages
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings, current_session
 from swairm_server.projects import RIGHTS, Permission, allowed
@@ -69,7 +69,7 @@ DAEMON_TOKEN = {bundles.BASE_PATH, bundles.WORK_PATH}
 def test_every_other_api_route_needs_an_operator_session() -> None:
     """Agents never hold an operator session, so they reach none of these routes."""
     for route in _routes():
-        if route.path in PUBLIC | DAEMON_TOKEN:
+        if route.path in PUBLIC | DAEMON_TOKEN | set(pages.read_files(ROOT / "web")):
             continue
         assert current_session in list(_calls(route.dependant)), route.path
 
@@ -88,11 +88,12 @@ def test_bundle_routes_need_a_daemon_assigned_to_the_task() -> None:
         ), route.path
 
 
-def test_the_only_websocket_route_is_the_daemons_one() -> None:
-    """It authenticates daemons by their token (daemon_link); any new one needs a review."""
+def test_the_websocket_routes_are_the_daemons_and_the_dashboards() -> None:
+    """The first authenticates daemons by their token (daemon_link), the second operators by
+    their session and the page's origin (dashboard). Any new one needs a review."""
     websockets = [r.path for r in _all_routes() if isinstance(r, APIWebSocketRoute)]
 
-    assert websockets == [daemon_link.PATH]
+    assert websockets == [daemon_link.PATH, dashboard.LIVE_PATH]
 
 
 def test_the_rights_matrix_matches_the_documentation() -> None:

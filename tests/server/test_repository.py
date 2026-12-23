@@ -235,8 +235,41 @@ def test_limits(forge: Forge, repo: Repository, monkeypatch: pytest.MonkeyPatch)
             repo.check(bundle, commit, AGENT, RULES)
     with monkeypatch.context() as patch:
         patch.setattr(repository, "MAX_DIFF_BYTES", 5000)
-        checked = repo.check(bundle, commit, AGENT, RULES)
-    assert (checked.analysis.rules, checked.patch) == (("S7",), None)
+        with pytest.raises(WorkRefused, match="too large to check"):
+            repo.check(bundle, commit, AGENT, RULES)
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "MAX_FILES", 0)
+        with pytest.raises(WorkRefused, match="too large to check"):
+            repo.check(bundle, commit, AGENT, RULES)
+    with monkeypatch.context() as patch:
+        patch.setattr(repository, "CHECK_SECONDS", 0)
+        with pytest.raises(WorkRefused, match="too long"):
+            repo.check(bundle, commit, AGENT, RULES)
+    assert repo.check(bundle, commit, AGENT, RULES).analysis.rules == ()
+
+
+def test_the_servers_own_trouble_is_not_the_works_fault(
+    forge: Forge, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit = forge.commit({"b.txt": "b\n"})
+    monkeypatch.setattr(repository, "MIN_FREE_BYTES", 2**62)
+    with pytest.raises(GitError, match="disk"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
+
+
+def test_an_unreadable_ci_configuration_leaves_the_decision_to_a_human(
+    forge: Forge, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(repository, "_ci_names", lambda git_dir: None)
+    commit = forge.commit({"b.txt": "b\n"})
+    assert repo.check(forge.bundle(), commit, AGENT, RULES).analysis.rules == ("S7",)
+
+
+@pytest.mark.parametrize("mark", ["[skip ci]", "[CI skip]", "[no ci]", "x\n\nskip-checks: true"])
+def test_a_commit_cannot_ask_to_skip_the_checks(forge: Forge, repo: Repository, mark: str) -> None:
+    commit = forge.commit({"b.txt": "b\n"}, message=f"Add b {mark}")
+    with pytest.raises(WorkRefused, match="skip its checks"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
 
 
 def test_work_is_sent_to_its_branch_forward_only(forge: Forge, repo: Repository) -> None:

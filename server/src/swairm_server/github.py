@@ -244,9 +244,8 @@ class GitHub:
             return "pending"
         return "passed" if total or status.total_count else "none"
 
-    def merge_pull(self, repository: str, number: int, commit: str, method: str) -> Merge:
-        if method not in MERGE_METHODS:
-            raise ForgeError("not a merge method")
+    def _pull(self, repository: str, number: int, commit: str) -> _Pull | None:
+        """The pull request, if it is still the one the server made."""
         pull = _read(_Pull, self._ask(repository, "GET", f"/pulls/{number}"))
         if (
             pull.head.sha != commit
@@ -254,6 +253,18 @@ class GitHub:
             or pull.base.repo is None
             or pull.base.repo.full_name.lower() != repository.lower()
         ):
+            return None
+        return pull
+
+    def was_merged(self, repository: str, number: int, commit: str) -> bool:
+        pull = self._pull(repository, number, commit)
+        return pull is not None and pull.merged
+
+    def merge_pull(self, repository: str, number: int, commit: str, method: str) -> Merge:
+        if method not in MERGE_METHODS:
+            raise ForgeError("not a merge method")
+        pull = self._pull(repository, number, commit)
+        if pull is None:
             return "moved"
         if pull.merged:
             # A merge whose answer was lost, or a human's.

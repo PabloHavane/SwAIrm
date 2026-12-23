@@ -32,5 +32,8 @@ class Forge(Protocol):
 
     def checks(self, repository: str, commit: str) -> Checks: ...
 
+    def was_merged(self, repository: str, number: int, commit: str) -> bool:
+        """Whether this very commit was merged already by this pull request."""
+
     def merge_pull(self, repository: str, number: int, commit: str, method: str) -> Merge:
         """Merge this very commit into the integration branch."""

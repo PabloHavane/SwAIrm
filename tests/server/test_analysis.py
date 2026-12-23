@@ -4,7 +4,6 @@ import pytest
 
 from swairm_server.analysis import (
     ABSENT,
-    MAX_FILES,
     Analysis,
     Change,
     analyse,
@@ -89,6 +88,9 @@ def test_license_headers_count_as_legal_text() -> None:
 def test_the_projects_own_patterns_only_add() -> None:
     result = _analyse("src/Security/x.py", "uv.lock", project_patterns=["src/security/*"])
     assert result.rules == ("S2", "S6")
+    # Accents are compared alike on both sides, however they are encoded.
+    for pattern in ("priv\u00e9/*", "prive\u0301/*"):
+        assert _analyse("priv\u00e9/x.py", project_patterns=[pattern]).rules == ("S6",)
 
 
 def test_files_that_ci_names_are_sensitive() -> None:
@@ -99,7 +101,8 @@ def test_files_that_ci_names_are_sensitive() -> None:
 
 
 def test_what_cannot_be_analysed_is_sensitive() -> None:
-    assert _analyse(*[f"f{n}" for n in range(MAX_FILES + 1)]).rules == ("S7",)
+    assert _analyse("a.py", ci_names=None).rules == ("S7",)
+    assert _analyse(".github/workflows/x.yml", ci_names=None).rules == ("S1", "S7")
     hidden = _analyse("a\u202egnp.py")
     assert hidden.rules == ("S7",)
     assert hidden.matches["S7"] == ["a\\u202egnp.py"]

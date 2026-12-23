@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-from sqlalchemy import create_engine, delete, exists, pool, select
+from sqlalchemy import create_engine, delete, exists, func, pool, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from swairm_server.audit import lock_chain, record_event
@@ -62,7 +62,10 @@ CHECKS_POLL: Final = timedelta(seconds=30)
 SETTLE: Final = timedelta(seconds=60)
 CHECKS_DEADLINE: Final = timedelta(hours=24)
 MAX_BACKOFF_SECONDS: Final = 900
-MAX_JOBS: Final = 20
+MAX_JOBS: Final = 100
+# In one pass, so that a project's queue does not hide the others'.
+MAX_JOBS_PER_PROJECT: Final = 5
+LONG_JOB_SECONDS: Final = 5
 UNDER_REVIEW: Final = ("in_review", "awaiting_approval", "merging")
 # Rules whose work never leaves the server on its own.
 KEPT: Final = frozenset({HUMAN_APPLIES, "S7"})
@@ -104,6 +107,7 @@ class Connector:
     forges: Mapping[str, Forge]
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     _refreshed: dict[uuid.UUID, float] = field(default_factory=dict)
+    _resting: dict[uuid.UUID, float] = field(default_factory=dict)
     _stop: threading.Event = field(default_factory=threading.Event)
     _thread: threading.Thread | None = None
 
@@ -132,7 +136,14 @@ class Connector:
         for job in self._jobs():
             if self._stop.is_set():
                 return
+            started = time.monotonic()
+            if started < self._resting.get(job.project_id, 0):
+                continue
             self._advance(job)
+            spent = time.monotonic() - started
+            if spent > LONG_JOB_SECONDS:
+                # The others come first: one project's heavy work takes half the time at most.
+                self._resting[job.project_id] = time.monotonic() + spent
 
     # --- Copies ------------------------------------------------------------------------
 
@@ -164,21 +175,32 @@ class Connector:
     # --- Deliveries --------------------------------------------------------------------
 
     def _jobs(self) -> list[Job]:
+        place = func.row_number().over(
+            partition_by=Delivery.project_id, order_by=(Delivery.next_try_at, Delivery.task_id)
+        )
+        due = (
+            select(Delivery.task_id, place.label("place"))
+            .where(
+                Delivery.status.in_(("received", "sending", "merging")),
+                Delivery.next_try_at <= self.clock(),
+            )
+            .subquery()
+        )
         with self.sessions() as db:
             rows = db.execute(
                 select(Delivery, Task, ForgeRepository, Project, Agent)
+                .join(due, due.c.task_id == Delivery.task_id)
                 .join(Task, Task.id == Delivery.task_id)
                 .join(ForgeRepository, ForgeRepository.project_id == Delivery.project_id)
                 .join(Project, Project.id == Delivery.project_id)
                 .join(ProjectAgent, ProjectAgent.id == Task.assignee_id)
                 .join(Agent, Agent.id == ProjectAgent.agent_id)
                 .where(
-                    Delivery.status.in_(("received", "sending", "merging")),
-                    Delivery.next_try_at <= self.clock(),
+                    due.c.place <= MAX_JOBS_PER_PROJECT,
                     Project.status != "archived",
                     ForgeRepository.forge.in_(sorted(self.forges)),
                 )
-                .order_by(Delivery.next_try_at, Delivery.task_id)
+                .order_by(due.c.place, Delivery.next_try_at, Delivery.task_id)
                 .limit(MAX_JOBS)
             ).all()
             jobs = [
@@ -362,13 +384,13 @@ class Connector:
 
     def _merge(self, job: Job) -> None:
         now = self.clock()
+        if job.accepted_at is not None and now > job.accepted_at + CHECKS_DEADLINE:
+            self._expire(job, now - job.accepted_at)
+            return
         if job.pushed != job.commit or job.pull is None:
             # Work kept on the server until a human approved it.
             if (sent := self._publish(job)) is not None:
                 self._write(job, lambda db, d, task: self._record_sent(db, job, d, sent))
-            return
-        if job.accepted_at is not None and now > job.accepted_at + CHECKS_DEADLINE:
-            self._give_back(job, "it could not be merged within a day")
             return
         forge, name = self.forges[job.link.forge], job.link.repository
         checks = forge.checks(name, job.commit)
@@ -391,6 +413,19 @@ class Connector:
             self._give_back(job, f"pull request #{job.pull} was changed or closed on the forge")
         else:
             self._wait(job, "The forge does not allow the merge yet.")
+
+    def _expire(self, job: Job, waited: timedelta) -> None:
+        """Too late, unless it was merged and the answer was lost."""
+        if job.pull is not None:
+            try:
+                forge = self.forges[job.link.forge]
+                if forge.was_merged(job.link.repository, job.pull, job.commit):
+                    self._merged(job)
+                    return
+            except ForgeError:
+                if waited < 2 * CHECKS_DEADLINE:
+                    raise
+        self._give_back(job, "it could not be merged within a day")
 
     def _wait(self, job: Job, detail: str) -> None:
         def change(db: Session, delivery: Delivery, task: Task) -> None:

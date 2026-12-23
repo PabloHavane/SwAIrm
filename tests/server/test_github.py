@@ -183,6 +183,7 @@ def test_a_pull_request_is_read_again_before_the_merge(
 ) -> None:
     fake.on("GET /pulls/7", 200, _pull(**changes))
     assert fake.github.merge_pull(REPO, 7, COMMIT, "merge") == expected
+    assert fake.github.was_merged(REPO, 7, COMMIT) is (expected == "merged")
     assert fake.sent("PUT /merge") == []
 
 

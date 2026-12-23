@@ -17,15 +17,16 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
 from swairm_server.analysis import (
-    NOT_ANALYSED,
     Analysis,
     Change,
     analyse,
@@ -44,10 +45,15 @@ WORK_BRANCH: Final = re.compile(r"swairm/task-[0-9a-f-]{36}(-[0-9]{1,4})?")
 MAX_OBJECTS: Final = 100_000
 MAX_COMMITS: Final = 500
 MAX_UNPACKED_BYTES: Final = 256 * 1024 * 1024
-# Beyond it, a diff is not analysed: a human decides (S7).
+# What cannot be read in full is refused: neither its rules nor its secrets are known.
 MAX_DIFF_BYTES: Final = 20 * 1024 * 1024
+MAX_FILES: Final = 3000
 MAX_CI_BYTES: Final = 2 * 1024 * 1024
 GIT_SECONDS: Final = 300
+# For all the commands that check one piece of work: one thread serves every project.
+CHECK_SECONDS: Final = 120
+# Below it, nothing is unpacked: a full disk is not the work's fault.
+MIN_FREE_BYTES: Final = 512 * 1024 * 1024
 _GIT_MEMORY: Final = 8 * 1024**3
 # Commands that write files; the others only write their output, stopped at its limit.
 _WRITERS: Final = ("init", "fetch", "bundle", "push")
@@ -74,6 +80,12 @@ _OVERRIDES: Final = {
     "push.recurseSubmodules": "no",
     "submodule.recurse": "false",
 }
+# Marks that make a forge skip the checks of a commit.
+_SKIPS_CHECKS: Final = re.compile(
+    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]|^\s*skip-checks\s*:",
+    re.IGNORECASE | re.MULTILINE,
+)
+_deadline: ContextVar[float | None] = ContextVar("deadline", default=None)
 _SHA: Final = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 
 
@@ -83,6 +95,10 @@ class GitError(Exception):
 
 class TooLarge(GitError):
     """The output passed its limit."""
+
+
+class TooSlow(GitError):
+    """The command passed its time limit."""
 
 
 class WorkRefused(Exception):
@@ -121,8 +137,8 @@ class Rules:
 @dataclass(frozen=True)
 class Checked:
     analysis: Analysis
-    # What the work changes, to read; None when it is too large.
-    patch: bytes | None
+    # What the work changes, to read.
+    patch: bytes
 
 
 def _git(
@@ -154,28 +170,40 @@ def _git(
     git, limit = shutil.which("git", path=env["PATH"]), shutil.which("prlimit", path=env["PATH"])
     if git is None or limit is None:
         raise GitError("git or prlimit is not installed")
+    seconds, deadline = float(GIT_SECONDS), _deadline.get()
+    if deadline is not None:
+        seconds = min(seconds, deadline - time.monotonic())
     file_size = _GIT_MEMORY if args[0] in _WRITERS else max_output + 1
     with tempfile.TemporaryFile(dir=git_dir) as out:
         try:
             # No shell; every argument is built by the server or checked beforehand.
-            done = subprocess.run(  # noqa: S603
+            process = subprocess.Popen(  # noqa: S603
                 [limit, f"--as={_GIT_MEMORY}", f"--fsize={file_size}", git, *args],
                 cwd=git_dir,
                 env=env,
-                input=stdin,
+                stdin=subprocess.PIPE,
                 stdout=out,
                 stderr=subprocess.PIPE,
-                timeout=GIT_SECONDS,
-                check=False,
+                start_new_session=True,
             )
-        except (OSError, subprocess.TimeoutExpired) as error:
+        except OSError as error:
             raise GitError(f"git {args[0]} failed to run") from error
+        with process:
+            try:
+                _, errors = process.communicate(stdin, timeout=max(seconds, 0))
+            except BaseException as error:
+                # Git's own children too: they hold the same resources.
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                if isinstance(error, subprocess.TimeoutExpired):
+                    raise TooSlow(f"git {args[0]} took too long") from error
+                raise
         size = out.tell()
         out.seek(0)
-        if done.returncode == -signal.SIGXFSZ or size > max_output:
+        if process.returncode == -signal.SIGXFSZ or size > max_output:
             raise TooLarge(f"git {args[0]}: the output is too large")
-        if done.returncode != 0:
-            reason = done.stderr + out.read(4096)
+        if process.returncode != 0:
+            reason = errors + out.read(4096)
             raise GitError(f"git {args[0]} failed: {_last_line(reason)}")
         return out.read()
 
@@ -322,6 +350,8 @@ class Repository:
     def _unpacked(self, bundle: Path, commit: str) -> Iterator[Path]:
         """A scratch repository that holds the bundle's commits on top of the copy."""
         _check_pack(bundle)
+        if shutil.disk_usage(self._git_dir).free < MIN_FREE_BYTES:
+            raise GitError("the disk is nearly full")
         base = self._commit(self._git_dir, TARGET_REF)
         scratch = self._scratch / uuid.uuid4().hex
         try:
@@ -341,6 +371,8 @@ class Repository:
                     f"{TASK_REF}:{TASK_REF}",
                     git_dir=scratch,
                 )
+            except TooLarge, TooSlow:
+                raise
             except GitError as error:
                 raise WorkRefused("Git cannot read the work, or does not know its base.") from error
             if self._commit(scratch, TASK_REF) != commit:
@@ -351,16 +383,17 @@ class Repository:
 
     def check(self, bundle: Path, commit: str, author: Identity, rules: Rules) -> Checked:
         """Read the whole work; ``WorkRefused`` if nothing could make it acceptable."""
-        with self._unpacked(bundle, commit) as git_dir:
-            try:
+        budget = _deadline.set(time.monotonic() + CHECK_SECONDS)
+        try:
+            with self._unpacked(bundle, commit) as git_dir:
                 _check_history(git_dir, author)
-            except TooLarge as error:
-                raise WorkRefused("The work is too large.") from error
-            base = self._commit_base(git_dir)
-            try:
-                return _analyse(git_dir, base, rules)
-            except TooLarge:
-                return Checked(NOT_ANALYSED, None)
+                return _analyse(git_dir, self._commit_base(git_dir), rules)
+        except TooLarge as error:
+            raise WorkRefused("The work is too large to check: split it.") from error
+        except TooSlow as error:
+            raise WorkRefused("The work takes too long to check: split it.") from error
+        finally:
+            _deadline.reset(budget)
 
     @staticmethod
     def _commit_base(git_dir: Path) -> str:
@@ -431,14 +464,21 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
     history = _changes(
         _git(*diff, *listing, "--no-commit-id", "--stdin", git_dir=git_dir, stdin=commits)
     )
+    if len(net) > MAX_FILES or len(history) > MAX_FILES:
+        raise TooLarge("too many files")
     # Everything the forge would receive: each commit's added lines, even in files Git takes
     # for binary, the commits' messages and the paths.
     added = _git("log", "-p", "-U0", "--text", "--format=", *_DIFF, *new, git_dir=git_dir).decode(
         "latin-1"
     )
+    messages = _git("log", "--format=%B", *new, git_dir=git_dir).decode("latin-1")
+    if _SKIPS_CHECKS.search(messages):
+        raise WorkRefused(
+            "A commit message asks the forge to skip its checks. Start again without it."
+        )
     texts = (
         "\n".join(line[1:] for line in added.split("\n") if line.startswith("+")),
-        _git("log", "--format=%B", *new, git_dir=git_dir).decode("latin-1"),
+        messages,
         "\n".join(change.path for change in history),
     )
     if kinds := sorted({kind for text in texts for kind in secrets_in(text)}):
@@ -455,12 +495,20 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
         net,
         changed,
         project_patterns=rules.patterns,
-        ci_names=named_by_ci(_ci_configuration(git_dir)),
+        ci_names=_ci_names(git_dir),
         history=history,
         max_lines=rules.max_lines,
         max_deleted_files=rules.max_deleted_files,
     )
     return Checked(result, patch)
+
+
+def _ci_names(git_dir: Path) -> frozenset[str] | None:
+    try:
+        return named_by_ci(_ci_configuration(git_dir))
+    except TooLarge:
+        # The project's own files, not the work's fault: a human decides.
+        return None
 
 
 def _ci_configuration(git_dir: Path) -> str:

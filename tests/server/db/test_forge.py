@@ -3,6 +3,7 @@
 The forge is a bare repository on disk and a fake for the pull requests: no network.
 """
 
+import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -20,7 +21,7 @@ from swairm_server import connector as connector_module
 from swairm_server.app import create_app
 from swairm_server.auth import AuthSettings
 from swairm_server.bundles import BundleStore
-from swairm_server.connector import Connector
+from swairm_server.connector import Connector, Job
 from swairm_server.db.models import (
     Agent,
     Approval,
@@ -79,6 +80,11 @@ class FakeForge:
 
     def checks(self, repository: str, commit: str) -> Checks:
         return self.state
+
+    def was_merged(self, repository: str, number: int, commit: str) -> bool:
+        if self.down:
+            raise ForgeError("GitHub answered 503")
+        return any(done[:2] == (number, commit) for done in self.merged)
 
     def merge_pull(self, repository: str, number: int, commit: str, method: str) -> Merge:
         if self.merge == "merged":
@@ -325,8 +331,8 @@ def test_what_an_approval_does(scene: Scene, path: str, status: str, sent: bool)
 def test_unreadable_work_is_sent_only_after_a_human_approved_it(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("swairm_server.repository.MAX_DIFF_BYTES", 3000)
-    task_id, _ = scene.work({"b.txt": "b\n" * 5000})
+    monkeypatch.setattr("swairm_server.repository._ci_names", lambda git_dir: None)
+    task_id, _ = scene.work({"b.txt": "b\n"})
     scene.tick()
     branch = f"swairm/task-{task_id}"
     assert scene.delivery(task_id).matched_rules == ["S7"]
@@ -340,6 +346,69 @@ def test_unreadable_work_is_sent_only_after_a_human_approved_it(
     assert branch in scene.branches()
     scene.tick(timedelta(minutes=2))
     assert _status(scene.engine, task_id).status == "done"
+
+
+def test_work_that_can_never_be_sent_does_not_stay_accepted_for_ever(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("swairm_server.repository._ci_names", lambda git_dir: None)
+    task_id, _ = scene.work({"b.txt": "b\n"})
+    scene.tick()
+    scene.accept(task_id)
+    with Session(scene.engine) as db:
+        approval = db.scalars(select(Approval)).one()
+    assert _decide(scene, approval) == 200
+    scene.forge.down = True
+    scene.tick(timedelta(hours=1))
+    assert _status(scene.engine, task_id).status == "merging"
+    scene.tick(timedelta(hours=24))
+    task = _status(scene.engine, task_id)
+    assert task.status == "ready"
+    assert "within a day" in (task.feedback or "")
+
+
+def test_a_merge_whose_answer_was_lost_is_found_after_the_deadline(scene: Scene) -> None:
+    task_id, commit = scene.work({"b.txt": "b\n"})
+    scene.tick()
+    scene.accept(task_id)
+    scene.forge.merged.append((1, commit, "merge"))
+    scene.forge.down = True
+    scene.tick(timedelta(hours=25))
+    # The forge does not answer: nothing is concluded yet.
+    assert _status(scene.engine, task_id).status == "merging"
+    scene.forge.down = False
+    scene.tick(timedelta(hours=1))
+    assert _status(scene.engine, task_id).status == "done"
+
+
+def test_one_projects_heavy_work_leaves_time_to_the_others(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connector_module, "LONG_JOB_SECONDS", 0)
+    first, _ = scene.work({"b.txt": "b\n"})
+    second = _task(scene.engine, scene.team, status="in_review", assignee_id=scene.team.worker_id)
+    with Session(scene.engine) as db, db.begin():
+        db.add(
+            Delivery(
+                task_id=second,
+                project_id=scene.team.project_id,
+                commit_sha="a" * 40,
+                final=True,
+                next_try_at=scene.now + timedelta(milliseconds=500),
+            )
+        )
+    advanced: list[uuid.UUID] = []
+
+    def slow(job: Job) -> None:
+        advanced.append(job.task_id)
+        time.sleep(0.05)
+
+    monkeypatch.setattr(scene.connector, "_advance", slow)
+    scene.tick()
+    assert advanced == [first]
+    time.sleep(0.1)
+    scene.tick()
+    assert advanced == [first, first]
 
 
 def test_the_projects_patterns_and_a_reviewers_flag(scene: Scene) -> None:

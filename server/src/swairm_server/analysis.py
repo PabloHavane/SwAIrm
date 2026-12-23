@@ -67,8 +67,6 @@ LICENSE_HEADER: Final = re.compile(
 # Git file modes: a plain file. Others are executables, symlinks and submodules.
 PLAIN: Final = "100644"
 ABSENT: Final = "000000"
-# Provisional technical limit: beyond it, a deliverable is not analysed (S7).
-MAX_FILES: Final = 3000
 # Paths shown to the human for each rule.
 MAX_SHOWN: Final = 20
 
@@ -130,9 +128,6 @@ class Analysis:
         }
 
 
-NOT_ANALYSED: Final = Analysis(rules=("S7",))
-
-
 def normalized(path: str) -> str:
     """The form compared with patterns, so that a lookalike of a guarded path matches it:
     compatibility characters folded, invisible ones removed, case ignored."""
@@ -188,7 +183,7 @@ def analyse(
     changed_text: str,
     *,
     project_patterns: Iterable[str] = (),
-    ci_names: frozenset[str] = frozenset(),
+    ci_names: frozenset[str] | None = frozenset(),
     history: Sequence[Change] = (),
     max_lines: int,
     max_deleted_files: int,
@@ -196,9 +191,7 @@ def analyse(
     """The rules a deliverable matches: ``changes`` from its base to its last commit,
     ``changed_text`` the lines added and removed. ``history`` holds what each commit
     changes: a file changed, then restored, still reaches the forge. ``ci_names`` comes from
-    ``named_by_ci``."""
-    if len(changes) > MAX_FILES or len(history) > MAX_FILES:
-        return NOT_ANALYSED
+    ``named_by_ci``, None if the CI configuration cannot be read."""
     found: dict[str, list[str]] = {}
 
     def match(rule: str, path: str) -> None:
@@ -206,7 +199,9 @@ def analyse(
         if len(shown) < MAX_SHOWN and _shown(path) not in shown:
             shown.append(_shown(path))
 
-    own = tuple(unicodedata.normalize("NFKC", p).casefold() for p in project_patterns)
+    if ci_names is None:
+        match("S7", "(the CI configuration is too large to read)")
+    own = tuple(normalized(pattern) for pattern in project_patterns)
     for change in (*changes, *history):
         path = normalized(change.path)
         for rule, patterns in RULES.items():
@@ -214,7 +209,7 @@ def analyse(
                 match(rule, change.path)
         if any(matches(path, pattern) for pattern in own):
             match("S6", change.path)
-        if _run_by_ci(path, ci_names):
+        if ci_names and _run_by_ci(path, ci_names):
             match("S8", change.path)
         if change.binary or {change.old_mode, change.new_mode} - {ABSENT, PLAIN}:
             match("S5", change.path)

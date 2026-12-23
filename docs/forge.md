@@ -22,6 +22,8 @@ The server asks for tokens limited to one repository and to the permissions abov
 
 SwAIrm never merges into `main`, and its identity should not be able to. On GitHub, add a ruleset on `main` that requires a pull request with an approving review, blocks force pushes and deletions, and has no bypass for the App. On `develop`, require the CI's checks, and block force pushes and deletions.
 
+Work branches run the repository's CI **before anyone reviewed the work**, as with any contributor's branch. On GitHub, give the `GITHUB_TOKEN` read-only permissions by default, and expose no secret to the workflows that run on pull requests or on the `swairm/**` branches.
+
 The `develop` branch must exist: it is where work is merged and what each new workspace starts from.
 
 ### 3. Configure the instance and connect the repository
@@ -79,7 +81,9 @@ The states are those of `delivery.status` ([Data model](data-model.md#values)). 
 2. **Checked.** The server unpacks the bundle in a scratch repository, with limits on time, memory and size, and runs nothing from it: no hook, no filter, no submodule. It refuses work that:
    - is not based on the project's history, or holds a merge;
    - holds a commit under another identity than the agent's;
-   - contains what looks like a credential, in a file, a commit message or an earlier commit.
+   - contains what looks like a credential, in a file, a commit message or an earlier commit;
+   - asks the forge to skip its checks, in a commit message;
+   - is too large, or takes more than 2 minutes, to check in full.
 
    Refused final work goes back to `ready` with the reason as feedback, and counts as a failure of the task.
 3. **Analysed.** The server matches the [sensitive-action rules](security.md#default-rules) S1 to S9 and the size thresholds, on the whole diff and on every commit of the branch.
@@ -87,11 +91,11 @@ The states are those of `delivery.status` ([Data model](data-model.md#values)). 
 5. **Reviewed.** The manager is woken, reads the diff with [`read_deliverable`](management.md#read_deliverable) and decides.
 6. **Merged.** Accepted work that is not sensitive goes to `merging`. Sensitive work waits for a [human](approvals.md#sensitive-work) first. The server waits for the forge's checks on that very commit, then merges. The task is then `done`.
 
-If the merge is impossible, the task goes back to `ready` with the reason as feedback: a check failed, the work conflicts with `develop`, someone changed or closed the pull request, or 24 hours went by. The next worker starts from the new `develop`.
+If the merge is impossible, the task goes back to `ready` with the reason as feedback: a check failed, the work conflicts with `develop`, someone changed or closed the pull request, or 24 hours went by. This counts as a failure of the task, so that work that never merges is [escalated](escalations.md). The next worker starts from the new `develop`.
 
 An emergency stop of the reviewer takes back the merges it accepted that did not happen yet: the work waits for a review again.
 
-When the forge is down, the server tries again later, up to every 15 minutes. Nothing is lost.
+When the forge is down, the server tries again later, up to every 15 minutes. After 24 hours, accepted work goes back to the team, unless the forge says that it was merged (after 48 hours if the forge still does not answer).
 
 ## Work a human applies
 
@@ -104,7 +108,7 @@ git apply --index work.patch
 
 The task is `done` on approval: apply the patch before the tasks that depend on it start.
 
-Work matching `S7` (that the server could not analyse) is sent and merged only after a human approved it.
+Work matching `S7` (a path that a human cannot read as it is, or a CI configuration too large to read) is sent and merged only after a human approved it.
 
 ## Reading the work
 
@@ -132,5 +136,6 @@ On behalf of the server, with the commit, the agent and its operator: `task.work
 - Approving `merge_main` only records the decision: a human merges into `main` on the forge.
 - Work whose checks pass is merged without a new run on the merge result, unless the forge's ruleset requires branches to be up to date. The server does not update them: such work conflicts or waits, then goes back to the team.
 - One pull request per attempt, and work branches are not deleted after the merge: set "Automatically delete head branches" on the repository.
-- Provisional technical limits, per work: 50 MiB, 100,000 Git objects, 500 commits, 256 MiB unpacked, and a diff of 3,000 files and 20 MiB (beyond, rule `S7`). Checks are read every 30 seconds.
+- Provisional technical limits, per work: 50 MiB, 100,000 Git objects, 500 commits, 256 MiB unpacked, a diff of 3,000 files and 20 MiB, and 2 minutes of checks. The forge's checks are read every 30 seconds.
+- One thread serves every project, in turn: after a long check, a project waits as long as the check took.
 - The connector runs in the server's single process. Do not start two servers on the same database.

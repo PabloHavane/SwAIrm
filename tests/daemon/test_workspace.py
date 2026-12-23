@@ -421,3 +421,14 @@ def test_state_directory_open_to_others_is_refused(spaces: Workspaces, base_bund
 def test_remove_deletes_the_private_copy_too(spaces: Workspaces, space: Workspace) -> None:
     spaces.remove(space.task_id)
     assert not space.private.exists()
+
+
+def test_the_same_work_always_gives_the_same_bundle(space: Workspace) -> None:
+    """The server recognizes a submission sent again by its digest."""
+    for n in range(30):
+        (space.path / f"file-{n}.txt").write_text(f"line {n}\n" * 200)
+    git("add", ".", cwd=space.path)
+    git("commit", "-qm", "work", cwd=space.path)
+    first = space.bundle()
+    assert first is not None
+    assert space.bundle() == first

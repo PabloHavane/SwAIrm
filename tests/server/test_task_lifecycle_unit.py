@@ -2,6 +2,7 @@
 
 import itertools
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,14 @@ import pytest
 from swairm_server import task_lifecycle
 from swairm_server.db.models import Task
 from swairm_server.db.values import TASK_STATUSES
-from swairm_server.task_lifecycle import SYSTEM, TRANSITIONS, InvalidTransition, transition
+from swairm_server.task_lifecycle import (
+    SYSTEM,
+    TRANSITIONS,
+    InvalidTransition,
+    OfferBook,
+    transition,
+)
+from swairm_shared.protocol import HEARTBEAT_SECONDS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -46,11 +54,27 @@ def test_the_state_machine_matches_the_documentation() -> None:
     [("worker-1", "worker-1"), ("Ada's bot!", "Ada-s bot"), ("$$$", "agent"), ("", "agent")],
 )
 def test_agent_git_names_are_safe(name: str, expected: str) -> None:
-    import uuid
-
     from swairm_server.db.models import Agent
 
     agent = Agent(id=uuid.UUID(int=1), name=name)
     git_name, email = task_lifecycle.agent_identity(agent)
     assert git_name == expected
     assert email == f"agent-{uuid.UUID(int=1).hex}@agents.swairm.invalid"
+
+
+def test_a_daemon_gets_one_round_of_offers_per_heartbeat_interval() -> None:
+    now = 1000.0
+    book = OfferBook(clock=lambda: now)
+    daemon, other = uuid.uuid4(), uuid.uuid4()
+    assert book.due(daemon)
+    assert not book.due(daemon)
+    assert book.due(other)
+    # A ping slightly early is on time.
+    now += HEARTBEAT_SECONDS - 1
+    assert book.due(daemon)
+    # Pinging every second never yields more than one round per interval on average.
+    rounds = 0
+    for _ in range(HEARTBEAT_SECONDS * 10):
+        now += 1
+        rounds += book.due(daemon)
+    assert rounds == 10

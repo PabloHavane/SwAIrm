@@ -105,7 +105,7 @@ One argument, `reason` (1 to 1000 characters). It counts a failure on the caller
 {"task_id": "0b9f6c1e-…", "status": "ready", "attempt_count": 1}
 ```
 
-The reason is stored in the audit log as `task.failure_reported`, as untrusted text.
+The reason is stored in the audit log as `task.failure_reported`, as untrusted text. It stays there even if the tool then fails.
 
 ## Untrusted content
 

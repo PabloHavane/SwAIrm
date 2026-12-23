@@ -76,6 +76,10 @@ _GIT_OVERRIDES = (
     "core.fsmonitor=false",
     "-c",
     "core.pager=cat",
+    # One thread, so that the same commits always give the same bundle: the server
+    # recognizes a submission sent again by its digest.
+    "-c",
+    "pack.threads=1",
 )
 
 

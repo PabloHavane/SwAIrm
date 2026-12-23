@@ -12,14 +12,15 @@ over two routes, authenticated by the daemon token like the WebSocket:
   fully before pushing (ADR 0003), and audits each one.
 
 A daemon reaches only the tasks assigned to one of its agents, while they are in
-progress. Uploads are capped in size and rate; browsers are refused.
+progress. Once the final work arrived, only that same work, sent again after a lost
+answer, is acknowledged: nothing changes. Uploads are capped in size and rate; browsers are refused.
 """
 
 import hashlib
 import os
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Final
 
@@ -81,19 +82,22 @@ class Assignment:
     project_id: uuid.UUID
     agent_id: uuid.UUID
     agent_name: str
+    # The final work arrived already: the task waits for its review.
+    submitted: bool = field(default=False, compare=False)
 
 
 def _assignment(
-    db: Session, token: str, task_id: uuid.UUID, lock: bool = False
+    db: Session, token: str, task_id: uuid.UUID, lock: bool = False, submitted: bool = False
 ) -> Assignment | None:
     """The task, if the token's daemon runs the agent it is assigned to, in progress,
     and the agent's operator still has the right to work on the project's tasks;
+    with ``submitted``, also once its work was submitted;
     with ``lock``, the task row stays locked until the end of the transaction."""
     daemon = authenticate_daemon(db, token)
     if daemon is None:
         return None
     query = (
-        select(Task.project_id, Agent.id, Agent.name)
+        select(Task.project_id, Agent.id, Agent.name, Task.status)
         .join(ProjectAgent, ProjectAgent.id == Task.assignee_id)
         .join(Agent, Agent.id == ProjectAgent.agent_id)
         .join(
@@ -103,7 +107,7 @@ def _assignment(
         )
         .where(
             Task.id == task_id,
-            Task.status.in_(ACTIVE_STATUSES),
+            Task.status.in_((*ACTIVE_STATUSES, "in_review") if submitted else ACTIVE_STATUSES),
             Agent.daemon_id == daemon.id,
             # An agent never has more rights than its operator.
             Membership.role.in_(sorted(RIGHTS[WORK_RIGHT])),
@@ -114,7 +118,7 @@ def _assignment(
     row = db.execute(query).one_or_none()
     if row is None:
         return None
-    return Assignment(daemon.id, task_id, row[0], row[1], row[2])
+    return Assignment(daemon.id, task_id, row[0], row[1], row[2], row[3] == "in_review")
 
 
 def _submitted(db: Session, assignment: Assignment) -> None:
@@ -175,7 +179,8 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
         if scheme.lower() == "bearer" and token and len(token) <= MAX_TOKEN_LENGTH:
             factory: sessionmaker[Session] = request.app.state.sessions
             with factory() as db, db.begin():
-                assignment = _assignment(db, token, task_id)
+                # Work may be sent again after a lost answer (``_keep``).
+                assignment = _assignment(db, token, task_id, submitted=request.method == "PUT")
         if assignment is None:
             # Unknown token, revoked daemon or someone else's task: one answer, so
             # that a daemon cannot learn which tasks exist.
@@ -252,6 +257,17 @@ async def _receive(request: Request, part: Path, length: int) -> tuple[int, str]
     return size, digest.hexdigest()
 
 
+def _digest(path: Path, size: int) -> str | None:
+    """The SHA-256 of the bundle held at ``path``; None if absent or not of ``size``."""
+    try:
+        if path.stat().st_size != size:
+            return None
+        with path.open("rb") as held:
+            return hashlib.file_digest(held, "sha256").hexdigest()
+    except FileNotFoundError:
+        return None
+
+
 def _keep(
     factory: sessionmaker[Session],
     token: str,
@@ -262,12 +278,22 @@ def _keep(
     """Keep the bundle as the task's latest, and audit it, if the task is still ours."""
     part, target = paths
     final, size, digest = received
+    # Hashed before taking the audit chain's lock, which every audited write waits for.
+    # No other upload can change the file meanwhile: this one holds the task's slot.
+    held = _digest(target, size)
     with factory() as db, db.begin():
         # The upload took time: the daemon may have been revoked, or the task
         # reassigned, in the meantime. Checked under the task's lock, taken after
         # the audit chain's (lock_chain), so the task cannot move until commit.
         lock_chain(db)
-        if _assignment(db, token, assignment.task_id, lock=True) != assignment:
+        current = _assignment(db, token, assignment.task_id, lock=True, submitted=True)
+        if current != assignment:
+            raise HTTPException(404, "No such task for this daemon.")
+        if current.submitted:
+            # A retry after a lost answer: a success if it is the work already held,
+            # which stays as it is. Anything else comes too late.
+            if held == digest:
+                return
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)
         if final:

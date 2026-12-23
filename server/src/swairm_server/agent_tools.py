@@ -20,13 +20,13 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 import anyio.to_thread
 from mcp import types
 from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 from starlette.requests import Request
@@ -117,8 +117,20 @@ class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def _storable(text: str) -> str:
+    """Refuse text the database cannot store (NUL, lone surrogates) and other control
+    characters than newlines and tabs, so that such a call is audited as denied."""
+    if any((ord(c) < 32 and c not in "\n\t") or 0xD800 <= ord(c) <= 0xDFFF for c in text):
+        raise ValueError("control characters are not allowed")
+    return text
+
+
+# Text written by an agent: untrusted, but always storable.
+AgentText = Annotated[str, AfterValidator(_storable)]
+
+
 class ReportFailureArguments(_Arguments):
-    reason: str = Field(min_length=1, max_length=MAX_FAILURE_REASON_CHARS)
+    reason: AgentText = Field(min_length=1, max_length=MAX_FAILURE_REASON_CHARS)
 
 
 @dataclass(frozen=True)
@@ -262,27 +274,40 @@ class ToolError:
     message: str
 
 
-def report_failure(
-    db: Session, caller: Caller, arguments: _Arguments
-) -> dict[str, Any] | ToolError:
-    assert isinstance(arguments, ReportFailureArguments)  # noqa: S101 (set by HANDLERS)
+def _own_task(db: Session, caller: Caller) -> Task | None:
+    """The caller's task, locked, if it is still theirs: it may have been submitted, or
+    released and given to another worker, since the caller was resolved."""
     task = db.get_one(Task, caller.task_id, with_for_update=True)
-    # Checked again under the lock: the task may have been submitted, or released and
-    # given to another worker, since the caller was resolved.
     if task.assignee_id != caller.project_agent_id or task.status not in HELD:
+        return None
+    return task
+
+
+def record_failure_reason(db: Session, caller: Caller, arguments: _Arguments) -> ToolError | None:
+    assert isinstance(arguments, ReportFailureArguments)  # noqa: S101 (set by HANDLERS)
+    if _own_task(db, caller) is None:
         return ToolError(NOT_YOURS)
-    actor = Actor("agent", caller.agent_id, caller.agent_name)
     record_event(
         db,
         actor_type="agent",
         actor_id=caller.agent_id,
         actor_name=caller.agent_name,
         action="task.failure_reported",
-        target=f"task:{task.id}",
+        target=f"task:{caller.task_id}",
         # Written by the agent: untrusted text.
         details={"message": arguments.reason},
-        project_id=task.project_id,
+        project_id=caller.project_id,
     )
+    return None
+
+
+def report_failure(
+    db: Session, caller: Caller, arguments: _Arguments
+) -> dict[str, Any] | ToolError:
+    task = _own_task(db, caller)
+    if task is None:
+        return ToolError(NOT_YOURS)
+    actor = Actor("agent", caller.agent_id, caller.agent_name)
     if task.status == "assigned":
         transition(db, task, "in_progress", actor, "accepted")
     status = lifecycle_report_failure(db, task, actor)
@@ -294,6 +319,11 @@ HANDLERS: Final[dict[str, tuple[type[_Arguments], Handler]]] = {
     "get_my_task": (_Arguments, get_my_task),
     "get_project_state": (_Arguments, get_project_state),
     "report_failure": (ReportFailureArguments, report_failure),
+}
+# Runs before the tool, outside its savepoint: what it records stays in the audit log
+# even if the tool then fails. An error it returns stops the call.
+BEFORE: Final[dict[str, Callable[[Session, Caller, _Arguments], ToolError | None]]] = {
+    "report_failure": record_failure_reason,
 }
 
 
@@ -328,6 +358,8 @@ def run_tool(
     audit("agent_tool.called" if allowed_call else "agent_tool.denied")
     if parsed is None:
         return ToolError(REFUSED)
+    if tool in BEFORE and (error := BEFORE[tool](db, caller, parsed)) is not None:
+        return error
     try:
         with db.begin_nested():
             return HANDLERS[tool][1](db, caller, parsed)

@@ -36,6 +36,7 @@ from swairm_server.task_lifecycle import (
     daemon_answered,
     expire_offers,
     promote_ready,
+    release_overdue,
     transition,
 )
 from swairm_shared import protocol
@@ -183,6 +184,16 @@ def test_a_task_becomes_ready_when_its_dependencies_are_done(engine: Engine, tea
     assert _status(engine, unpublished).status == "created"
 
 
+def test_finishing_a_task_readies_the_tasks_that_waited_for_it(engine: Engine, team: Team) -> None:
+    first = _task(engine, team, status="in_review")
+    second = _task(engine, team, status="created")
+    with Session(engine) as db, db.begin():
+        db.add(TaskDependency(project_id=team.project_id, task_id=second, depends_on_task_id=first))
+    with Session(engine) as db, db.begin():
+        transition(db, db.get_one(Task, first), "done", SYSTEM)
+    assert _status(engine, second).status == "ready"
+
+
 # --- Assignment by push ------------------------------------------------------------
 
 
@@ -263,6 +274,39 @@ def test_an_unanswered_offer_expires(engine: Engine, team: Team) -> None:
         later = datetime.now(UTC) + timedelta(seconds=task_lifecycle.OFFER_SECONDS + 1)
         assert expire_offers(db, later) == 1
     assert _status(engine, task_id).status == "ready"
+
+
+def test_a_task_held_past_the_deadline_is_released_as_a_failed_attempt(
+    engine: Engine, team: Team
+) -> None:
+    held = {"assignee_id": team.worker_id, "assignee_name": "worker-1"}
+    first = _task(engine, team, status="in_progress", **held)
+    last = _task(engine, team, status="in_progress", attempt_count=2, failure_count=2, **held)
+    review = _task(engine, team, status="in_review", **held)
+    margin = timedelta(seconds=task_lifecycle.WORK_DEADLINE_SECONDS)
+    with Session(engine) as db, db.begin():
+        assert release_overdue(db, datetime.now(UTC) + margin - timedelta(minutes=1)) == 0
+        assert release_overdue(db, datetime.now(UTC) + margin + timedelta(seconds=1)) == 2
+    task = _status(engine, first)
+    assert (task.status, task.assignee_id, task.failure_count) == ("ready", None, 1)
+    assert (_status(engine, last).status, _status(engine, review).status) == ("failed", "in_review")
+
+
+def test_an_overdue_task_is_released_at_a_heartbeat(
+    client: TestClient, engine: Engine, team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(task_lifecycle, "WORK_DEADLINE_SECONDS", 0)
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    with client.websocket_connect(PATH, headers={"Authorization": f"Bearer {team.token}"}) as ws:
+        ws.send_json(
+            {"type": "hello", "protocol": protocol.PROTOCOL_VERSION, "daemon_version": "0"}
+        )
+        ws.receive_json()
+        ws.send_json({"type": "ping"})
+        ws.receive_json()
+    assert _status(engine, task_id).failure_count == 1
 
 
 def test_offers_go_out_at_the_heartbeat_and_acceptance_starts_the_work(
@@ -349,15 +393,22 @@ def test_report_failure_needs_the_work_right(client: TestClient, engine: Engine)
     assert _status(engine, task_id).status == "in_progress"
 
 
-@pytest.mark.parametrize("reason", ["", "x" * 1001])
-def test_report_failure_checks_its_reason(
-    client: TestClient, engine: Engine, team: Team, reason: str
-) -> None:
+@pytest.mark.parametrize("reason", ["", "x" * 1001, "nul \x00", "bell \x07", "half \ud800"])
+def test_report_failure_checks_its_reason(engine: Engine, team: Team, reason: str) -> None:
     task_id = _task(
         engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
     )
-    assert _report_failure(client, team, task_id, reason).json()["result"]["isError"] is True
+    from swairm_server import agent_tools
+
+    with Session(engine) as db, db.begin():
+        caller = agent_tools.resolve_caller(db, team.token, task_id)
+        assert caller is not None
+        result = agent_tools.run_tool(db, caller, "report_failure", {"reason": reason})
+    assert result == agent_tools.ToolError(agent_tools.REFUSED)
     assert _status(engine, task_id).attempt_count == 0
+    # Refused, but audited.
+    with Session(engine) as db:
+        assert "agent_tool.denied" in db.scalars(select(AuditEvent.action)).all()
 
 
 def test_the_final_work_moves_the_task_to_review(
@@ -374,7 +425,62 @@ def test_the_final_work_moves_the_task_to_review(
     task = _status(engine, task_id)
     assert (task.status, task.assignee_id) == ("in_review", team.worker_id)
     # No longer held: more work for it is refused.
-    assert client.put(path, content=BUNDLE, headers=headers).status_code == 404
+    assert client.put(path, content=BUNDLE + b"more", headers=headers).status_code == 404
+
+
+def test_submitting_the_same_work_again_succeeds_and_changes_nothing(
+    client: TestClient, engine: Engine, team: Team
+) -> None:
+    """The first answer was lost: the daemon must not abandon work the server holds."""
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    headers = {"Authorization": f"Bearer {team.token}", "Content-Type": protocol.BUNDLE_MEDIA_TYPE}
+    path = f"/api/daemon/tasks/{task_id}/work"
+
+    def put(url: str, body: bytes = BUNDLE, token: str = team.token) -> int:
+        bearer = {**headers, "Authorization": f"Bearer {token}"}
+        return client.put(url, content=body, headers=bearer).status_code
+
+    assert put(f"{path}?final=true") == 204
+    with Session(engine) as db:
+        events = db.scalars(select(AuditEvent.id)).all()
+    assert put(f"{path}?final=true") == 204
+    # The work-in-progress timer may fire before the agent submits again.
+    assert put(path) == 204
+    assert put(f"{path}?final=true", BUNDLE + b"other") == 404
+    with Session(engine) as db:
+        assert db.scalars(select(AuditEvent.id)).all() == events
+    assert _status(engine, task_id).status == "in_review"
+    # Another daemon learns nothing, even with the same work.
+    stranger = _daemon(client, "bob@example.org")["token"]
+    assert put(f"{path}?final=true", token=stranger) == 404
+    # Neither the operator's lost right nor a revoked daemon is forgiven.
+    for change, undo in (
+        (update(Membership).values(role="observer"), update(Membership).values(role="owner")),
+        (update(Daemon).values(revoked_at=Daemon.created_at), None),
+    ):
+        with Session(engine) as db, db.begin():
+            db.execute(change)
+        assert put(f"{path}?final=true") == 404
+        if undo is not None:
+            with Session(engine) as db, db.begin():
+                db.execute(undo)
+
+
+def test_returned_work_is_no_longer_acknowledged(
+    client: TestClient, engine: Engine, team: Team
+) -> None:
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    headers = {"Authorization": f"Bearer {team.token}", "Content-Type": protocol.BUNDLE_MEDIA_TYPE}
+    path = f"/api/daemon/tasks/{task_id}/work"
+    assert client.put(f"{path}?final=true", content=BUNDLE, headers=headers).status_code == 204
+    # Once the review sent the task back, the old work is no longer acknowledged.
+    with Session(engine) as db, db.begin():
+        transition(db, db.get_one(Task, task_id), "ready", SYSTEM, "returned")
+    assert client.put(f"{path}?final=true", content=BUNDLE, headers=headers).status_code == 404
 
 
 def test_a_demoted_operators_agent_cannot_send_work(client: TestClient, engine: Engine) -> None:
@@ -386,6 +492,33 @@ def test_a_demoted_operators_agent_cannot_send_work(client: TestClient, engine: 
     headers = {"Authorization": f"Bearer {team.token}", "Content-Type": protocol.BUNDLE_MEDIA_TYPE}
     path = f"/api/daemon/tasks/{task_id}/work?final=true"
     assert client.put(path, content=BUNDLE, headers=headers).status_code == 404
+    assert _status(engine, task_id).status == "in_progress"
+
+
+def test_the_failure_reason_survives_a_failing_tool(
+    engine: Engine, team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from swairm_server import agent_tools
+
+    def broken(*args: object) -> str:
+        raise RuntimeError
+
+    monkeypatch.setattr(agent_tools, "lifecycle_report_failure", broken)
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    with Session(engine) as db, db.begin():
+        caller = agent_tools.resolve_caller(db, team.token, task_id)
+        assert caller is not None
+        result = agent_tools.run_tool(db, caller, "report_failure", {"reason": "stuck"})
+    assert result == agent_tools.ToolError(agent_tools.FAILED)
+    with Session(engine) as db:
+        actions = db.scalars(
+            select(AuditEvent.action)
+            .where(AuditEvent.target == f"task:{task_id}")
+            .order_by(AuditEvent.id)
+        ).all()
+    assert actions == ["agent_tool.called", "task.failure_reported", "agent_tool.failed"]
     assert _status(engine, task_id).status == "in_progress"
 
 

@@ -28,8 +28,8 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `assigned` | `ready` | The daemon refuses it (`task_refused`), or does not answer within 5 minutes |
 | `assigned` | `cancelled` | A human |
 | `in_progress` | `in_review` | The worker submits its final work (`submit_work`) |
-| `in_progress` | `ready` | The worker reports a failure (`report_failure`) and attempts remain |
-| `in_progress` | `failed` | The worker reports its `max_attempts`-th failure in a row |
+| `in_progress` | `ready` | The worker reports a failure (`report_failure`), or the server's deadline passes, and attempts remain |
+| `in_progress` | `failed` | The same, for the `max_attempts`-th failure in a row |
 | `in_progress` | `cancelled` | A human |
 | `in_review` | `done` | The manager accepts the work (#27) |
 | `in_review` | `awaiting_approval` | The deliverable is sensitive (#27, #30) |
@@ -67,13 +67,13 @@ A task that goes back to `ready` loses its assignee, so the next worker is chose
 
 ## Dependencies and publication
 
-A task is **published** to a team when it has a manager (`task.manager_id`). The team is the agents who report to that manager. A published task in `created` becomes `ready` once every task it depends on (`task_dependency`) is `done`. The server checks this whenever it looks for work for a daemon.
+A task is **published** to a team when it has a manager (`task.manager_id`). The team is the agents who report to that manager. A published task in `created` becomes `ready` once every task it depends on (`task_dependency`) is `done`. The server checks this as soon as a task is `done`, and whenever it looks for work for a daemon.
 
 ## How a task reaches a worker
 
-At each heartbeat of a daemon ([Heartbeat](daemon-protocol.md#heartbeat)), the server:
+At the heartbeat of a daemon ([Heartbeat](daemon-protocol.md#heartbeat)), and at most once per heartbeat interval on average however often the daemon pings, the server:
 
-1. puts back to `ready` the tasks offered more than 5 minutes ago and never accepted;
+1. puts back to `ready` the tasks offered more than 5 minutes ago and never accepted, and takes back the tasks [held for too long](#working-submitting-failing);
 2. lists the daemon's **idle workers**: agents with the `worker` role and a superior, in an `active` project, holding no `assigned` or `in_progress` task, and whose operator's role has the `task.work` right ([Projects](projects.md)). An observer's agent never takes a task: **an agent never has more rights than its operator**;
 3. moves `created` tasks of those projects to `ready` when they qualify;
 4. gives each idle worker the oldest `ready` task **of its own team**, which becomes `assigned`, with that worker as assignee, and sends it as a [task offer](daemon-protocol.md#task-offers), at most 8 per heartbeat.
@@ -85,12 +85,13 @@ The offer carries the Git identity the agent commits under. Its name is the agen
 ## Working, submitting, failing
 
 - **Right to work**: the `task.work` right is checked again on every bundle transfer. If an operator becomes an observer or leaves the project, their agent can no longer download, send or submit work for its task.
-- **Submitting**: `submit_work` sends the final bundle ([Bundles](daemon-protocol.md#bundles)). Once the server keeps it, the task goes to `in_review`. The base bundle and work-in-progress routes then refuse the task, so the worker's daemon stops sending work.
+- **Submitting**: `submit_work` sends the final bundle ([Bundles](daemon-protocol.md#bundles)). Once the server keeps it, the task goes to `in_review`. The base bundle and work-in-progress routes then refuse the task, so the worker's daemon stops sending work. One exception: a daemon that sends again exactly the work the server holds (same SHA-256), because the first answer was lost, gets a success. Nothing changes and nothing is audited again.
 - **Failing**: `report_failure` (a reason, 1 to 1000 characters) is served by the server ([Server tools](server-tools.md)). The daemon first sends the committed work as work in progress, then relays the call. The server increments `attempt_count` and `failure_count`. The task goes back to `ready`, or to `failed` once `attempt_count` reaches the project's `max_attempts` (3 by default). Once the server agrees, the daemon closes the task. It deletes the workspace if the work was sent, and otherwise leaves it on disk for the operator. The reason is kept in the audit log (`task.failure_reported`) as untrusted text.
+- **Going silent**: the daemon enforces its own [maximum task duration](daemon-policy.md) (2 hours by default, 24 at most). As a backstop, the server takes back a task that has been `in_progress` for 25 hours, and counts it as a failed attempt. A daemon that accepts work and disappears cannot hold a task forever.
 - `attempt_count` is reset when the task is done, and `failure_count` is never reset ([ADR 0007](decisions/0007-provisional-default-values.md)). Escalations at `max_failures` come with #29.
 
 ## Limits
 
 - One task per worker at a time. The daemon's own quota (`max_concurrent_tasks`) may refuse even that one.
-- A worker whose daemon is withdrawn or stopped keeps its task `in_progress` until withdrawal is handled (#31). The maximum task duration is enforced by the daemon; the server has no deadline of its own for `in_progress` tasks yet.
-- The 5-minute offer timeout, the 5-minute refusal backoff and the 8 offers per heartbeat are provisional technical limits. The backoff is kept in memory (single server worker).
+- A worker whose daemon is withdrawn or stopped keeps its task `in_progress` until withdrawal is handled (#31). The server takes it back at the 25-hour deadline at the latest.
+- The 25-hour deadline, the 5-minute offer timeout, the 5-minute refusal backoff and the 8 offers per heartbeat are provisional technical limits. The backoff is kept in memory (single server worker).

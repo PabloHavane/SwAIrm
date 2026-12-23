@@ -72,8 +72,8 @@ The server's [rate limits](authentication.md) count requests per client address.
 
 The uvicorn options are in `server/Dockerfile`. Its limit stays above Caddy's, so that requests alone, at the proxy's limit, leave room for the health check.
 
-- Each connected daemon and each open dashboard holds one WebSocket, which only uvicorn's limit counts. They are authenticated before they are kept open. With more than about a hundred, raise `--limit-concurrency` by as many: past it, requests get 503, the health check included.
-- The server knows a client by its address only, before it checks who is calling: the people and daemons behind one address share its 40 places, and do not affect the other addresses. If `FORWARDED_ALLOW_IPS` is wrong, everyone shares them ([Client addresses](#client-addresses)).
+- Each connected daemon and each open dashboard holds one WebSocket, which only uvicorn's limit counts. They are authenticated before they are kept open; a dashboard's connection without a session is accepted only to say so, at most 10 times a minute per client address. With more than about a hundred, raise `--limit-concurrency` by as many: past it, requests get 503, the health check included.
+- The server knows a client by its address only, before it checks who is calling: the people and daemons behind one address share its 40 places, and leave the other addresses theirs. A client with several addresses, or several IPv6 /64 blocks, has as many shares: block it with the machine's firewall. The cap bounds connections, not the database's work, which all requests share. If `FORWARDED_ALLOW_IPS` is wrong, everyone shares them ([Client addresses](#client-addresses)).
 - uvicorn has no timeout for request headers: the proxy's is the only one. This is one more reason never to expose port 8000.
 - Caddy's documentation lists no cap on the connections of clients themselves, and does not say whether `read_body` applies to an open WebSocket. If it closes one, daemons and dashboards reconnect by themselves. To cap connections per address, use the machine's firewall.
 

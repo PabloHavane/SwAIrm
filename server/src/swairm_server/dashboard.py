@@ -37,6 +37,7 @@ from swairm_server.db.models import (
 )
 from swairm_server.direction import interim_candidates
 from swairm_server.projects import Permission, ProjectAccess, allowed
+from swairm_server.ratelimit import SlidingWindowLimiter
 
 LIVE_PATH: Final = "/api/projects/{project_id}/live"
 RIGHT: Final = "project.read"
@@ -48,6 +49,8 @@ LOOK_TIMEOUT_MS: Final = 3000
 SEND_TIMEOUT_SECONDS: Final = 10
 MAX_VIEWS_PER_OPERATOR: Final = 10
 MAX_VIEWS: Final = 100
+# Connections accepted only to say that nobody is signed in, per client address and minute.
+SIGNED_OUT_PER_MINUTE: Final = 10
 # More than a project's open tasks may number (``MAX_OPEN_TASKS``).
 MAX_OPEN_SHOWN: Final = 500
 MAX_CLOSED_SHOWN: Final = 50
@@ -336,6 +339,7 @@ async def _deny(websocket: WebSocket, status: int, detail: str) -> None:
 def build_router() -> APIRouter:
     router = APIRouter()
     views, looks = Views(), anyio.CapacityLimiter(MAX_LOOKS)
+    signed_out = SlidingWindowLimiter(SIGNED_OUT_PER_MINUTE, 60)
 
     @router.websocket(LIVE_PATH)
     async def live(websocket: WebSocket, project_id: uuid.UUID) -> None:
@@ -351,6 +355,9 @@ def build_router() -> APIRouter:
         factory: sessionmaker[Session] = websocket.app.state.sessions
         operator_id = await anyio.to_thread.run_sync(_operator, factory, token)
         if operator_id is None:
+            if not signed_out.hit(client):
+                await _deny(websocket, 429, "Too many requests. Try again later.")
+                return
             # Accepted first: a page cannot read the status of a refused handshake, and
             # would have to ask the API, which counts as activity.
             await websocket.accept()

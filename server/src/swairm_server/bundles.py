@@ -31,7 +31,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server import deliveries
+from swairm_server import body_limits, deliveries
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
@@ -223,6 +223,8 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
         part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
         slots.acquire(assignment.daemon_id, assignment.task_id)
         try:
+            # The upload has its own deadline and size, below.
+            body_limits.own_limits(request.scope, UPLOAD_SECONDS + 10)
             try:
                 with anyio.fail_after(UPLOAD_SECONDS):
                     size, digest = await _receive(request, part, int(length))

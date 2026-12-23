@@ -23,7 +23,7 @@ When an agent is withdrawn or stopped, or its daemon revoked, each task it holds
 - a reservation for that worker is lifted, so that the team may take the task, and it is not offered to the same worker again for 5 minutes;
 - the work already sent is kept ([Bundles](daemon-protocol.md#bundles)), and the task's manager is woken.
 
-On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`), as the revocation of its daemon does. The tools refuse a stopped agent. Work submitted for review is not touched.
+On a withdrawal, the daemon sends the work in progress first and reports the withdrawal after, since the server takes a task's work from its worker only. An emergency stop reports at once: only the work of the last periodic upload is kept. It also cancels the requests the agent had made to humans (`approval.decision = cancelled`), as the revocation of its daemon does. The [merges](forge.md#the-path-of-a-deliverable) it accepted that did not happen yet go back to review. The tools refuse a stopped agent. Work submitted for review is not touched.
 
 An `offline` worker keeps its task: its daemon may come back. The [deadline](task-lifecycle.md) takes it back in the end.
 

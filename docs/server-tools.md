@@ -49,7 +49,7 @@ Each tool has a rule: the agent roles allowed and the right its operator needs i
 | `send_message`, `report_progress`, `escalate` | director, manager, worker | `task.work` |
 | `read_messages` | director, manager, worker | `project.read` |
 | `write_logbook` | director | `task.work` |
-| `get_team`, `get_task` | director, manager | `project.read` |
+| `get_team`, `get_task`, `read_deliverable` | director, manager | `project.read` |
 | `create_subtask`, `assign_task`, `review_deliverable`, `resolve_failure`, `request_approval` | director, manager | `task.work` (for `merge_main`, also `approvals.request`, and the director only) |
 | `propose_plan` | director | `approvals.request` |
 | `propose_reorganization` | director, manager | `approvals.request` |

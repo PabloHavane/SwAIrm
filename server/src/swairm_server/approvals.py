@@ -29,6 +29,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.deliveries import NotReady, accepted
 from swairm_server.direction import seat_of
 from swairm_server.projects import RIGHTS, Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import (
@@ -36,7 +37,6 @@ from swairm_server.task_lifecycle import (
     Actor,
     promote_ready,
     return_to_team,
-    transition,
     would_finish,
 )
 from swairm_server.wakes import notify
@@ -350,11 +350,13 @@ def _execute(db: Session, project: Project, approval: Approval, actor: Actor) ->
         task = _held_task(db, approval)
         if task is None:
             raise _conflict("The task no longer waits for this decision.")
-        # The forge connector (#32) will merge this very commit here.
-        transition(db, task, "done", actor, "approved")
+        try:
+            accepted(db, task, approval.requested_by_id, actor, "approved")
+        except NotReady as error:
+            raise _conflict(str(error)) from None
     elif approval.kind != "merge_main":
         raise _conflict("Unknown kind of approval.")
-    # merge_main: the decision is recorded; the merge comes with the forge connector (#32).
+    # merge_main: the decision is recorded; a human merges on the forge (ADR 0003).
 
 
 # --- Deciding ------------------------------------------------------------------------

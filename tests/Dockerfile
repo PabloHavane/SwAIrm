@@ -19,6 +19,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=shared/pyproject.toml,target=shared/pyproject.toml \
     uv sync --locked --all-packages --no-install-workspace
 
+# Git, for the forge connector's tests.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 RUN groupadd --system --gid 10001 swairm \
     && useradd --system --uid 10001 --gid swairm --no-create-home --shell /usr/sbin/nologin swairm
 # The workspace packages come from the mounted sources, not from an install.

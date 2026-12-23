@@ -28,6 +28,7 @@ from swairm_server.db.models import (
     ProjectAgent,
     Task,
 )
+from swairm_server.deliveries import stop_merges
 from swairm_server.projects import INTERIM_ROLES
 from swairm_server.task_lifecycle import HELD, SYSTEM, OfferBook, transition
 from swairm_server.wakes import notify
@@ -179,6 +180,11 @@ def withdraw(
     return left
 
 
+def _places_of(db: Session, agents: Sequence[Agent]) -> list[uuid.UUID]:
+    ids = [agent.id for agent in agents]
+    return list(db.scalars(select(ProjectAgent.id).where(ProjectAgent.agent_id.in_(ids))))
+
+
 def _cancel_requests(db: Session, agents: Sequence[Agent], reason: str) -> None:
     """An emergency stop, or the end of a daemon, cancels what the agents were asking of
     humans (ADR 0006). Work they had accepted goes back to review."""
@@ -191,6 +197,7 @@ def _cancel_requests(db: Session, agents: Sequence[Agent], reason: str) -> None:
         )
         .order_by(Approval.id)
     ).all()
+    stop_merges(db, _places_of(db, agents))
     for request in requests:
         request.decision, request.decided_at = "cancelled", datetime.now(UTC)
         db.flush()

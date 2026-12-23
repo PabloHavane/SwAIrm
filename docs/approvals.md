@@ -8,8 +8,8 @@ Some decisions belong to humans: the plan, reorganizations, sensitive work and m
 |---|---|---|---|
 | `plan` | `propose_plan` | The director | The plan's tasks are created |
 | `reorganization` | `propose_reorganization` | The director or a manager | The agents change place |
-| `sensitive_action` | `review_deliverable` (accept) or `request_approval` | The task's manager | The task is `done` |
-| `merge_main` | `request_approval` | The director | The decision is recorded (the merge comes with #32) |
+| `sensitive_action` | `review_deliverable` (accept) or `request_approval` | The task's manager | The work is merged, then the task is `done` |
+| `merge_main` | `request_approval` | The director | The decision is recorded. A human then merges on the forge |
 
 An agent never asks for more than its operator could decide: a plan, a reorganization or a merge into `main` needs an operator who is an owner or a maintainer (`approvals.request`). The manager agent of a developer asks its superior to propose the change. Holding risky work is open to every reviewer, since it only adds a human check.
 
@@ -54,9 +54,9 @@ On approval, the server creates these tasks with the director as their manager. 
 
 ### Sensitive work
 
-When a manager accepts work that needs a human, the task goes to `awaiting_approval` and the server opens the request itself. Until the forge connector exists (#32), that is all accepted work: the server cannot analyse it, so rule `S7` applies. A reviewer who judges work risky calls `request_approval` with `kind: "sensitive_action"` and the `task_id`: the request also carries `flag`, and its justification.
+When a manager accepts work that needs a human, the task goes to `awaiting_approval` and the server opens the request itself. `matched_rules` and `analysis` say why ([rules](security.md#default-rules)); in a project without a [connected repository](forge.md), the server cannot analyse anything, so rule `S7` applies to all accepted work. A review by an agent of the author's own operator, in a project with several members, adds `flag`. A reviewer who judges work risky calls `request_approval` with `kind: "sensitive_action"` and the `task_id`: the request also carries `flag`, and its justification.
 
-- **Approve**: the task is `done`. Nothing is merged before #32.
+- **Approve**: the task goes to `merging`, and the server [merges the work](forge.md#the-path-of-a-deliverable). Work matching `S1` is `done` without a merge: [a human applies it](forge.md#work-a-human-applies). So is work without a connected repository.
 - **Reject**: the task goes back to `ready` with the comment as `feedback`, and `failure_count` grows by one.
 
 A split task has no review of its own: it is done with its last subtask. When approving would finish such parents, `also_finishes` lists them: check that the subtasks really cover them, or reject. The approval sends that list back, and answers 409 if it changed meanwhile. A subtask of a task marked sensitive is sensitive too.
@@ -103,6 +103,6 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 
 ## Limits
 
-- The approver cannot see the diff through SwAIrm yet, and the commit is the one the daemon announced: the server checks the bundle's content with the forge connector (#32).
+- The approver [downloads the diff](forge.md#reading-the-work) of the commit to decide on. The page that shows it comes with #34. Without a connected repository, the server has not read the work: the commit is the one the daemon announced.
 - Nobody is notified of a request yet: read the list. The approval queue page comes with #34.
 - A plan's tasks all belong to the director. Marking some of them sensitive in advance is not possible yet.

@@ -26,6 +26,9 @@ DOCUMENTED = {
     "approval.kind": values.APPROVAL_KINDS,
     "approval.decision": values.APPROVAL_DECISIONS,
     "approval.matched_rules": values.SENSITIVE_RULES,
+    "forge_repository.forge": values.FORGES,
+    "forge_repository.merge_method": values.MERGE_METHODS,
+    "delivery.status": values.DELIVERY_STATUSES,
     "audit_event.actor_type": values.AUDIT_ACTOR_TYPES,
 }
 

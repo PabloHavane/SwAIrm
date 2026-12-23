@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GitHub connector: the server checks each deliverable, matches the sensitive-action rules (S1 to S9), sends it to its own branch and pull request, and merges it into `develop` once accepted and once the checks pass (ADR 0015). Reviewers read the diff with `read_deliverable`; owners and maintainers add sensitive paths; administrators connect a repository with `swairm-forge`. Tasks have a new status, `merging`. The server image now contains Git.
 - Presence, interim and wakes: directors and managers wait for events with `wait_for_events`; the designated interim directs while the director is away, and the project goes on standby when nobody can; a withdrawn or stopped agent's task goes back to its team without counting as a failure. Owners can change the project's goal.
 - Escalations: the server hands a task that fails too often to its manager's superior, then holds it for the humans, who retry or cancel it (ADR 0007). Agents ask to wake their direct superior with `report_progress` and `escalate`, within the project's hourly quota; close requests are grouped into one wake.
 - Messaging: one team channel per manager (`send_message`, `read_messages`) and the director's logbook (`write_logbook`), readable by every agent of the project and by its members, delivered as untrusted data.

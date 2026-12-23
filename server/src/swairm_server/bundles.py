@@ -4,8 +4,8 @@ Bundles are too large for the daemon's WebSocket (64 KiB frames), so they travel
 over two routes, authenticated by the daemon token like the WebSocket:
 
 - ``GET  /api/daemon/tasks/{task_id}/base``: the base bundle a task workspace starts
-  from (ADR 0003). The forge connector (#32) stores one per project; until then the
-  server answers 404.
+  from (ADR 0003), written by the forge connector (``connector``). Without a connected
+  repository the server answers 404.
 - ``PUT  /api/daemon/tasks/{task_id}/work``: the agent's work on the task branch,
   sent regularly as work in progress and once on submission (``?final=true``). The
   server keeps the latest bundle per task for the forge connector, which checks it
@@ -31,6 +31,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from swairm_server import deliveries
 from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, authenticate_daemon
@@ -133,7 +134,7 @@ def _submitted(db: Session, assignment: Assignment, commit: str) -> None:
     if task.status == "assigned":
         transition(db, task, "in_progress", actor, "accepted")
     task.deliverable_ref = commit
-    submitted(db, task, actor)
+    submitted(db, task, actor, ready=deliveries.repository_of(db, task.project_id) is None)
 
 
 class UploadSlots:
@@ -267,7 +268,7 @@ def bundle_commit(path: Path) -> str | None:
     carries that branch and no other reference.
 
     What a human approves is named by it. It is the daemon's claim until the bundle is
-    unpacked, which only the forge connector does (#32)."""
+    unpacked, which only the forge connector does."""
     with path.open("rb") as bundle:
         header, end, _ = bundle.read(MAX_HEADER_BYTES).partition(b"\n\n")
     lines = header.split(b"\n")
@@ -303,7 +304,7 @@ def _keep(
     # Hashed before taking the audit chain's lock, which every audited write waits for.
     # Were the task given to another daemon meanwhile, the check below would refuse.
     held = _digest(target, size)
-    commit = bundle_commit(part) if final else None
+    commit = bundle_commit(part)
     if final and commit is None:
         raise HTTPException(422, "The final bundle must carry the task's branch, and only it.")
     with factory() as db, db.begin():
@@ -322,7 +323,9 @@ def _keep(
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)
         if commit is not None:
-            _submitted(db, assignment, commit)
+            if final:
+                _submitted(db, assignment, commit)
+            deliveries.received(db, db.get_one(Task, assignment.task_id), commit, final)
         record_event(
             db,
             actor_type="agent",

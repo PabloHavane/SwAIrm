@@ -20,6 +20,7 @@ TASK_STATUSES: Final = (
     "in_progress",
     "in_review",
     "awaiting_approval",
+    "merging",
     "done",
     "failed",
     "cancelled",
@@ -44,6 +45,17 @@ SENSITIVE_RULES: Final = (
 )
 # How far a failing task climbed (ADR 0007); it never goes down.
 TASK_ESCALATIONS: Final = ("none", "superior", "human")
+# Where a task's work stands between its bundle and the forge (docs/forge.md).
+DELIVERY_STATUSES: Final = (
+    "received",
+    "sending",
+    "checked",
+    "merging",
+    "merged",
+    "refused",
+)
+FORGES: Final = ("github",)
+MERGE_METHODS: Final = ("merge", "squash", "rebase")
 WAKE_KINDS: Final = ("progress", "escalation", "event")
 AUDIT_ACTOR_TYPES: Final = ("operator", "agent", "system")
 

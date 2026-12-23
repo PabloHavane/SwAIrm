@@ -49,6 +49,9 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     # Tasks that failed too often and wait for a human (docs/escalations.md).
     "escalations.read": EVERYONE,
     "escalations.decide": frozenset({"owner", "maintainer"}),
+    # Agents' work and the connected repository (docs/forge.md).
+    "deliverables.read": EVERYONE,
+    "project.set_patterns": frozenset({"owner", "maintainer"}),
     "members.read": EVERYONE,
     "members.invite": frozenset({"owner", "maintainer"}),
     "members.invite_owner": frozenset({"owner"}),

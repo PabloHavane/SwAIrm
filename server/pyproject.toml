@@ -9,8 +9,10 @@ dependencies = [
     "anyio>=4.16.0",
     "argon2-cffi>=25.1.0",
     "fastapi>=0.168.1",
+    "httpx2>=2.18.1",
     "mcp>=2.4.0",
     "psycopg[binary]>=3.3.10",
+    "pyjwt[crypto]>=2.15.1",
     "sqlalchemy>=2.1.10",
     "swairm-shared",
     "uvicorn>=0.58.0",
@@ -20,6 +22,7 @@ dependencies = [
 [project.scripts]
 swairm-audit = "swairm_server.audit:main"
 swairm-db = "swairm_server.db.setup:main"
+swairm-forge = "swairm_server.connector:main"
 swairm-operator = "swairm_server.operators:main"
 
 [build-system]

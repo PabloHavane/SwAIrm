@@ -16,3 +16,4 @@ One file per decision: `NNNN-short-title.md`, with three sections: Context, Deci
 - [0012 — Tasks are pushed to workers, not claimed](0012-tasks-pushed-to-workers.md)
 - [0013 — Directors and managers call the server for themselves, not for a task](0013-calls-by-directors-and-managers.md)
 - [0014 — The interim directs from the director's seat](0014-interim-directs-from-the-directors-seat.md)
+- [0015 — How accepted work is checked and merged](0015-merging-accepted-work.md)

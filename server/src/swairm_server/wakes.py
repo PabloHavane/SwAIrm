@@ -76,7 +76,8 @@ def take_wake(db: Session, agent_id: uuid.UUID, now: datetime | None = None) -> 
     first = next((r for r in waiting if allowed[r.from_agent_id]), None)
     if first is None or first.requested_at + project.wake_grouping_window > now:
         return []
-    # The agent wakes anyway: what waited beyond a quota costs nothing more.
+    # The agent wakes anyway: what waited beyond a quota goes with it. This wake counts for
+    # every sender whose requests it carries, so a quota limits deliveries, not only causes.
     for request in waiting:
         request.delivered_at = now
     db.flush()

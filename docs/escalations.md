@@ -14,7 +14,7 @@ Every failed attempt, every overdue task taken back and every returned deliverab
 
 - `task.escalation` records the step: `none`, `superior`, `human`. It never goes back.
 - A task climbs **one** agent level. A manager's own `escalate` decision counts as that step; escalated again, the task goes to the humans.
-- Subtasks start from their parent's `failure_count` and `escalation`: splitting restarts nothing.
+- Subtasks start from their parent's `escalation`, and from its `failure_count` or that of a `failed` sibling if it is higher: splitting restarts nothing.
 
 ## Tasks held for humans
 
@@ -26,7 +26,7 @@ No agent can retry, split or assign a task that is `failed` with `escalation = h
 | `POST /api/projects/{id}/escalations/{task_id}` | `{"decision": "retry", "comment": "..."}` or `"cancel"` |
 
 - `retry` gives the task a new round of `max_attempts`; the `comment` reaches the next worker as `feedback`. If it fails again, or its manager returns the work, it comes back to the humans.
-- `cancel` is final. Tasks that depend on a cancelled task stay `created`.
+- `cancel` is final. Tasks that depend on a cancelled task stay `created`. When the other subtasks of a split task are done, cancelling the last one finishes the split task: `cancelling_also_finishes` lists these tasks, and the decision must repeat the list in `also_finishes`, or the answer is 409.
 - The answer is 409 when the task no longer waits for a decision. The task's manager is woken by the decision.
 - `written_by_an_agent` holds the task's text: a user interface must show it as text only.
 
@@ -47,8 +47,8 @@ Both reach the **direct superior only**, chosen by the server. The text is store
 
 A wake is subject to two project settings:
 
-- **Quota** (`wake_quota`, 6 an hour): how many wakes an agent may cause. Its requests beyond the quota are not dropped: they wait for the next wake, whoever causes it, or for the quota to allow one.
-- **Grouping** (`wake_grouping_window`, 2 minutes): a wake happens once the first request that may cause it is that old, and delivers every request waiting for that superior. It counts as one wake for each agent.
+- **Quota** (`wake_quota`, 6 an hour): how many wakes an hour may carry an agent's requests. Requests beyond the quota are not dropped: they wait for the next wake, whoever causes it, or for the quota to allow one.
+- **Grouping** (`wake_grouping_window`, 2 minutes): a wake happens once the first request that may cause it is that old, and delivers every request waiting for that superior. It counts as one wake for every agent whose requests it carries, even if another caused it.
 
 The server's own events (a task failed or was escalated, a human decided) follow the grouping, not the quota.
 

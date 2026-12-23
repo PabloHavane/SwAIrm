@@ -151,6 +151,25 @@ def _finish_parent(db: Session, parent_id: uuid.UUID) -> None:
         transition(db, parent, "done", SYSTEM, "subtasks_done")
 
 
+def would_finish(db: Session, task: Task, to: str) -> list[uuid.UUID]:
+    """The split tasks that moving ``task`` to ``to`` (done or cancelled) would finish, with
+    no review of their own, from the nearest up: a human sees them before deciding."""
+    finished: list[uuid.UUID] = []
+    parent_id, child_id = task.parent_task_id, task.id
+    while parent_id is not None:
+        others = set(
+            db.scalars(
+                select(Task.status).where(Task.parent_task_id == parent_id, Task.id != child_id)
+            )
+        )
+        parent = db.get_one(Task, parent_id)
+        if (others | {to}) - {"cancelled"} != {"done"} or parent.status not in UNREVIEWED:
+            break
+        finished.append(parent_id)
+        to, child_id, parent_id = "done", parent_id, parent.parent_task_id
+    return finished
+
+
 def promote_ready(db: Session, project_ids: list[uuid.UUID]) -> int:
     """Move to ``ready`` the published tasks (they have a manager) of these projects
     whose dependencies are all ``done``, and whose parent waits for nothing either;
@@ -381,7 +400,8 @@ def _count_failure(db: Session, task: Task, actor: Actor, reason: str) -> str:
     if climbs:
         escalate_task(db, task, climbs, SYSTEM)
     elif to == "failed" or reason == "deadline_exceeded":
-        notify(db, task.manager_id, f"Task {task.id}: {reason}, now {to}.")
+        held = " It waits for a human's decision." if waits_for_humans(task) else ""
+        notify(db, task.manager_id, f"Task {task.id}: {reason}, now {to}.{held}")
     return to
 
 

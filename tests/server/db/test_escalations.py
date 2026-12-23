@@ -19,6 +19,7 @@ from swairm_server.db.models import AuditEvent, ProjectAgent, Task, WakeRequest
 from swairm_server.task_lifecycle import (
     SYSTEM,
     WORK_DEADLINE_SECONDS,
+    Actor,
     release_overdue,
     report_failure,
     return_to_team,
@@ -130,6 +131,26 @@ def test_returned_work_climbs_too(engine: Engine, team: Team, director: uuid.UUI
     assert (task.status, task.escalation, task.manager_id) == ("failed", "superior", director)
 
 
+def test_once_humans_took_over_every_new_failure_comes_back_to_them(
+    engine: Engine, team: Team
+) -> None:
+    held = {"escalation": "human", "failure_count": 9, "assignee_id": team.worker_id}
+    agent = Actor("agent", team.manager_id, "manager-1")
+    human = Actor("operator", team.manager_id, "Ada")
+    for actor, status in ((agent, "failed"), (human, "ready")):
+        task_id = _task(engine, team, status="in_review", **held)
+        with Session(engine) as db, db.begin():
+            return_to_team(db, db.get_one(Task, task_id), actor)
+        task = _status(engine, task_id)
+        assert (task.status, task.escalation) == (status, "human")
+    # A human's retry gives one round of attempts, no more.
+    retried = _fail(engine, team, _task(engine, team, status="ready", **held), 2)
+    assert (retried.status, retried.escalation) == ("ready", "human")
+    retried = _fail(engine, team, retried.id)
+    assert (retried.status, retried.escalation) == ("failed", "human")
+    assert "human's decision" in _wakes(engine, team.manager_id)[-1].reason
+
+
 def test_an_abandoned_task_wakes_its_manager(engine: Engine, team: Team) -> None:
     task_id = _task(engine, team, status="in_progress", assignee_id=team.worker_id)
     late = datetime.now(UTC) + timedelta(seconds=WORK_DEADLINE_SECONDS + 60)
@@ -182,6 +203,17 @@ def test_a_subtask_starts_from_its_parents_step(
     assert (task.failure_count, task.escalation) == (7, "superior")
 
 
+def test_a_subtask_starts_from_the_count_of_a_failed_sibling(
+    client: TestClient, engine: Engine, team: Team
+) -> None:
+    parent = _task(engine, team, status="failed", failure_count=3)
+    _task(engine, team, status="failed", failure_count=5, parent_task_id=parent)
+    created = Manager(client, team).ok(
+        "create_subtask", parent_task_id=str(parent), title="t", description="d"
+    )
+    assert _status(engine, uuid.UUID(created["task_id"])).failure_count == 5
+
+
 # --- Humans --------------------------------------------------------------------------
 
 
@@ -216,6 +248,11 @@ def test_only_an_owner_or_a_maintainer_decides(world: World, engine: Engine) -> 
     row = _status(engine, uuid.UUID(task))
     assert (row.attempt_count, row.failure_count, row.feedback) == (0, 9, "Use the new API")
     assert row.escalation == "human"
+    with Session(engine) as db:
+        event = db.scalars(
+            select(AuditEvent).where(AuditEvent.action == "escalation.resolved")
+        ).one()
+    assert (event.actor_type, event.actor_name, event.details) == ("operator", "mia", body)
     # Settled: a second decision has nothing to decide.
     assert world.api.call(world.users["ada"], "POST", f"{base}/{task}", body).status_code == 409
     assert world.api.call(world.users["ada"], "GET", base).json() == []
@@ -232,6 +269,21 @@ def test_humans_cancel_only_what_reached_them(world: World, engine: Engine) -> N
     assert world.api.call(world.users["ada"], "POST", unknown, cancel).status_code == 404
 
 
+def test_a_human_sees_what_cancelling_would_finish(world: World, engine: Engine) -> None:
+    parent = _held(world, engine, escalation="none", failure_count=3)
+    _held(world, engine, status="done", parent_task_id=uuid.UUID(parent))
+    held = _held(world, engine, parent_task_id=uuid.UUID(parent))
+    base, ada = f"/api/projects/{world.project}/escalations", world.users["ada"]
+    (listed,) = world.api.call(ada, "GET", base).json()
+    assert listed["cancelling_also_finishes"] == [parent]
+    body: dict[str, Any] = {"decision": "cancel"}
+    assert world.api.call(ada, "POST", f"{base}/{held}", body).status_code == 409
+    assert _status(engine, uuid.UUID(held)).status == "failed"
+    body["also_finishes"] = [parent]
+    assert world.api.call(ada, "POST", f"{base}/{held}", body).status_code == 200
+    assert _status(engine, uuid.UUID(parent)).status == "done"
+
+
 # --- Wakes ---------------------------------------------------------------------------
 
 
@@ -246,6 +298,14 @@ def test_an_agent_wakes_its_direct_superior_only(
     ]
     assert [(w.kind, w.reason) for w in _wakes(engine, director)] == [
         ("escalation", "Two plans conflict")
+    ]
+    with Session(engine) as db:
+        asked = db.scalars(
+            select(AuditEvent).where(AuditEvent.action == "wake.requested").order_by(AuditEvent.id)
+        ).all()
+    assert [(e.actor_name, e.details) for e in asked] == [
+        ("worker-1", {"kind": "progress", "message": "Half done"}),
+        ("manager-1", {"kind": "escalation", "message": "Two plans conflict"}),
     ]
     assert "no superior" in Manager(client, team, director).refused("escalate", reason="x")
 

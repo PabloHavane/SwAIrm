@@ -55,7 +55,7 @@ Then set it in `.env`, for example `FORWARDED_ALLOW_IPS=172.18.0.1`, and restart
 
 ## Connection limits
 
-The server's [rate limits](authentication.md) count requests per client address. They do not see a client that opens connections and sends nothing, so the proxy and uvicorn bound these. The values are provisional technical limits.
+The server's [rate limits](authentication.md) count requests per client address. They do not see a client that opens connections and sends nothing, or slowly, so the proxy, uvicorn and the server bound these. The values are provisional technical limits.
 
 | Where | Option | Effect |
 |---|---|---|
@@ -63,14 +63,15 @@ The server's [rate limits](authentication.md) count requests per client address.
 | Caddy | `read_body 10m` | The same for request bodies. Keep it above the 5 minutes the server gives an upload. No limit by default |
 | Caddy | `idle 2m` | Closes a connection without a request for that long. Caddy's default is 5 minutes |
 | Caddy | `max_header_size 16KB` | Refuses larger headers (431) |
-| Caddy | `max_conns_per_host 400` | At most 400 connections to the server at once, WebSockets included. No limit by default |
+| Caddy | `max_conns_per_host 400` | At most 400 requests in progress to the server, WebSocket handshakes included; the next ones wait for a place. An open WebSocket no longer counts. No limit by default |
+| Server | 20 seconds and 1 MiB per request body | Answers 408 to a body that takes longer, 413 to a larger one, before it even checks who is calling. An upload of work has [its own limits](daemon-protocol.md), once the daemon is authenticated |
 | uvicorn | `--limit-concurrency 512` | Beyond 512 connections, answers 503 to HTTP requests at once. Open WebSockets count, but a WebSocket handshake is not refused by it |
 | uvicorn | `--timeout-keep-alive 5` | Closes a connection without a request for 5 seconds |
-| uvicorn | `--h11-max-incomplete-event-size 16384` | Refuses request headers over 16 KiB |
+| uvicorn | `--h11-max-incomplete-event-size 16384` | Refuses request headers over 16 KiB, with `--http h11` |
 
-The uvicorn options are in `server/Dockerfile`. Its limit stays above Caddy's, so that the health check still gets an answer when the proxy uses all its connections.
+The uvicorn options are in `server/Dockerfile`. Its limit stays above Caddy's, so that requests alone, at the proxy's limit, leave room for the health check.
 
-- Each daemon and each open dashboard holds one connection. For more than a few hundred, raise both limits, and keep uvicorn's higher.
+- Each connected daemon and each open dashboard holds one WebSocket, which only uvicorn's limit counts. They are authenticated before they are kept open. With more than about a hundred, raise `--limit-concurrency` by as many: past it, requests get 503, the health check included.
 - uvicorn has no timeout for request headers: the proxy's is the only one. This is one more reason never to expose port 8000.
 - Caddy's documentation lists no cap on the connections of clients themselves, and does not say whether `read_body` applies to an open WebSocket. If it closes one, daemons and dashboards reconnect by themselves. To cap connections per address, use the machine's firewall.
 

@@ -45,4 +45,4 @@ ENV PATH="/app/.venv/bin:${PATH}" \
 USER 10001:10001
 EXPOSE 8000
 # Bounds on connections and on unfinished requests (docs/tls.md, "Connection limits").
-CMD ["uvicorn", "swairm_server.app:app", "--host", "0.0.0.0", "--port", "8000", "--ws", "websockets-sansio", "--ws-max-size", "65536", "--limit-concurrency", "512", "--timeout-keep-alive", "5", "--h11-max-incomplete-event-size", "16384"]
+CMD ["uvicorn", "swairm_server.app:app", "--host", "0.0.0.0", "--port", "8000", "--http", "h11", "--ws", "websockets-sansio", "--ws-max-size", "65536", "--limit-concurrency", "512", "--timeout-keep-alive", "5", "--h11-max-incomplete-event-size", "16384"]

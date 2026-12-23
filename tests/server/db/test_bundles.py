@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
-from swairm_server import bundles
+from swairm_server import body_limits, bundles
 from swairm_server.app import create_app
 from swairm_server.auth import CSRF_HEADER, AuthSettings
 from swairm_server.bundles import BundleStore
@@ -275,6 +275,18 @@ def _stalled_put(
         },
     )
     codes.append(response.status_code)
+
+
+def test_an_upload_has_its_own_limits(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(body_limits, "BODY_SECONDS", 0.2)
+    monkeypatch.setattr(body_limits, "BODY_BYTES", 5)
+    release, codes = threading.Event(), list[int]()
+    slow = threading.Thread(target=_stalled_put, args=(setup, setup.task_id, release, codes))
+    slow.start()
+    time.sleep(1)
+    release.set()
+    slow.join(10)
+    assert codes == [204]
 
 
 def test_a_stalled_upload_is_cut_and_leaves_nothing(

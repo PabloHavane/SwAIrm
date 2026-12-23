@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Slow and numerous connections are bounded: uvicorn's limits in the server image, and timeouts and a cap in the documented Caddy configuration.
+- Slow and numerous connections are bounded: uvicorn's limits in the server image, and timeouts and a cap in the documented Caddy configuration. The server gives a request body 20 seconds and 1 MiB, bundle uploads aside.
 - Development guide: how to use Claude Code cloud sessions, which settings apply in each kind of session, and what protects `main` there.
 - Security reviewer agent: findings on contributor tooling block only on a realistic exploitation path within the guards' documented scope; unverified assumptions never block; one re-review after fixes.
 - Session guard: `gh api` is allowed read-only on this repository's endpoints (any method, field, input, header, host or GraphQL option is refused), `gh` filters mentioning `env` are refused, and a `gh` word given as text to a read-only program (`grep -rn gh docs`) is no longer refused.

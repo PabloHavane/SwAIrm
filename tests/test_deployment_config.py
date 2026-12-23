@@ -98,12 +98,15 @@ def test_connections_are_bounded_by_uvicorn_and_the_documented_proxy() -> None:
     body = re.search(r"^\s*read_body (\d+)m$", proxy, flags=re.MULTILINE)
 
     assert upstream and header and body
-    # The health check keeps an answer when the proxy uses all its connections.
+    # Requests alone, at the proxy's limit, leave room for the health check.
     assert 0 < int(upstream[1]) < _uvicorn_option("--limit-concurrency") <= 1024
     assert int(header[1]) <= 30
     assert int(body[1]) * 60 > UPLOAD_SECONDS
     assert _uvicorn_option("--timeout-keep-alive") <= 30
     assert _uvicorn_option("--h11-max-incomplete-event-size") <= 65536
+    # The option above only holds with this parser.
+    dockerfile = (ROOT / "server" / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--http", "h11"' in dockerfile
     assert _uvicorn_option("--ws-max-size") == 65536
 
 

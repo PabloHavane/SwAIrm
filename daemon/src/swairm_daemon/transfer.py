@@ -13,11 +13,15 @@ Like the WebSocket, the transfer goes out to the configured server only: HTTPS
 with certificate checks, no redirect followed, sizes capped.
 """
 
+import contextlib
 import http.client
 import json
 import os
+import socket
 import ssl
+import threading
 import uuid
+import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.metadata import version
@@ -49,7 +53,11 @@ class TransferError(Exception):
     """A transfer failed; it may succeed later (network, server busy)."""
 
 
-_PASSING = frozenset({408, 409, 429})
+_PASSING = frozenset({409, 429})
+
+
+class TransferTimedOut(TransferError):
+    """The server gave up waiting for the upload: the link is too slow for it."""
 
 
 class TransferRefused(TransferError):
@@ -91,6 +99,31 @@ class Transfer:
     port: int | None
     token: str = field(repr=False)
     connect: Connect = _https
+    _open: weakref.WeakSet[http.client.HTTPConnection] = field(
+        default_factory=weakref.WeakSet, repr=False
+    )
+    _cut: bool = False
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def cut(self) -> None:
+        """An emergency stop: end the transfers in progress, and start no other."""
+        with self._lock:
+            self._cut = True
+            sockets = [connection.sock for connection in self._open]
+        for sock in sockets:
+            if sock is not None:
+                with contextlib.suppress(OSError):
+                    # The plain socket's own method: ``SSLSocket.shutdown`` drops the
+                    # encryption first, while another thread may still be writing.
+                    socket.socket.shutdown(sock, socket.SHUT_RDWR)
+
+    def _start(self, connection: http.client.HTTPConnection) -> None:
+        """Connect, unless a stop came first or meanwhile."""
+        connection.connect()
+        with self._lock:
+            if self._cut:
+                raise ConnectionAbortedError("stopped")
+            self._open.add(connection)
 
     def _request(
         self,
@@ -106,11 +139,15 @@ class Transfer:
             headers["Content-Type"] = content_type
         connection = self.connect(self.host, self.port)
         try:
+            self._start(connection)
             connection.request(method, path, body=body, headers=headers)
             response = connection.getresponse()
         except (OSError, http.client.HTTPException) as error:
             connection.close()
             raise TransferError(f"{method} {path} failed: {type(error).__name__}") from error
+        if response.status == 408:
+            connection.close()
+            raise TransferTimedOut(f"{method} {path}: the server answered 408")
         if response.status in _PASSING or response.status >= 500:
             # Server busy, a slot still held by a cut upload, or a slow link: may pass.
             connection.close()

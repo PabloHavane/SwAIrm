@@ -221,7 +221,7 @@ def local_control(
     except WorkspaceError as error:
         _log.error("%s: no tool will be served until it is fixed.", error)
         return LocalControl(None), None
-    control = LocalControl(policy, abandon_workspace=workspaces.abandon)
+    control = LocalControl(policy, abandon_workspace=workspaces.abandon, cut_transfers=transfer.cut)
     tasks = Tasks(control, workspaces, transfer)
     control.send_work_in_progress = tasks.mark_withdrawn
     return control, tasks

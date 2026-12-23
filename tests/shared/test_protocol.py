@@ -1,16 +1,20 @@
 """Every message is validated; anything outside the schemas is refused."""
 
 import json
+import re
 import uuid
 
 import pytest
+from pydantic import ValidationError
 
 from swairm_shared import protocol
 from swairm_shared.protocol import (
+    NOT_IN_A_TITLE,
     Hello,
     Ping,
     Pong,
     ProtocolError,
+    TaskOffer,
     Welcome,
     parse_daemon_message,
     parse_server_message,
@@ -161,3 +165,26 @@ def test_a_task_offer_is_not_a_daemon_message() -> None:
     )
     with pytest.raises(ProtocolError):
         parse_daemon_message(frame)
+
+
+@pytest.mark.parametrize(
+    "sign",
+    [
+        "\x1b",
+        "\x9b",
+        "\u2028",
+        "\u202e",
+        "\u2066",
+        "\u200b",
+        "\n",
+        "\u00ad",
+        "\u3164",
+        "\U000e0041",
+    ],
+)
+def test_a_title_cannot_disguise_itself(sign: str) -> None:
+    fields = {"task_id": uuid.uuid4(), "agent_name": "a", "agent_email": "a@b.c", "description": ""}
+    with pytest.raises(ValidationError):
+        TaskOffer.model_validate({**fields, "title": f"Fix{sign}it"})
+    clean = re.sub(NOT_IN_A_TITLE, " ", f"Fix{sign}it")
+    assert TaskOffer.model_validate({**fields, "title": clean}).title == "Fix it"

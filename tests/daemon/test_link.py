@@ -7,7 +7,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from websockets.datastructures import Headers
@@ -109,15 +109,18 @@ async def test_reports_stay_below_the_servers_limit() -> None:
         await session(channel, outbox=outbox, clock=lambda: 0.0, wait_urgent=_stop_after(1, []))
 
     sent = [protocol.parse_daemon_message(m).type for m in channel.sent]
-    assert sent.count("report") == link.REFUSALS_PER_MINUTE
-    assert len(outbox) == 40 - link.REFUSALS_PER_MINUTE
+    assert sent.count("report") == link.OTHER_REPORTS_PER_MINUTE
+    assert len(outbox) == 40 - link.OTHER_REPORTS_PER_MINUTE
 
 
-async def test_a_refusal_flood_does_not_delay_an_emergency_stop() -> None:
-    """Once refusals have spent their budget, a command still leaves at once."""
+@pytest.mark.parametrize("event", ["tool_refused", "task_refused"])
+async def test_a_flood_does_not_delay_an_emergency_stop(
+    event: Literal["tool_refused", "task_refused"],
+) -> None:
+    """Once the other reports have spent their budget, a command still leaves at once."""
     outbox = Outbox()
     for _ in range(40):
-        outbox.put(Report(event="tool_refused", reason="tool_not_allowed"))
+        outbox.put(Report(event=event, reason="tool_not_allowed"))
     channel = Script(WELCOME, PONG, PONG)
     waits: list[float] = []
 
@@ -134,8 +137,8 @@ async def test_a_refusal_flood_does_not_delay_an_emergency_stop() -> None:
 
     reports = [protocol.parse_daemon_message(m) for m in channel.sent]
     events = [m.event for m in reports if isinstance(m, Report)]
-    assert events[link.REFUSALS_PER_MINUTE] == "emergency_stop"
-    assert events.count("tool_refused") == link.REFUSALS_PER_MINUTE
+    assert events[link.OTHER_REPORTS_PER_MINUTE] == "emergency_stop"
+    assert events.count(event) == link.OTHER_REPORTS_PER_MINUTE
 
 
 async def test_unsent_reports_wait_for_the_next_connection() -> None:

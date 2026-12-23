@@ -23,6 +23,7 @@ from swairm_server.db.models import (
     Agent,
     Approval,
     Daemon,
+    Delivery,
     Membership,
     Project,
     ProjectAgent,
@@ -280,13 +281,17 @@ def _projects_of(db: Session, daemon_id: uuid.UUID) -> list[uuid.UUID]:
 
 
 def _still_engaged() -> ColumnElement[bool]:
-    """Whether an agent still holds a task or waits for a human's decision."""
+    """Whether an agent still holds a task, waits for a human's decision, or accepted work
+    that is not merged yet."""
     return exists().where(
         ProjectAgent.agent_id == Agent.id,
         or_(
             exists().where(Task.assignee_id == ProjectAgent.id, Task.status.in_(HELD)),
             exists().where(
                 Approval.requested_by_id == ProjectAgent.id, Approval.decision == "pending"
+            ),
+            exists().where(
+                Delivery.accepted_by_id == ProjectAgent.id, Delivery.status == "merging"
             ),
         ),
     )

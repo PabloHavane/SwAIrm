@@ -46,6 +46,8 @@ The workspace is written by the agent, which may be prompt-injected, and Git its
   - the local config differs from the one the daemon wrote;
   - any of these files exist: `hooks`, `commondir`, `shallow`, `config.worktree`, `info/attributes`, `info/grafts`, `objects/info/alternates`, `objects/info/http-alternates`.
 
+An error that is not the workspace's fault (a file that Git removed during the check, no file descriptor left, a disk error) does not end the task: the daemon checks again at the next tick. Nothing is sent meanwhile, and the daemon's log says why: if it goes on, look at the workspace.
+
 The agent must not change the workspace's Git configuration. If it does, the daemon refuses to send its work, and the task ends for good ([Work in progress](daemon-protocol.md#work-in-progress)).
 
 ## Bundles of the agent's work

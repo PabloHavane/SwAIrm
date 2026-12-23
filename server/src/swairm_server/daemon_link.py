@@ -67,14 +67,20 @@ def _check_token(factory: sessionmaker[Session], token: str) -> uuid.UUID | None
         return daemon.id if daemon is not None else None
 
 
+def _lock_live(db: Session, daemon_id: uuid.UUID) -> Daemon | None:
+    """The daemon once the audit chain's lock is held; None if it was revoked meanwhile."""
+    lock_chain(db)
+    daemon = db.get(Daemon, daemon_id, populate_existing=True)
+    return None if daemon is None or daemon.revoked_at is not None else daemon
+
+
 def _record_report(
     factory: sessionmaker[Session], daemon_id: uuid.UUID, report: Report, book: OfferBook
 ) -> None:
     """Audit a local policy report, on behalf of the daemon's operator; an answer to an
     offer also moves the offered task, if it is one of this daemon's."""
     with factory() as db, db.begin():
-        daemon = db.get(Daemon, daemon_id)
-        if daemon is None or daemon.revoked_at is not None:
+        if (daemon := _lock_live(db, daemon_id)) is None:
             return
         details = {
             key: str(value)
@@ -103,8 +109,8 @@ def _record_hello(
     factory: sessionmaker[Session], daemon_id: uuid.UUID, hello: Hello, book: OfferBook
 ) -> None:
     with factory() as db, db.begin():
-        lock_chain(db)
-        daemon_connected(db, daemon_id, hello.status, book)
+        if _lock_live(db, daemon_id) is not None:
+            daemon_connected(db, daemon_id, hello.status, book)
 
 
 def _turn(
@@ -118,7 +124,8 @@ def _turn(
     with factory() as db, db.begin():
         # The audit chain first, then task rows (lock_chain). This also serializes
         # assignment, so two connections cannot both see a worker idle.
-        lock_chain(db)
+        if _lock_live(db, daemon_id) is None:
+            return []
         heartbeat(db, daemon_id)
         expire_offers(db)
         release_overdue(db)

@@ -9,14 +9,29 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from swairm_server import daemon_link
 from swairm_server.app import create_app
 from swairm_server.auth import CSRF_HEADER, AuthSettings
 from swairm_server.bundles import BundleStore
-from swairm_server.db.models import Approval, AuditEvent, Daemon, Project, ProjectAgent, Task
-from swairm_server.direction import daemon_commanded, daemon_connected, interim_candidates
+from swairm_server.db.models import (
+    Approval,
+    AuditEvent,
+    Daemon,
+    Delivery,
+    Project,
+    ProjectAgent,
+    Task,
+)
+from swairm_server.direction import (
+    daemon_commanded,
+    daemon_connected,
+    daemon_revoked,
+    interim_candidates,
+)
 from swairm_server.task_lifecycle import OfferBook, assign_for_daemon, release_overdue
+from swairm_shared.protocol import Hello, Report
 from tests.server.db.test_bundles import LIMITS
 from tests.server.db.test_daemons import PASSWORD
 from tests.server.db.test_direction import Cast, _beat, _presence, cast
@@ -146,6 +161,48 @@ def test_a_revocation_ends_everything_even_after_a_withdrawal(
     with Session(engine) as db:
         assert db.scalars(select(Approval.decision)).one() == "cancelled"
         assert db.scalars(select(Daemon.revoked_at)).all().count(None) == 1
+
+
+@pytest.mark.parametrize("settled_by", ["revocation", "heartbeat"])
+def test_a_revocation_cancels_the_merges_its_agents_accepted(
+    client: TestClient, engine: Engine, cast: Cast, settled_by: str
+) -> None:
+    """Also when only another daemon's heartbeat is left to settle it."""
+    task_id = _task(engine, cast.bob, status="merging", assignee_id=cast.bob.worker_id)
+    with Session(engine) as db, db.begin():
+        db.add(
+            Delivery(
+                task_id=task_id,
+                project_id=cast.bob.project_id,
+                commit_sha="a" * 40,
+                final=True,
+                status="merging",
+                accepted_by_id=cast.interim,
+                accepted_at=datetime.now(UTC),
+            )
+        )
+    assert _hold(client, cast.bob, "withdrawn") == 200
+    assert _status(engine, task_id).status == "merging"
+    with Session(engine) as db, db.begin():
+        db.get_one(Daemon, cast.bob.daemon_id).revoked_at = datetime.now(UTC)
+    if settled_by == "revocation":
+        with Session(engine) as db, db.begin():
+            daemon_revoked(db, cast.bob.daemon_id)
+    else:
+        _beat(engine, cast.ada)
+    assert _status(engine, task_id).status == "in_review"
+
+
+def test_a_revoked_daemon_says_nothing_more(engine: Engine, cast: Cast) -> None:
+    """Its last messages may still wait for the lock when its token is revoked."""
+    with Session(engine) as db, db.begin():
+        db.get_one(Daemon, cast.bob.daemon_id).revoked_at = datetime.now(UTC)
+        daemon_revoked(db, cast.bob.daemon_id)
+    factory, book = sessionmaker(engine), OfferBook()
+    hello = Hello(protocol=1, daemon_version="0.1.0", status="online")
+    daemon_link._record_hello(factory, cast.bob.daemon_id, hello, book)
+    daemon_link._record_report(factory, cast.bob.daemon_id, Report(event="resumed"), book)
+    assert _presence(engine, cast.bob.worker_id) == "stopped"
 
 
 def test_a_held_daemon_that_was_silent_comes_back_held(

@@ -234,6 +234,8 @@ def build_router() -> APIRouter:
         """
         factory: sessionmaker[Session] = request.app.state.sessions
         with factory() as db, db.begin():
+            # Before the daemon's row, as everywhere else: no deadlock with its reports.
+            lock_chain(db)
             daemon = db.scalar(
                 select(Daemon)
                 .where(Daemon.id == daemon_id, Daemon.operator_id == current.operator_id)

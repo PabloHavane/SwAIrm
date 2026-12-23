@@ -37,7 +37,7 @@ The answer is 204, also when the daemon was already revoked.
 
 1. The server sets `revoked_at` and records a `daemon.revoked` audit event, in one transaction, and commits it.
 2. It then closes every live connection of that daemon. Since the revocation is already committed, a reconnection attempt finds the token revoked.
-3. Last, its agents' tasks go back to their teams, and their pending requests to humans and their merges are cancelled. If this fails, the revocation stands: send the request again.
+3. Last, its agents' tasks go back to their teams, and their pending requests to humans and their merges are cancelled. If this fails, the revocation stands, and the next heartbeat of another daemon of the same projects does it; sending the request again does it too.
 
 Revocation is final. A database trigger refuses to change `revoked_at` once it is set, whoever runs the update, the table owner included. The same trigger protects revoked operator sessions.
 

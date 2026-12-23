@@ -64,7 +64,7 @@ The server's [rate limits](authentication.md) count requests per client address.
 | Caddy | `idle 2m` | Closes a connection without a request for that long. Caddy's default is 5 minutes |
 | Caddy | `max_header_size 16KB` | Refuses larger headers (431) |
 | Caddy | `max_conns_per_host 400` | At most 400 requests in progress to the server, WebSocket handshakes included; the next ones wait for a place. An open WebSocket no longer counts. No limit by default |
-| Server | 20 seconds and 1 MiB per request body | Answers 408 to a body that takes longer, 413 to a larger one, before it even checks who is calling. An upload of work has [its own limits](daemon-protocol.md), once the daemon is authenticated |
+| Server | 20 seconds and 1 MiB per request body | Answers 408 to a body that takes longer, 413 to a larger one, before it even checks who is calling. When it answers without reading the whole body, it closes the connection. An upload of work has [its own limits](daemon-protocol.md), once the daemon is authenticated |
 | uvicorn | `--limit-concurrency 512` | Beyond 512 connections, answers 503 to HTTP requests at once. Open WebSockets count, but a WebSocket handshake is not refused by it |
 | uvicorn | `--timeout-keep-alive 5` | Closes a connection without a request for 5 seconds |
 | uvicorn | `--h11-max-incomplete-event-size 16384` | Refuses request headers over 16 KiB, with `--http h11` |

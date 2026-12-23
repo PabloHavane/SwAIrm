@@ -32,9 +32,17 @@ def own_limits(scope: Scope | dict[str, Any], seconds: float) -> None:
         limits.deadline, limits.max_bytes = anyio.current_time() + seconds, None
 
 
+def _declares_body(scope: Scope) -> bool:
+    return any(
+        name == b"transfer-encoding" or (name == b"content-length" and value.strip() != b"0")
+        for name, value in scope["headers"]
+    )
+
+
 class BodyLimits:
     """ASGI middleware: past a limit, the application sees a disconnection and the client
-    gets 408 or 413."""
+    gets 408 or 413. A connection whose body was not read to its end is closed after the
+    answer."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -70,6 +78,10 @@ class BodyLimits:
             nonlocal started
             if refusal is not None and not started:
                 return
+            if not started and not complete and _declares_body(scope):
+                # Answered without reading it all: do not wait for the rest.
+                headers = [*message.get("headers", ()), (b"connection", b"close")]
+                message = {**message, "headers": headers}
             started = True
             await send(message)
 

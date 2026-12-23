@@ -122,6 +122,38 @@ async def test_the_deadline_ends_with_the_body() -> None:
     assert client.answers[0]["status"] == 200
 
 
+@pytest.mark.parametrize(
+    ("header", "closed"),
+    [
+        ((b"content-length", b"900"), True),
+        ((b"transfer-encoding", b"chunked"), True),
+        (None, False),
+    ],
+)
+async def test_an_answer_does_not_wait_for_an_unread_body(
+    header: tuple[bytes, bytes] | None, closed: bool
+) -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await _answer(send, 403)
+
+    scope, client = _scope(), Client(wait=30)
+    scope["headers"] += [header] if header else []
+    await BodyLimits(app)(scope, client.receive, client.send)
+    assert client.answers[0]["status"] == 403
+    assert ((b"connection", b"close") in client.answers[0]["headers"]) is closed
+
+
+async def test_a_body_read_to_its_end_keeps_the_connection() -> None:
+    async def app(scope: Scope, receive: Receive, send: Send) -> None:
+        await _read(receive)
+        await _answer(send, 200)
+
+    scope, client = _scope(), Client(wait=0)
+    scope["headers"] += [(b"content-length", b"2")]
+    await BodyLimits(app)(scope, client.receive, client.send)
+    assert client.answers[0]["headers"] == []
+
+
 async def test_an_applications_own_failure_is_not_hidden() -> None:
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         raise RuntimeError("bug")

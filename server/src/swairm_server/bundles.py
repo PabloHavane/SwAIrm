@@ -222,9 +222,9 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
         target = storage().work(assignment.task_id)
         part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
         slots.acquire(assignment.daemon_id, assignment.task_id)
-        # The upload has its own deadline and size, below.
-        body_limits.own_limits(request.scope, UPLOAD_SECONDS + 10)
         try:
+            # The upload has its own deadline and size, below.
+            body_limits.own_limits(request.scope, UPLOAD_SECONDS + 10)
             try:
                 with anyio.fail_after(UPLOAD_SECONDS):
                     size, digest = await _receive(request, part, int(length))

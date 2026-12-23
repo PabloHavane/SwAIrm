@@ -201,7 +201,9 @@ class CurrentSession:
     token: str
 
 
-def _load_session(db: Session, token: str | None) -> OperatorSession | None:
+def peek_session(db: Session, token: str | None) -> OperatorSession | None:
+    """The valid session of this token, without counting as activity: a page left open does
+    not keep its operator signed in."""
     if not token or len(token) > 128:
         return None
     row = db.scalar(select(OperatorSession).where(OperatorSession.token_hash == token_hash(token)))
@@ -213,7 +215,12 @@ def _load_session(db: Session, token: str | None) -> OperatorSession | None:
         or row.last_seen_at + SESSION_IDLE_TIMEOUT <= now
     ):
         return None
-    if now - row.last_seen_at >= LAST_SEEN_RESOLUTION:
+    return row
+
+
+def _load_session(db: Session, token: str | None) -> OperatorSession | None:
+    row, now = peek_session(db, token), datetime.now(UTC)
+    if row is not None and now - row.last_seen_at >= LAST_SEEN_RESOLUTION:
         row.last_seen_at = now
     return row
 

@@ -31,6 +31,7 @@ from swairm_server.analysis import (
     Change,
     analyse,
     named_by_ci,
+    normalized,
     secrets_in,
 )
 from swairm_shared.protocol import MAX_BASE_BUNDLE_BYTES, MAX_BUNDLE_BYTES, TASK_REF
@@ -486,6 +487,10 @@ def _check_history(git_dir: Path, author: Identity) -> None:
         raise WorkRefused("Every commit must be made under the agent's own Git identity.")
 
 
+def _oversized(path: str) -> bool:
+    return len(path) > MAX_PATH_CHARS or path.count("/") > MAX_PATH_DEPTH
+
+
 def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
     diff = ("diff-tree", "-r", *_DIFF)
     new = (TASK_REF, f"^{TARGET_REF}")
@@ -497,10 +502,8 @@ def _analyse(git_dir: Path, base: str, rules: Rules) -> Checked:
     )
     if len(net) > MAX_FILES or len(history) > MAX_FILES:
         raise TooLarge("too many files")
-    if any(
-        len(change.path) > MAX_PATH_CHARS or change.path.count("/") > MAX_PATH_DEPTH
-        for change in history
-    ):
+    # As written, then in the form the rules read.
+    if any(_oversized(change.path) or _oversized(normalized(change.path)) for change in history):
         raise WorkRefused("A path is too long or too deep.")
     raw = _raw_commits(git_dir, commits)
     if any(b"\nencoding " in commit.partition(b"\n\n")[0] for commit in raw):

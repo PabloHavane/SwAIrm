@@ -18,9 +18,11 @@ from swairm_server import (
     connector,
     daemon_link,
     daemons,
+    dashboard,
     deliveries,
     escalations,
     messaging,
+    pages,
     projects,
 )
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
@@ -99,6 +101,8 @@ def create_app(
     app.include_router(approvals.build_router())
     app.include_router(messaging.build_router())
     app.include_router(escalations.build_router())
+    app.include_router(dashboard.build_router())
+    app.include_router(pages.build_router())
     # The agents' MCP tools, relayed by daemons (docs/server-tools.md).
     app.router.routes.append(Route(MCP_PATH, mcp_endpoint, methods=["POST"]))
 

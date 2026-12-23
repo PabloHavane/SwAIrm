@@ -7,11 +7,12 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from swairm_server import repository
-from swairm_server.analysis import secrets_in
+from swairm_server.analysis import Analysis, analyse, secrets_in
 from swairm_server.repository import (
     TARGET_REF,
     GitError,
@@ -296,12 +297,25 @@ def test_a_message_cannot_hide_behind_an_encoding(forge: Forge, repo: Repository
         repo.check(forge.bundle(), commit, AGENT, RULES)
 
 
-@pytest.mark.parametrize("path", ["d/" * 70 + "f", "/".join(["d" * 200] * 6)])
+@pytest.mark.parametrize("path", ["d/" * 70 + "f", "/".join(["d" * 200] * 6), "\u2100" * 70])
 def test_a_path_that_costs_too_much_to_check_is_refused(
     forge: Forge, repo: Repository, path: str
 ) -> None:
     commit = forge.commit({path: "b\n"})
     with pytest.raises(WorkRefused, match="path is too"):
+        repo.check(forge.bundle(), commit, AGENT, RULES)
+
+
+def test_the_time_limit_covers_the_servers_own_reading(
+    forge: Forge, repo: Repository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(*args: Any, **options: Any) -> Analysis:
+        repository._deadline.set(0.0)
+        return analyse(*args, **options)
+
+    monkeypatch.setattr(repository, "analyse", slow)
+    commit = forge.commit({"b.txt": "b\n"})
+    with pytest.raises(WorkRefused, match="too long"):
         repo.check(forge.bundle(), commit, AGENT, RULES)
 
 

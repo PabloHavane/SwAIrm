@@ -345,7 +345,7 @@ def _ask(engine: Engine, team: Team, at: datetime, sender: uuid.UUID | None = No
 
 def _take(engine: Engine, agent: uuid.UUID, at: datetime) -> int:
     with Session(engine) as db, db.begin():
-        return len(take_wake(db, agent, at))
+        return len(take_wake(db, (agent,), at))
 
 
 def test_close_requests_make_one_wake(engine: Engine, team: Team) -> None:

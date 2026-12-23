@@ -5,6 +5,7 @@ import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -82,7 +83,9 @@ def _actions(engine: Engine) -> list[str]:
         return list(db.scalars(select(AuditEvent.action).order_by(AuditEvent.id)))
 
 
-def _attach_agent(engine: Engine, project: str, operator: str, role: str = "worker") -> str:
+def _attach_agent(
+    engine: Engine, project: str, operator: str, role: str = "worker", consent: bool = True
+) -> str:
     """Attach an agent of ``operator`` to the project, directly in the database."""
     with Session(engine) as db, db.begin():
         operator_id = uuid.UUID(operator)
@@ -100,7 +103,11 @@ def _attach_agent(engine: Engine, project: str, operator: str, role: str = "work
         db.add(agent)
         db.flush()
         member = ProjectAgent(
-            project_id=uuid.UUID(project), agent_id=agent.id, agent_name="a", agent_role=role
+            project_id=uuid.UUID(project),
+            agent_id=agent.id,
+            agent_name="a",
+            agent_role=role,
+            manager_consent_at=datetime.now(UTC) if consent else None,
         )
         db.add(member)
         db.flush()
@@ -211,6 +218,8 @@ def test_only_the_lead_owner_designates_the_interim(api: Api, engine: Engine) ->
     assert api.call(ada, "PUT", url, {"project_agent_id": developer_agent}).status_code == 409
     assert api.call(ada, "PUT", url, {"project_agent_id": director}).status_code == 409
     assert api.call(ada, "PUT", url, {"project_agent_id": elsewhere}).status_code == 404
+    unwilling = _attach_agent(engine, project, bob.id, consent=False)
+    assert api.call(ada, "PUT", url, {"project_agent_id": unwilling}).status_code == 409
     response = api.call(ada, "PUT", url, {"project_agent_id": maintainer_agent})
     assert response.status_code == 200
     assert response.json()["interim_id"] == maintainer_agent

@@ -33,7 +33,7 @@ import anyio.to_thread
 from swairm_daemon.control import LocalControl, Refused
 from swairm_daemon.transfer import Transfer, TransferError, TransferRefused
 from swairm_daemon.workspace import WorkspaceError, WorkspaceRefused, Workspaces
-from swairm_shared.protocol import ReportReason, TaskOffer
+from swairm_shared.protocol import ReportReason, TaskOffer, Wake
 
 # The server queues at most this many; more are dropped and offered again later.
 MAX_PENDING_OFFERS: Final = 32
@@ -62,6 +62,8 @@ class Tasks:
     _withdrawn: set[uuid.UUID] = field(default_factory=set)
     _locks: dict[uuid.UUID, threading.Lock] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Directors and managers with events waiting on the server.
+    _wakes: set[uuid.UUID] = field(default_factory=set)
 
     # --- Offers ----------------------------------------------------------------------
 
@@ -70,6 +72,23 @@ class Tasks:
         self._offers.append(offer)
         if self._offered is not None:
             self._offered.set()
+
+    def on_wake(self, wake: Wake) -> None:
+        """Remember a wake for the operator's agent, if the policy names it."""
+        policy = self.control.policy
+        if policy is not None and str(wake.project_agent_id) in policy.management_agents:
+            self._wakes.add(wake.project_agent_id)
+
+    async def wait_for_wake(self, agent_id: uuid.UUID, timeout: float) -> bool:
+        """Whether a wake came for this agent, within ``timeout``; it is then used up. The
+        server repeats it as long as the events were not taken."""
+        with anyio.move_on_after(timeout):
+            while self.control.serving():
+                if agent_id in self._wakes:
+                    self._wakes.discard(agent_id)
+                    return True
+                await anyio.sleep(WAIT_POLL_SECONDS)
+        return False
 
     async def run_offers(self) -> None:
         while True:

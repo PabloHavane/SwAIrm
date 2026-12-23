@@ -42,6 +42,7 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `awaiting_approval` | `ready` | An owner or a maintainer rejects it, with a comment |
 | `awaiting_approval` | `failed` | A human rejects the work, and its failures climb a step |
 | `awaiting_approval` | `cancelled` | A human |
+| `awaiting_approval` | `in_review` | The agent that accepted the work is stopped, which [cancels its request](direction.md#withdrawal) |
 | `failed` | `ready` | The manager retries it ([`resolve_failure`](management.md#resolve_failure)), or a human once it [reached them](escalations.md#tasks-held-for-humans) |
 | `failed` | `done` | The server: the task is split and its subtasks are done |
 | `failed` | `cancelled` | A human, once the task reached them |
@@ -60,6 +61,7 @@ stateDiagram-v2
     in_review --> awaiting_approval
     in_review --> ready
     in_review --> failed
+    awaiting_approval --> in_review
     awaiting_approval --> done
     awaiting_approval --> ready
     awaiting_approval --> failed
@@ -104,5 +106,5 @@ The offer carries the Git identity the agent commits under. Its name is the agen
 ## Limits
 
 - One task per worker at a time. The daemon's own quota (`max_concurrent_tasks`) may refuse even that one.
-- A worker whose daemon is withdrawn or stopped keeps its task `in_progress` until withdrawal is handled (#31). The server takes it back at the 25-hour deadline at the latest.
+- A worker that goes offline without a withdrawal keeps its task until the 25-hour deadline at the latest. A [withdrawn](direction.md#withdrawal) worker's task goes back to `ready` at once.
 - The 25-hour deadline, the 5-minute offer timeout, the 5-minute refusal backoff and the 8 offers per heartbeat are provisional technical limits. The backoff is kept in memory (single server worker).

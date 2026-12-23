@@ -137,7 +137,23 @@ def test_withdrawal_sends_work_in_progress_first() -> None:
     assert control.state is State.WITHDRAWN
     assert _refusal(lambda: control.check_tool("wait_for_task")) == "withdrawn"
     assert _refusal(lambda: control.accept_task(uuid.uuid4())) == "withdrawn"
-    assert [event for event, _ in _reports(control)][:1] == ["withdrawn"]
+    # The server is told once the work is sent: it then gives the tasks to others.
+    assert "withdrawn" not in [event for event, _ in _reports(control)]
+    control.withdrawal_done()
+    assert [event for event, _ in _reports(control)] == ["withdrawn"]
+
+
+def test_presence_tells_what_the_operator_decided() -> None:
+    control, _ = _control()
+    assert control.presence() == "online"
+    control.pause()
+    assert control.presence() == "paused"
+    # While the work is being sent, its tasks are still held.
+    control.withdraw()
+    assert control.presence() == "paused"
+    control.withdrawal_done()
+    assert control.presence() == "stopped"
+    assert LocalControl(None).presence() == "stopped"
 
 
 def test_emergency_stop_cuts_every_tool_abandons_workspaces_and_reports() -> None:

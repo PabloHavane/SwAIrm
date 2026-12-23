@@ -22,7 +22,17 @@ from websockets.exceptions import InvalidStatus, SecurityError, WebSocketExcepti
 from swairm_daemon.config import Settings
 from swairm_daemon.control import URGENT_EVENTS, Outbox
 from swairm_shared import protocol
-from swairm_shared.protocol import Error, Hello, Ping, Pong, ProtocolError, TaskOffer, Welcome
+from swairm_shared.protocol import (
+    Error,
+    Hello,
+    Ping,
+    Pong,
+    Presence,
+    ProtocolError,
+    TaskOffer,
+    Wake,
+    Welcome,
+)
 
 VERSION: Final = version("swairm-daemon")
 BACKOFF_BASE_SECONDS: Final = 1.0
@@ -83,7 +93,7 @@ def backoff(attempt: int, rng: Callable[[], float] = random.random) -> float:
     return max(BACKOFF_BASE_SECONDS, ceiling * rng())
 
 
-async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | TaskOffer:
+async def _receive(channel: Channel, timeout: float) -> Welcome | Pong | TaskOffer | Wake:
     with anyio.fail_after(timeout):
         frame = await channel.recv()
     message = protocol.parse_server_message(frame)
@@ -103,11 +113,14 @@ async def session(
     wait_urgent: Callable[[float], Awaitable[None]] | None = None,
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep,
     on_offer: Callable[[TaskOffer], None] | None = None,
+    on_wake: Callable[[Wake], None] | None = None,
+    presence: Callable[[], Presence] = lambda: "online",
 ) -> None:
     """Run one connection until it breaks; raises on any protocol violation.
 
     The server sends task offers just before a ``pong``; each goes to ``on_offer``,
-    which only queues it. Without ``on_offer``, an offer is a protocol error.
+    which only queues it. Without ``on_offer``, an offer is a protocol error. The same
+    goes for wakes and ``on_wake``.
 
     Pending local policy reports are sent before each ping: the operator's commands
     first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` refusals,
@@ -125,7 +138,9 @@ async def session(
             await box.wait(timeout, urgent_only=True)
 
     await channel.send(
-        protocol.encode(Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION))
+        protocol.encode(
+            Hello(protocol=protocol.PROTOCOL_VERSION, daemon_version=VERSION, status=presence())
+        )
     )
     welcome = await _receive(channel, protocol.HELLO_TIMEOUT_SECONDS)
     if not isinstance(welcome, Welcome) or welcome.protocol != protocol.PROTOCOL_VERSION:
@@ -142,7 +157,7 @@ async def session(
             )
             sent, refusals = sent + total, refusals + refused
         await channel.send(protocol.encode(Ping()))
-        await _await_pong(channel, on_offer)
+        await _await_pong(channel, on_offer, on_wake)
         window_left = max(0.0, window_start + 60 - clock())
         if outbox is not None and sent >= REPORTS_PER_MINUTE:
             # Out of budget: wait for the next window, whatever is pending.
@@ -154,17 +169,24 @@ async def session(
             await wait(heartbeat)
 
 
-async def _await_pong(channel: Channel, on_offer: Callable[[TaskOffer], None] | None) -> None:
-    """Read the answer to a ping: task offers, if any, then the pong."""
+async def _await_pong(
+    channel: Channel,
+    on_offer: Callable[[TaskOffer], None] | None,
+    on_wake: Callable[[Wake], None] | None = None,
+) -> None:
+    """Read the answer to a ping: task offers and wakes, if any, then the pong."""
     with anyio.fail_after(protocol.HEARTBEAT_TIMEOUT_SECONDS):
-        for _ in range(MAX_OFFERS_PER_HEARTBEAT + 1):
+        for _ in range(MAX_OFFERS_PER_HEARTBEAT + protocol.MAX_WAKES_PER_HEARTBEAT + 1):
             message = await _receive(channel, protocol.HEARTBEAT_TIMEOUT_SECONDS)
             if isinstance(message, Pong):
                 return
+            if isinstance(message, Wake) and on_wake is not None:
+                on_wake(message)
+                continue
             if not isinstance(message, TaskOffer) or on_offer is None:
                 raise ProtocolError("Expected a pong.")
             on_offer(message)
-    raise ProtocolError("Too many task offers at once.")
+    raise ProtocolError("Too many task offers and wakes at once.")
 
 
 async def _send_reports(
@@ -189,6 +211,8 @@ async def run(
     rng: Callable[[], float] = random.random,
     outbox: Outbox | None = None,
     on_offer: Callable[[TaskOffer], None] | None = None,
+    on_wake: Callable[[Wake], None] | None = None,
+    presence: Callable[[], Presence] = lambda: "online",
 ) -> None:
     """Stay connected to the server; returns only by raising ``Stopped``."""
     attempt = 0
@@ -200,7 +224,14 @@ async def run(
         started = time.monotonic()
         try:
             async with connector(settings.url, settings.token) as channel:
-                await session(channel, welcomed, outbox=outbox, on_offer=on_offer)
+                await session(
+                    channel,
+                    welcomed,
+                    outbox=outbox,
+                    on_offer=on_offer,
+                    on_wake=on_wake,
+                    presence=presence,
+                )
         except InvalidStatus as error:
             status = error.response.status_code
             if status in (401, 403):

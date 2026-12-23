@@ -13,6 +13,7 @@ Every failed attempt, every overdue task taken back and every returned deliverab
 | `max_failures_human` in all (9) | The task is `failed` and is held for the humans, whatever the agents decided. |
 
 - `task.escalation` records the step: `none`, `superior`, `human`. It never goes back.
+- `task.escalated_from_id` is the place the task came from. An [acting interim](direction.md#who-directs) never receives its own task that way: it goes to the humans.
 - A task climbs **one** agent level. A manager's own `escalate` decision counts as that step; escalated again, the task goes to the humans.
 - Subtasks start from their parent's `escalation`, and from its `failure_count` or that of a `failed` sibling if it is higher: splitting restarts nothing.
 
@@ -58,5 +59,5 @@ The server's own events (a task failed or was escalated, a human decided) follow
 
 ## Limits
 
-- Wake requests are recorded, but nothing delivers them to a running agent yet: that comes with #31.
+- A superior receives them only if its agent waits for events ([Wakes](direction.md#wakes)).
 - An agent has at most 20 requests waiting (provisional technical limit); past that, the tool refuses.

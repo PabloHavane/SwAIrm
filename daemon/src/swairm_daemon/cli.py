@@ -164,6 +164,8 @@ async def supervise(
                 random.random,
                 control.outbox,
                 tasks.on_offer if tasks is not None else None,
+                tasks.on_wake if tasks is not None else None,
+                control.presence,
             )
             group.start_soon(_watch_overdue, control)
             if tasks is not None and control.policy is not None:
@@ -183,6 +185,7 @@ async def supervise(
                     control.withdraw()
                     if tasks is not None:
                         await tasks.send_withdrawn(WITHDRAW_WORK_SECONDS)
+                    control.withdrawal_done()
                     _log.info("Withdrawn: work in progress sent, no more tasks.")
                     await _flush(control.outbox, WITHDRAW_REPORT_SECONDS)
                     break

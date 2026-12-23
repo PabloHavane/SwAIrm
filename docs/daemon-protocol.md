@@ -66,11 +66,12 @@ Each message is a JSON text frame of at most 64 KiB, with a `type` field. Protoc
 
 | Type | From | Fields | Meaning |
 |---|---|---|---|
-| `hello` | daemon | `protocol`, `daemon_version` | First message, within 10 s of connecting |
+| `hello` | daemon | `protocol`, `daemon_version`, `status`: `online` (default), `paused` or `stopped` | First message, within 10 s of connecting; `status` is the state of the daemon's agents ([Presence](direction.md#presence)) |
 | `welcome` | server | `protocol`, `daemon_id`, `heartbeat_seconds` | The connection is ready |
 | `ping` | daemon | none | Heartbeat |
 | `report` | daemon | `event`, and optionally `reason`, `task_id`, `tool` | Something the local policy did, or a task event, recorded in the audit log ([Daemon local policy](daemon-policy.md#reports-to-the-server)); at most 20 a minute |
 | `task_offer` | server | `task_id`, `agent_name`, `agent_email`, `title`, `description` | A task for the daemon's agent, sent just before a `pong` ([Task offers](#task-offers)) |
+| `wake` | server | `project_agent_id` | One of the daemon's directors or managers has events waiting, sent just before a `pong`, at most 8 at once ([Wakes](direction.md#wakes)) |
 | `pong` | server | none | Answer to `ping` |
 | `error` | server | `code`: `malformed_message`, `unexpected_message` or `unsupported_protocol` | Sent just before the server closes the connection |
 
@@ -132,7 +133,7 @@ The daemon sends its token to the configured server only. It uses HTTPS with cer
 
 A daemon-side timer sends the work in progress every `work_in_progress_minutes` (15 by default), whatever the agent does. Each time, the daemon bundles the task branch ([Task workspaces](task-workspaces.md#bundles-of-the-agents-work)) and sends the bundle if it changed since the last one sent. A failed upload (network, server busy, `408`, `409` or `429` answer) or a bundling failure that may pass (a Git command that failed to run, a full disk) is retried at the next tick.
 
-On a withdrawal, the daemon sends each task's work once more, for up to 2 minutes, then deletes the workspaces. A workspace whose work could not be sent is left on disk, and its path is logged.
+On a withdrawal, the daemon sends each task's work once more, for up to 2 minutes, then deletes the workspaces and reports `withdrawn`. A workspace whose work could not be sent is left on disk, and its path is logged.
 
 If the daemon refuses to bundle a workspace (a tampered Git directory, history that does not descend from the base, work over the caps), the task ends for good. The same goes when the server refuses the work (any other `4xx` answer: task no longer the daemon's, too large, not a bundle). The daemon abandons the workspace, leaves it on disk, and reports `task_abandoned` with reason `workspace_refused` or `work_refused`. It never retries.
 

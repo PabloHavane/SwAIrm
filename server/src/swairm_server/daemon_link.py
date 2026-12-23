@@ -11,12 +11,13 @@ again, so that a revocation committed in between is not missed (docs/daemons.md)
 Every frame is validated against ``swairm_shared.protocol``; anything else closes
 the connection. At each heartbeat the server assigns ready tasks to the daemon's idle
 workers and offers them; the daemon's ``task_accepted`` and ``task_refused`` reports
-answer those offers, and change nothing else (docs/task-lifecycle.md).
+answer those offers. The operator's local commands change their agents' presence, and a
+withdrawal or a stop gives their tasks back (docs/direction.md).
 """
 
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import suppress
 from typing import Final
 
@@ -30,6 +31,8 @@ from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Limiters, client_key
 from swairm_server.daemons import MAX_TOKEN_LENGTH, LiveConnections, authenticate_daemon
 from swairm_server.db.models import Daemon
+from swairm_server.direction import daemon_commanded, daemon_connected, heartbeat
+from swairm_server.events import due_wakes
 from swairm_server.task_lifecycle import (
     OfferBook,
     assign_for_daemon,
@@ -93,22 +96,33 @@ def _record_report(
         )
         if report.event in ("task_accepted", "task_refused") and report.task_id is not None:
             daemon_answered(db, daemon_id, report.task_id, report.event == "task_accepted", book)
+        daemon_commanded(db, daemon_id, report.event, book)
 
 
-def _offers(
+def _record_hello(
+    factory: sessionmaker[Session], daemon_id: uuid.UUID, hello: Hello, book: OfferBook
+) -> None:
+    with factory() as db, db.begin():
+        lock_chain(db)
+        daemon_connected(db, daemon_id, hello.status, book)
+
+
+def _turn(
     factory: sessionmaker[Session], daemon_id: uuid.UUID, book: OfferBook
-) -> list[protocol.TaskOffer]:
-    """Take back unanswered offers and overdue tasks, then assign and offer ready tasks
-    to the daemon; once per heartbeat interval, however often it pings."""
+) -> list[protocol.TaskOffer | protocol.Wake]:
+    """See who is there and who directs, take back unanswered offers and overdue tasks,
+    then assign and offer ready tasks to the daemon, and signal the wakes due; once per
+    heartbeat interval, however often it pings."""
     if not book.due(daemon_id):
         return []
     with factory() as db, db.begin():
         # The audit chain first, then task rows (lock_chain). This also serializes
         # assignment, so two connections cannot both see a worker idle.
         lock_chain(db)
+        heartbeat(db, daemon_id)
         expire_offers(db)
         release_overdue(db)
-        return assign_for_daemon(db, daemon_id, book)
+        return [*assign_for_daemon(db, daemon_id, book), *due_wakes(db, daemon_id)]
 
 
 class _Refused(Exception):
@@ -164,7 +178,8 @@ def build_router() -> APIRouter:
                 daemon_id,
                 lambda: _check_token(factory, token),
                 lambda report: _record_report(factory, daemon_id, report, book),
-                lambda: live.take_offers(daemon_id) + _offers(factory, daemon_id, book),
+                lambda: [*live.take_offers(daemon_id), *_turn(factory, daemon_id, book)],
+                lambda hello: _record_hello(factory, daemon_id, hello, book),
             )
         finally:
             forget()
@@ -189,7 +204,8 @@ async def _serve(
     daemon_id: uuid.UUID,
     still_valid: Callable[[], uuid.UUID | None],
     record: Callable[[Report], None],
-    take_offers: Callable[[], list[protocol.TaskOffer]] = list,
+    take_turn: Callable[[], Sequence[protocol.TaskOffer | protocol.Wake]] = tuple,
+    greet: Callable[[Hello], None] = lambda hello: None,
 ) -> None:
     try:
         try:
@@ -200,6 +216,7 @@ async def _serve(
             raise _Refused("unexpected_message")
         if hello.protocol != protocol.PROTOCOL_VERSION:
             raise _Refused("unsupported_protocol")
+        await anyio.to_thread.run_sync(greet, hello)
         await websocket.send_text(
             protocol.encode(
                 protocol.Welcome(
@@ -236,10 +253,10 @@ async def _serve(
                 await anyio.to_thread.run_sync(record, message)
                 continue
             last_ping = now
-            # Task offers go out just before the pong: the daemon reads them while
-            # it waits for it, so each side only ever sends in turn.
-            for offer in await anyio.to_thread.run_sync(take_offers):
-                await websocket.send_text(protocol.encode(offer))
+            # Task offers and wakes go out just before the pong: the daemon reads them
+            # while it waits for it, so each side only ever sends in turn.
+            for message_out in await anyio.to_thread.run_sync(take_turn):
+                await websocket.send_text(protocol.encode(message_out))
             await websocket.send_text(protocol.encode(protocol.Pong()))
     except WebSocketDisconnect:
         return

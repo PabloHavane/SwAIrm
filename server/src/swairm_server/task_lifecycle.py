@@ -48,7 +48,8 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "assigned": frozenset({"in_progress", "ready", "cancelled"}),
     "in_progress": frozenset({"in_review", "ready", "failed", "cancelled"}),
     "in_review": frozenset({"done", "awaiting_approval", "ready", "failed", "cancelled"}),
-    "awaiting_approval": frozenset({"done", "ready", "failed", "cancelled"}),
+    # Back to review when its request is cancelled.
+    "awaiting_approval": frozenset({"in_review", "done", "ready", "failed", "cancelled"}),
     "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
     "cancelled": frozenset(),
@@ -149,6 +150,7 @@ def _finish_parent(db: Session, parent_id: uuid.UUID) -> None:
     parent = db.get_one(Task, parent_id, with_for_update=True)
     if parent.status in UNREVIEWED:
         transition(db, parent, "done", SYSTEM, "subtasks_done")
+        notify(db, parent.manager_id, f"Task {parent.id} is done: all its subtasks are.")
 
 
 def would_finish(db: Session, task: Task, to: str) -> list[uuid.UUID]:
@@ -269,6 +271,9 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
             ProjectAgent.agent_role == "worker",
             ProjectAgent.reports_to_id.is_not(None),
             Project.status == "active",
+            # With nobody to direct, workers finish their tasks and get no other.
+            Project.direction != "none",
+            Agent.status.not_in(("paused", "stopped")),
             ~busy,
         )
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
@@ -424,13 +429,23 @@ def _superior_of_manager(db: Session, task: Task) -> uuid.UUID | None:
     return db.scalar(select(ProjectAgent.reports_to_id).where(ProjectAgent.id == task.manager_id))
 
 
+def _led_by_its_manager(db: Session, task: Task, superior_id: uuid.UUID) -> bool:
+    """Whether the task's manager also acts from its superior's place: the interim, while
+    the director is away. Escalating would hand the task to the same agent."""
+    project = db.get_one(Project, task.project_id)
+    if project.direction != "interim" or project.interim_id != task.manager_id:
+        return False
+    return db.get_one(ProjectAgent, superior_id).agent_role == "director"
+
+
 def escalate_task(db: Session, task: Task, to: str, actor: Actor) -> None:
     """Hand a failed task to its manager's superior, or hold it for humans; audited."""
     superior = _superior_of_manager(db, task) if to == "superior" else None
-    if to == "superior" and superior is None:
-        to = "human"
+    if superior is None or _led_by_its_manager(db, task, superior):
+        to, superior = "human", None
     task.escalation = to
     if superior is not None:
+        task.escalated_from_id = task.manager_id
         task.manager_id, task.reserved_for_id = superior, None
     db.flush()
     record_event(
@@ -478,3 +493,4 @@ def return_to_team(db: Session, task: Task, actor: Actor, reason: str = "returne
 def submitted(db: Session, task: Task, actor: Actor) -> None:
     """The worker's final work arrived: the task waits for its review."""
     transition(db, task, "in_review", actor, "submitted")
+    notify(db, task.manager_id, f"Task {task.id} waits for your review.")

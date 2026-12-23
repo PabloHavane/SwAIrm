@@ -263,7 +263,8 @@ class AgentSocket:
 
     async def _management_call(self, request: Request, agent: uuid.UUID) -> dict[str, object]:
         """A call made for a director or a manager itself: gated, relayed and traced."""
-        model = MANAGEMENT_TOOLS.get(request.tool)
+        waits = request.tool == "wait_for_events"
+        model = WaitArguments if waits else MANAGEMENT_TOOLS.get(request.tool)
         if model is None:
             return _error(request, "Unknown tool for a director or a manager.")
         try:
@@ -273,6 +274,10 @@ class AgentSocket:
             return _error(request, "Invalid arguments: see the tool's input schema.")
         try:
             self.control.check_tool(request.tool, agent_id=agent)
+            if isinstance(arguments, WaitArguments):
+                result = await self._wait_for_events(agent, arguments)
+                self.control.report_tool("tool_called", request.tool, None)
+                return {"id": request.id, "ok": True, "result": result}
             result = await self._relay(
                 request.tool,
                 functools.partial(
@@ -289,6 +294,17 @@ class AgentSocket:
             return _error(request, str(failed))
         self.control.report_tool("tool_called", request.tool, None)
         return {"id": request.id, "ok": True, "result": result}
+
+    async def _wait_for_events(self, agent: uuid.UUID, arguments: WaitArguments) -> object:
+        woken = await self.tasks.wait_for_wake(agent, arguments.timeout_seconds)
+        # Checked again: a stop or a withdrawal ends the wait with a refusal.
+        self.control.check_tool("wait_for_events", agent_id=agent)
+        if not woken:
+            return {"events": []}
+        return await self._relay(
+            "wait_for_events",
+            functools.partial(self.tasks.call_management_tool, agent, "take_events", {}),
+        )
 
     async def _wait_for_task(self, *, session: object, arguments: WaitArguments) -> object:
         claimed = await self.tasks.wait_for(

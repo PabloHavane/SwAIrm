@@ -28,7 +28,7 @@ Options considered:
 A stateful MCP session would let the server push to the agent: notifications, progress of a long tool, streamed results, resumption. The alpha needs none of it.
 
 - **No planned tool needs it.** Every tool so far is a short request and answer: reading the task or the project, and later creating subtasks, messaging, requesting an approval.
-- **Pushing to the daemon already exists.** The WebSocket carries task offers and will carry wake-ups (#31). On the agent's side, waiting goes through `wait_for_task`, a blocking tool served by the daemon (ADR 0005).
+- **Pushing to the daemon already exists.** The WebSocket carries task offers and wake signals ([Wakes](../direction.md#wakes)). On the agent's side, waiting goes through `wait_for_task`, a blocking tool served by the daemon (ADR 0005).
 - **Less state, less attack surface.** A stateful server keeps sessions in memory. They must be capped, expired and cleaned up when a daemon goes away or is revoked, and their identifiers must be impossible to guess or reuse. A stateless server authenticates and authorizes every request from scratch, so a revoked token stops working at the next call.
 - **Ready for several workers.** Once the server runs several workers (beta), in-memory sessions would need session affinity or a shared bus. Any worker can serve a stateless call. The rate limiters are still in memory, so they will need the shared bus too.
 - **Simpler daemon.** Each call is one POST through the existing HTTPS client (certificate checks, no redirects, capped sizes), with no session life cycle to manage.

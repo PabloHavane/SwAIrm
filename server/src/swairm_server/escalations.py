@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from swairm_server.audit import record_event
 from swairm_server.auth import Db
 from swairm_server.db.models import ProjectAgent, Task, WakeRequest
+from swairm_server.direction import seat_of
 from swairm_server.management import Refusal
 from swairm_server.projects import Permission, ProjectAccess, lock_access
 from swairm_server.task_lifecycle import Actor, transition, waits_for_humans, would_finish
@@ -39,6 +40,8 @@ def _wake_superior(
 ) -> dict[str, Any]:
     if me.reports_to_id is None:
         raise Refusal("You have no superior: tell your operator.")
+    if me.reports_to_id in seat_of(db, me).leads:
+        raise Refusal("You act as the director now: tell your operator.")
     if pending_from(db, me.id) >= MAX_PENDING:
         raise Refusal("Too many of your requests wait already: your superior will read them.")
     superior = db.get_one(ProjectAgent, me.reports_to_id)

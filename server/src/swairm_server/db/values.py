@@ -10,6 +10,8 @@ MEMBERSHIP_ROLES: Final = ("owner", "maintainer", "developer", "observer")
 AGENT_ROLES: Final = ("director", "manager", "worker")
 AGENT_STATUSES: Final = ("online", "offline", "paused", "stopped")
 PROJECT_STATUSES: Final = ("active", "standby", "archived")
+# Who directs the project now (docs/direction.md).
+DIRECTIONS: Final = ("director", "interim", "none")
 WORKSPACE_TYPES: Final = ("git",)
 TASK_STATUSES: Final = (
     "created",
@@ -24,7 +26,8 @@ TASK_STATUSES: Final = (
 )
 MESSAGE_CHANNELS: Final = ("logbook", "team", "direct")
 APPROVAL_KINDS: Final = ("plan", "reorganization", "merge_main", "sensitive_action")
-APPROVAL_DECISIONS: Final = ("pending", "approved", "rejected")
+# cancelled: by the server, when the agent that asked was stopped (ADR 0006).
+APPROVAL_DECISIONS: Final = ("pending", "approved", "rejected", "cancelled")
 # Sensitive-action rules a deliverable can match (docs/security.md, ADR 0006).
 SENSITIVE_RULES: Final = (
     "S1",

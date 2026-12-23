@@ -19,6 +19,7 @@ from swairm_server.agents import SUPERIORS
 from swairm_server.audit import record_event
 from swairm_server.auth import Db
 from swairm_server.db.models import Agent, Message, ProjectAgent
+from swairm_server.direction import seat_of
 from swairm_server.management import Refusal
 from swairm_server.projects import Permission, ProjectAccess
 from swairm_server.task_lifecycle import Actor
@@ -32,12 +33,13 @@ MAX_PER_HOUR: Final = 60
 CanReadMessages = Annotated[ProjectAccess, Depends(Permission("messages.read"))]
 
 
-def _team(me: ProjectAgent, which: str) -> uuid.UUID:
+def _team(db: Session, me: ProjectAgent, which: str) -> uuid.UUID:
     """The channel's owner; an agent reaches the team it leads and the one it is in."""
     if which == "mine":
-        if me.agent_role not in SUPERIORS:
+        seat = seat_of(db, me)
+        if seat.agent_role not in SUPERIORS:
             raise Refusal("You lead no team: use team=superior.")
-        return me.id
+        return seat.chair
     if me.reports_to_id is None:
         raise Refusal("You have no superior: use team=mine, if you lead a team.")
     return me.reports_to_id
@@ -78,14 +80,14 @@ def _write(db: Session, me: ProjectAgent, actor: Actor, **values: Any) -> dict[s
 def send_message(
     db: Session, me: ProjectAgent, actor: Actor, arguments: SendMessage
 ) -> dict[str, Any]:
-    team = _team(me, arguments.team)
+    team = _team(db, me, arguments.team)
     return _write(db, me, actor, channel="team", team_id=team, content=arguments.content)
 
 
 def write_logbook(
     db: Session, me: ProjectAgent, actor: Actor, arguments: WriteLogbook
 ) -> dict[str, Any]:
-    if me.agent_role != "director":
+    if seat_of(db, me).agent_role != "director":
         raise Refusal("Only the director writes to the logbook.")
     return _write(db, me, actor, channel="logbook", content=arguments.content)
 
@@ -119,7 +121,7 @@ def _operators(db: Session, messages: list[Message]) -> dict[uuid.UUID, str]:
 def read_messages(
     db: Session, me: ProjectAgent, actor: Actor, arguments: ReadMessages
 ) -> dict[str, Any]:
-    team = _team(me, arguments.team) if arguments.channel == "team" else None
+    team = _team(db, me, arguments.team) if arguments.channel == "team" else None
     messages = _latest(db, me.project_id, arguments.channel, team, arguments.before)
     operators = _operators(db, messages)
     return {

@@ -380,6 +380,17 @@ async def test_a_task_offer_instead_of_a_welcome_ends_the_session() -> None:
 
 
 async def test_a_flood_of_task_offers_ends_the_session() -> None:
-    offers = [_offer() for _ in range(MAX_OFFERS_PER_HEARTBEAT + 1)]
+    most = MAX_OFFERS_PER_HEARTBEAT + protocol.MAX_WAKES_PER_HEARTBEAT
+    offers = [_offer() for _ in range(most + 1)]
     with pytest.raises(ProtocolError, match="Too many"):
         await session(Script(WELCOME, *offers, PONG), on_offer=lambda _: None)
+
+
+async def test_a_wake_reaches_its_handler_and_needs_one() -> None:
+    wake = protocol.encode(protocol.Wake(project_agent_id=uuid.uuid4()))
+    seen: list[protocol.Wake] = []
+    with pytest.raises(Done):
+        await session(Script(WELCOME, wake, PONG), wait=_stop_after(1, []), on_wake=seen.append)
+    assert len(seen) == 1
+    with pytest.raises(ProtocolError, match="Expected a pong"):
+        await session(Script(WELCOME, wake, PONG))

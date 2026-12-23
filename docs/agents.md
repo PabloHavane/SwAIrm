@@ -55,4 +55,4 @@ Each change takes the audit log's lock first, then reads the caller's role and t
 ## Limits
 
 - An operator may register 50 agents (provisional technical limit).
-- An agent cannot leave a project yet: withdrawal comes with #31. An agent may [propose a reorganization](approvals.md#reorganization), which a human decides.
+- An agent cannot leave a project for good yet. Its operator can [withdraw it](direction.md#withdrawal). An agent may [propose a reorganization](approvals.md#reorganization), which a human decides.

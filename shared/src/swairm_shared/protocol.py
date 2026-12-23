@@ -31,6 +31,8 @@ CLOSE_POLICY_VIOLATION: Final = 1008
 # A task offer fits one message (MAX_MESSAGE_BYTES), even with every character escaped.
 MAX_TASK_TITLE_CHARS: Final = 200
 MAX_TASK_DESCRIPTION_CHARS: Final = 8_000
+# Wakes signalled at one heartbeat, at most; the others follow at the next ones.
+MAX_WAKES_PER_HEARTBEAT: Final = 8
 MAX_BUNDLE_BYTES: Final = 50 * 1024 * 1024
 # The only branch a bundle of a task's work carries.
 TASK_REF: Final = "refs/heads/task"
@@ -98,12 +100,18 @@ class _Message(BaseModel):
 # --- Daemon to server ------------------------------------------------------------------
 
 
+# What a daemon says of its agents when it connects.
+Presence = Literal["online", "paused", "stopped"]
+
+
 class Hello(_Message):
     """First message of the daemon on every connection."""
 
     type: Literal["hello"] = "hello"
     protocol: int = Field(ge=1)
     daemon_version: str = Field(min_length=1, max_length=64, pattern=r"^[0-9A-Za-z.+_-]+$")
+    # Where the operator's local commands left the agents.
+    status: Presence = "online"
 
 
 class Ping(_Message):
@@ -141,6 +149,14 @@ class TaskOffer(_Message):
     description: str = Field(max_length=MAX_TASK_DESCRIPTION_CHARS)
 
 
+class Wake(_Message):
+    """One of the daemon's directors or managers has events waiting: a signal only, which
+    the agent answers by asking for them."""
+
+    type: Literal["wake"] = "wake"
+    project_agent_id: uuid.UUID
+
+
 class Welcome(_Message):
     """The server's answer to ``hello``: the connection is ready."""
 
@@ -162,7 +178,7 @@ class Error(_Message):
 
 
 DaemonMessage = Annotated[Hello | Ping | Report, Field(discriminator="type")]
-ServerMessage = Annotated[Welcome | Pong | Error | TaskOffer, Field(discriminator="type")]
+ServerMessage = Annotated[Welcome | Pong | Error | TaskOffer | Wake, Field(discriminator="type")]
 
 _daemon_messages: TypeAdapter[DaemonMessage] = TypeAdapter(DaemonMessage)
 _server_messages: TypeAdapter[ServerMessage] = TypeAdapter(ServerMessage)
@@ -184,7 +200,7 @@ def parse_daemon_message(frame: str | bytes) -> Hello | Ping | Report:
         raise ProtocolError("Not a valid daemon message.") from None
 
 
-def parse_server_message(frame: str | bytes) -> Welcome | Pong | Error | TaskOffer:
+def parse_server_message(frame: str | bytes) -> Welcome | Pong | Error | TaskOffer | Wake:
     """Validate a frame received by the daemon."""
     try:
         return _server_messages.validate_json(_check_size(frame))

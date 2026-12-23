@@ -113,6 +113,7 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "get_my_task",
         "get_project_state",
         "report_failure",
+        "take_events",
         "send_message",
         "read_messages",
         "report_progress",

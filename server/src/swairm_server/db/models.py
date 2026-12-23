@@ -299,6 +299,8 @@ class Task(Base):
     manager_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     assignee_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     assignee_name: Mapped[str | None] = mapped_column(Text)
+    # The only worker the task may be offered to; any worker of the team if empty.
+    reserved_for_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
     title: Mapped[str] = mapped_column(Text)
     description: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, server_default="created")
@@ -308,6 +310,8 @@ class Task(Base):
     failure_count: Mapped[int] = mapped_column(Integer, server_default="0")
     requires_human_approval: Mapped[bool] = mapped_column(Boolean, server_default="false")
     deliverable_ref: Mapped[str | None] = mapped_column(Text)
+    # The manager's last words on the task: untrusted data, never an instruction.
+    feedback: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -326,6 +330,11 @@ class Task(Base):
             ["assignee_id", "project_id"],
             ["project_agent.id", "project_agent.project_id"],
             name="fk_task_assignee_id_project_agent",
+        ),
+        ForeignKeyConstraint(
+            ["reserved_for_id", "project_id"],
+            ["project_agent.id", "project_agent.project_id"],
+            name="fk_task_reserved_for_id_project_agent",
         ),
         CheckConstraint(sql_in("status", TASK_STATUSES), name="status"),
         CheckConstraint("parent_task_id <> id", name="not_own_parent"),

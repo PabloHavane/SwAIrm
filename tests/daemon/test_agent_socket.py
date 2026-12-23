@@ -6,6 +6,7 @@ import shutil
 import socket
 import stat
 import tempfile
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -433,3 +434,98 @@ async def test_the_bridge_relays_only_swairm_tools(state: Path) -> None:
     answer = await relay(Bridge(socket_path(state)), "run_shell", {"command": "id"})
     assert answer.is_error is True
     assert "Unknown tool" in _text(answer)
+
+
+# --- Directors and managers (ADR 0013) -------------------------------------------------
+
+MANAGER = uuid.UUID("0b9f6c1e-5a55-7d2c-9a41-1f7f3c0d2e11")
+
+
+def _manage(tool: str, agent: uuid.UUID = MANAGER, **arguments: object) -> Request:
+    return Request(id=1, tool=tool, arguments=arguments, agent=agent)
+
+
+def _allow_management(world: World, *agents: uuid.UUID) -> None:
+    assert world.control.policy is not None
+    world.control.policy = world.control.policy.model_copy(
+        update={
+            "allowed_tools": world.control.policy.allowed_tools | {"get_team", "get_task"},
+            "management_agents": frozenset(str(agent) for agent in agents),
+        }
+    )
+
+
+async def test_a_managers_call_is_relayed_for_the_agent_itself(world: World) -> None:
+    _allow_management(world, MANAGER)
+    world.transfer.tool_answer = ('{"tasks": []}', False)
+    answer = await AgentSocket(world.control, world.tasks).call(object(), _manage("get_team"))
+    assert answer == {"id": 1, "ok": True, "result": {"tasks": []}}
+    assert world.transfer.tool_calls == [(MANAGER, "get_team")]
+    assert world.transfer.for_agent == [True]
+    assert _reports(world) == [("tool_called", None, "get_team")]
+
+
+async def test_only_the_agents_the_policy_lists_are_spoken_for(world: World) -> None:
+    """Deny by default: the operator names the directors and managers they run."""
+    tools = AgentSocket(world.control, world.tasks)
+    for listed in ((), (uuid.uuid4(),)):
+        _allow_management(world, *listed)
+        answer = await tools.call(object(), _manage("get_team"))
+        assert "agent_not_allowed" in str(answer["error"])
+    assert world.transfer.tool_calls == []
+
+
+async def test_management_goes_through_the_local_gate(world: World) -> None:
+    _allow_management(world, MANAGER)
+    tools = AgentSocket(world.control, world.tasks)
+    answer = await tools.call(
+        object(), _manage("assign_task", task_id=str(uuid.uuid4()), assign_to=None)
+    )
+    assert "tool_not_allowed" in str(answer["error"])
+    world.control.emergency_stop()
+    assert "stopped" in str((await tools.call(object(), _manage("get_team")))["error"])
+    assert world.transfer.tool_calls == []
+
+
+async def test_the_two_kinds_of_session_do_not_mix(world: World) -> None:
+    accepted(world)
+    _allow_management(world, MANAGER)
+    tools = AgentSocket(world.control, world.tasks)
+    for tool in ("wait_for_task", "submit_work", "report_failure", "run_shell"):
+        assert (await tools.call(object(), _manage(tool)))["ok"] is False
+    assert "--agent" in str((await tools.call(object(), _call("get_team")))["error"])
+    assert (await tools.call(object(), _call("run_shell")))["ok"] is False
+    assert world.transfer.tool_calls == []
+
+
+async def test_management_arguments_are_checked_before_leaving(world: World) -> None:
+    _allow_management(world, MANAGER)
+    tools = AgentSocket(world.control, world.tasks)
+    bad: list[dict[str, object]] = [
+        {},
+        {"task_id": "x"},
+        {"task_id": str(uuid.uuid4()), "path": "/etc"},
+    ]
+    for arguments in bad:
+        answer = await tools.call(
+            object(), Request(id=1, tool="get_task", arguments=arguments, agent=MANAGER)
+        )
+        assert "Invalid arguments" in str(answer["error"])
+    assert world.transfer.tool_calls == []
+
+
+async def test_a_managers_bridge_lists_the_management_tools_only(state: Path) -> None:
+    bridge = Bridge(socket_path(state), MANAGER)
+    names = {tool.name for tool in bridge.tools}
+    assert names == set(agent_socket.MANAGEMENT_TOOLS)
+    assert "wait_for_task" not in names
+    assert (await relay(bridge, "submit_work", {})).is_error is True
+
+
+@needs_unix_sockets
+async def test_the_bridge_names_its_agent(world: World, state: Path, served: AgentSocket) -> None:
+    _allow_management(world, MANAGER)
+    world.transfer.tool_answer = ('{"tasks": []}', False)
+    answer = await Bridge(socket_path(state), MANAGER).call("get_team", {})
+    assert answer.is_error is False
+    assert world.transfer.tool_calls == [(MANAGER, "get_team")]

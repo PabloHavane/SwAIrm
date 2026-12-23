@@ -20,6 +20,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Task lifecycle](task-lifecycle.md): the nine task statuses and their transitions, dependencies, how tasks are pushed to workers, submitting and reporting failures.
 - [Agent tools](agent-tools.md): the five tools the daemon serves, the stdio MCP bridge, the local socket, sessions, untrusted content and traces.
 - [Server tools](server-tools.md): the server's MCP endpoint, how daemons relay agents' calls, rights, audit, `get_my_task` and `get_project_state`.
+- [Management tools](management.md): how a director or a manager is attached, splits, assigns and reviews tasks, and decides on failures.
 - [Attaching Claude Code](claude-code.md): registering the MCP server and confining Claude Code to the task workspaces.
 - [Daemon connection and protocol](daemon-protocol.md): running the daemon, the outbound WebSocket, messages, task offers, bundle transfers over HTTPS, work in progress, heartbeat and reconnection.
 - [Database roles](database-roles.md): the server's least-privilege login role, `swairm-db setup` and the startup check.

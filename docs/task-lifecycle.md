@@ -10,10 +10,10 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `ready` | Published to its manager's team, every dependency `done`: waiting for a worker. |
 | `assigned` | Offered to one worker. Its daemon has not accepted yet. |
 | `in_progress` | The worker's daemon accepted it: the workspace exists and the agent works. |
-| `in_review` | The worker submitted its final work. The manager reviews it (#27). |
+| `in_review` | The worker submitted its final work. The manager [reviews it](management.md#review_deliverable). |
 | `awaiting_approval` | The deliverable is sensitive: it waits for a human ([ADR 0006](decisions/0006-sensitive-actions.md), #30). |
 | `done` | Accepted. Terminal. |
-| `failed` | The task failed `max_attempts` times in a row ([ADR 0007](decisions/0007-provisional-default-values.md)). Its manager decides what comes next (#27). |
+| `failed` | The task failed `max_attempts` times in a row ([ADR 0007](decisions/0007-provisional-default-values.md)). Its manager [decides what comes next](management.md#resolve_failure). |
 | `cancelled` | Cancelled by a human. Terminal. |
 
 ## Transitions
@@ -21,8 +21,10 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | From | To | Trigger |
 |---|---|---|
 | `created` | `ready` | The server, once the task has a manager and every dependency is `done` |
+| `created` | `done` | The server: the task is [split](#split-tasks) and its subtasks are done |
 | `created` | `cancelled` | A human (#30) |
 | `ready` | `assigned` | The server, offering the task to an idle worker of its team |
+| `ready` | `done` | The server: the task is split and its subtasks are done |
 | `ready` | `cancelled` | A human |
 | `assigned` | `in_progress` | The worker's daemon accepts the offer (`task_accepted`) |
 | `assigned` | `ready` | The daemon refuses it (`task_refused`), or does not answer within 5 minutes |
@@ -31,14 +33,15 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `in_progress` | `ready` | The worker reports a failure (`report_failure`), or the server's deadline passes, and attempts remain |
 | `in_progress` | `failed` | The same, for the `max_attempts`-th failure in a row |
 | `in_progress` | `cancelled` | A human |
-| `in_review` | `done` | The manager accepts the work (#27) |
-| `in_review` | `awaiting_approval` | The deliverable is sensitive (#27, #30) |
-| `in_review` | `ready` | The manager asks for another attempt (#27) |
+| `in_review` | `done` | The manager accepts work that is not sensitive (#32) |
+| `in_review` | `awaiting_approval` | The manager accepts the work, which is sensitive or not analysed ([`review_deliverable`](management.md#review_deliverable)) |
+| `in_review` | `ready` | The manager returns the work with a comment |
 | `in_review` | `cancelled` | A human |
 | `awaiting_approval` | `done` | A human approves (#30) |
 | `awaiting_approval` | `ready` | A human refuses: the work stays on its branch (#30) |
 | `awaiting_approval` | `cancelled` | A human |
-| `failed` | `ready` | The manager retries it (#27) |
+| `failed` | `ready` | The manager retries it ([`resolve_failure`](management.md#resolve_failure)) |
+| `failed` | `done` | The server: the task is split and its subtasks are done |
 | `failed` | `cancelled` | A human |
 
 ```mermaid
@@ -61,9 +64,13 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The moves marked #27 and #30 are allowed by the state machine, and their triggers come with those issues. Agents cannot cancel or delete a task.
+Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The moves marked #30 and #32 are allowed by the state machine, and their triggers come with those issues. Agents cannot cancel or delete a task.
 
 A task that goes back to `ready` loses its assignee, so the next worker is chosen afresh. Elsewhere the assignee stays, as the author of the work.
+
+## Split tasks
+
+A manager may split a task that nobody works on into subtasks ([Management tools](management.md)). While it has a subtask that is not cancelled, the task itself is not offered to workers. It is `done` as soon as all its subtasks are `done`, cancelled ones aside. If they are all cancelled, it can be offered again. Subtasks wait for their parent's dependencies: none becomes `ready` while the parent is `created`.
 
 ## Dependencies and publication
 
@@ -76,7 +83,7 @@ At the heartbeat of a daemon ([Heartbeat](daemon-protocol.md#heartbeat)), and at
 1. puts back to `ready` the tasks offered more than 5 minutes ago and never accepted, and takes back the tasks [held for too long](#working-submitting-failing);
 2. lists the daemon's **idle workers**: agents with the `worker` role and a superior, in an `active` project, holding no `assigned` or `in_progress` task, and whose operator's role has the `task.work` right ([Projects](projects.md)). An observer's agent never takes a task: **an agent never has more rights than its operator**;
 3. moves `created` tasks of those projects to `ready` when they qualify;
-4. gives each idle worker the oldest `ready` task **of its own team**, which becomes `assigned`, with that worker as assignee, and sends it as a [task offer](daemon-protocol.md#task-offers), at most 8 per heartbeat.
+4. gives each idle worker the oldest `ready` task **of its own team**, not split and not reserved for another worker, which becomes `assigned`, with that worker as assignee, and sends it as a [task offer](daemon-protocol.md#task-offers), at most 8 per heartbeat.
 
 The daemon answers with a `task_accepted` or `task_refused` report. A report changes a task only if that task is `assigned` to one of that daemon's agents: it can neither take nor release another daemon's task. A refused task is not offered to the same worker again for 5 minutes.
 

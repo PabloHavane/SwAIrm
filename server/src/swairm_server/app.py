@@ -46,7 +46,9 @@ def create_app(
         url = database_url or os.environ.get("SWAIRM_DATABASE_URL")
         if not url:
             raise RuntimeError("Set SWAIRM_DATABASE_URL: the server needs its database.")
-        engine = create_engine(url, pool_pre_ping=True)
+        # Checks made after waiting for a lock (``lock_chain``) must see what was committed
+        # meanwhile, whatever the database's default isolation level.
+        engine = create_engine(url, pool_pre_ping=True, isolation_level="READ COMMITTED")
         try:
             expected = latest_revision(alembic_config(url))
             with engine.connect() as connection:

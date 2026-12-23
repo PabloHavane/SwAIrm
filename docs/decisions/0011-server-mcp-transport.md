@@ -40,5 +40,5 @@ The cost is one authentication and a few database reads per call. That is small 
 ## Consequences
 
 - The server depends on the MCP SDK, which the daemon already uses.
-- A tool only works while its agent holds an active task. Event-driven directors and managers, woken without a task (#31), will need another way to bind a call to an agent. This ADR will be revised then.
+- A tool only works while its agent holds an active task. Event-driven directors and managers, woken without a task (#31), need another way to bind a call to an agent: [ADR 0013](0013-calls-by-directors-and-managers.md) adds it.
 - Tools that run long or stream progress would need the stateful mode (see above). None is planned in the alpha.

@@ -31,6 +31,7 @@ from swairm_shared.protocol import (
     BUNDLE_MEDIA_TYPE,
     MAX_BASE_BUNDLE_BYTES,
     MAX_BUNDLE_BYTES,
+    MCP_AGENT_HEADER,
     MCP_PATH,
     MCP_TASK_HEADER,
 )
@@ -153,10 +154,16 @@ class Transfer:
         connection.close()
 
     def call_tool(
-        self, task_id: uuid.UUID, tool: str, arguments: dict[str, object] | None = None
+        self,
+        subject_id: uuid.UUID,
+        tool: str,
+        arguments: dict[str, object] | None = None,
+        for_agent: bool = False,
     ) -> tuple[str, bool]:
-        """Run one of the server's tools for the agent working on ``task_id``: its
-        text answer, and whether it is an error. The server's text is relayed as is."""
+        """Run one of the server's tools for the agent working on the task ``subject_id``
+        or, with ``for_agent``, for that director or manager itself: its text answer,
+        and whether it is an error. The server's text is relayed as is."""
+        header = MCP_AGENT_HEADER if for_agent else MCP_TASK_HEADER
         request = {
             "jsonrpc": "2.0",
             "id": 1,
@@ -166,9 +173,9 @@ class Transfer:
         connection, response = self._request(
             "POST",
             MCP_PATH,
-            json.dumps(request).encode(),
+            json.dumps(request, ensure_ascii=False).encode(),
             "application/json",
-            {"Accept": "application/json, text/event-stream", MCP_TASK_HEADER: str(task_id)},
+            {"Accept": "application/json, text/event-stream", header: str(subject_id)},
         )
         try:
             body = response.read(MAX_TOOL_ANSWER_BYTES + 1)

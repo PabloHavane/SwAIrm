@@ -15,6 +15,7 @@ import os
 import random
 import signal
 import sys
+import uuid
 from pathlib import Path
 from typing import Final
 
@@ -272,7 +273,13 @@ def main(argv: list[str] | None = None) -> int:
         ("stop", "emergency stop: cut every tool at once, abandon task workspaces, exit"),
     ):
         commands.add_parser(name, help=help_text)
-    commands.add_parser("mcp", help="the agent's stdio MCP server, relaying to the daemon")
+    mcp = commands.add_parser("mcp", help="the agent's stdio MCP server, relaying to the daemon")
+    mcp.add_argument(
+        "--agent",
+        type=uuid.UUID,
+        metavar="PROJECT_AGENT_ID",
+        help="serve this director or manager, listed in the policy's management_agents",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
@@ -282,7 +289,7 @@ def main(argv: list[str] | None = None) -> int:
             # Imported here only: the MCP SDK's stack never loads in the daemon itself.
             from swairm_daemon import mcp_bridge
 
-            anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE))
+            anyio.run(mcp_bridge.run_bridge, socket_path(AGENT_STATE), args.agent)
             return 0
         print(send_command(args.command))
     except (ConfigError, Stopped) as error:

@@ -183,12 +183,24 @@ class LocalControl:
         with self._lock:
             return self._general_refusal() is None
 
-    def check_tool(self, tool: str, task_id: uuid.UUID | None = None) -> None:
-        """Allow one tool call, or raise ``Refused`` and report it."""
+    def check_tool(
+        self, tool: str, task_id: uuid.UUID | None = None, agent_id: uuid.UUID | None = None
+    ) -> None:
+        """Allow one tool call, or raise ``Refused`` and report it.
+
+        ``agent_id`` is the director or manager the call is made for, if any: the
+        operator's policy must name it."""
         with self._lock:
             reason = self._general_refusal()
             if reason is None and self.policy is not None and tool not in self.policy.allowed_tools:
                 reason = "tool_not_allowed"
+            if (
+                reason is None
+                and agent_id is not None
+                and self.policy is not None
+                and str(agent_id) not in self.policy.management_agents
+            ):
+                reason = "agent_not_allowed"
             if reason is None and task_id is not None:
                 self.check_overdue()
                 task = self._tasks.get(task_id)

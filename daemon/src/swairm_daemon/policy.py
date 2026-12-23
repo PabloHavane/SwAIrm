@@ -29,6 +29,10 @@ from swairm_shared.protocol import MAX_TASK_MINUTES, TOOL_NAME_PATTERN
 CHECKLIST_VERSION: Final = 1
 MAX_POLICY_CHARS: Final = 64 * 1024
 
+# An agent's id in a project (project_agent), as the web interface and the API give it.
+AgentId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+]
 ToolName = Annotated[str, Field(pattern=TOOL_NAME_PATTERN)]
 
 
@@ -40,16 +44,20 @@ class Policy(BaseModel):
     isolation_checklist: int | None = None
     workspace_root: str
     allowed_tools: frozenset[ToolName] = Field(default=frozenset(), max_length=100)
+    # The directors and managers this daemon speaks for (ADR 0013). None by default.
+    management_agents: frozenset[AgentId] = Field(default=frozenset(), max_length=32)
     max_concurrent_tasks: int = Field(default=1, ge=1, le=32)
     max_task_minutes: int = Field(default=120, ge=1, le=MAX_TASK_MINUTES)
     work_in_progress_minutes: int = Field(default=15, ge=1, le=120)
 
-    @field_validator("allowed_tools", mode="before")
+    @field_validator("allowed_tools", "management_agents", mode="before")
     @classmethod
-    def _tools_as_set(cls, value: object) -> object:
+    def _as_set(cls, value: object) -> object:
         if isinstance(value, list):
+            if not all(isinstance(item, str) for item in value):
+                raise ValueError("a list of strings is expected")
             if len(set(value)) != len(value):
-                raise ValueError("allowed_tools lists a tool twice")
+                raise ValueError("an entry is listed twice")
             return frozenset(value)
         return value
 

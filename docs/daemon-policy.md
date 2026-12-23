@@ -17,6 +17,8 @@ workspace_root = "/srv/swairm-tasks"
 allowed_tools = [
     "wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure",
 ]
+# The directors and managers this daemon speaks for, by project_agent id. None by default.
+management_agents = []
 # Quotas: the defaults of ADR 0007. You may raise them; the server cannot.
 max_concurrent_tasks = 1      # 1 to 32
 max_task_minutes = 120        # 1 to 1440
@@ -27,6 +29,7 @@ The daemon refuses the file if any of these holds, and logs why:
 
 - an unknown key;
 - a value of the wrong type (`"3"` for `3`) or out of range;
+- an entry of `management_agents` that is not an identifier in lowercase, or is listed twice;
 - a tool listed twice, or a name that is not a tool name (lowercase letters, digits and `_`);
 - a `workspace_root` that is relative, contains `..` or is `/`.
 
@@ -61,6 +64,7 @@ Every MCP tool call goes through the local gate first, then the server. The daem
 | `checklist_not_acknowledged` | The current checklist is not acknowledged |
 | `withdrawn` | After a withdrawal |
 | `tool_not_allowed` | The tool is not in `allowed_tools` |
+| `agent_not_allowed` | The call is made for a director or a manager that is not in `management_agents` ([Management tools](management.md)) |
 | `unknown_task` | The call names a task the daemon did not accept |
 | `task_overdue` | The task has run longer than `max_task_minutes` |
 

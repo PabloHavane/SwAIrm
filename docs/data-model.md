@@ -33,7 +33,7 @@ flowchart LR
     AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
     PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
     PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>manager_consent_at<br/>created_at"]
-    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>created_at<br/>updated_at<br/>completed_at"]
+    TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>feedback<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
     APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>justification<br/>decision<br/>comment<br/>decided_at"]
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
@@ -140,7 +140,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
-- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, created_at, updated_at, completed_at)
+- task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, created_at, updated_at, completed_at)
 - task_dependency (#project_id, **#task_id, #depends_on_task_id**)
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
@@ -151,7 +151,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 
 - A (1,1) association becomes a foreign key on the (1,1) side, for example `task.project_id` for "contains".
 - A (0,1) association becomes a nullable foreign key: `task.parent_task_id`, `task.manager_id`, `task.assignee_id`, `message.recipient_id`, `approval.task_id`, `approval.decided_by_operator_id`, `project.interim_id`, `audit_event.project_id`.
-- `task.manager_id`, `task.assignee_id`, `message.sender_id`, `message.recipient_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
+- `task.manager_id`, `task.assignee_id`, `task.reserved_for_id`, `message.sender_id`, `message.recipient_id`, `approval.requested_by_id`, `wake_request.from_agent_id`, `wake_request.to_agent_id` and `project.interim_id` reference `project_agent`, so a sender or requester always takes part in the project with a known role; `project.lead_owner_id` references `operator`.
 - These references, and `task.parent_task_id`, `task_dependency.task_id`, `task_dependency.depends_on_task_id`, `approval.task_id` and `project_agent.reports_to_id`, are composite foreign keys that include `project_id`: the database refuses a reference to another project's agent or task. Likewise `agent` references `daemon` by `(daemon_id, operator_id)`, so an agent always runs on its own operator's daemon.
 - `project (id, lead_owner_id)` references `membership`: the lead owner is a member. The check is deferred to the end of the transaction, so a project and its creator's membership are inserted together.
 - A (n,n) association becomes a table whose primary key combines both keys: `membership` (with its `role`) and `task_dependency`.
@@ -211,7 +211,8 @@ Decisions and escalations are steps, not task statuses.
 - An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
 - `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
-- `message.content`, `approval.justification` and `wake_request.reason` come from agents: untrusted data, never instructions.
+- `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).
+- `message.content`, `approval.justification`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
 
 ## Security-relevant columns
 

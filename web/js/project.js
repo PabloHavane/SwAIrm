@@ -80,7 +80,8 @@ function facts(view) {
     badge(project.status),
     directs,
     ["Interim: ", interim ? untrusted(interim.name) : "none named"],
-    `${view.waiting_approvals} waiting for approval`,
+    el("a", { href: `#/projects/${id(project.id)}/approvals` },
+      `${view.waiting_approvals} waiting for approval`),
     `${view.held_tasks} held for humans`,
     `You are ${view.role}`,
   ];

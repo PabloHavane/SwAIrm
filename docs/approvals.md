@@ -103,6 +103,6 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 
 ## Limits
 
-- The approver [downloads the diff](forge.md#reading-the-work) of the commit to decide on. The page that shows it comes with #34. Without a connected repository, the server has not read the work: the commit is the one the daemon announced.
-- Nobody is notified of a request yet: read the list. The approval queue page comes with #34.
+- The approver [downloads the diff](forge.md#reading-the-work) of the commit to decide on. The [approvals page](dashboard.md#approvals) shows it. Without a connected repository, the server has not read the work: the commit is the one the daemon announced.
+- Nobody is notified of a request yet: look at the [approvals page](dashboard.md#approvals).
 - A plan's tasks all belong to the director. Marking some of them sensitive in advance is not possible yet.

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from swairm_server import pages
 from swairm_server.app import create_app
 from swairm_server.dashboard import MAX_VIEWS, MAX_VIEWS_PER_OPERATOR, Views, same_origin
+from swairm_server.db import values
 
 WEB = Path(__file__).parents[2] / "web"
 SOURCES = sorted(path for path in WEB.rglob("*") if path.is_file())
@@ -75,6 +76,18 @@ def test_no_script_can_turn_text_into_html(source: Path) -> None:
         "sessionStorage",
     ):
         assert sink not in text, sink
+
+
+def test_the_approvals_page_explains_every_rule_and_kind() -> None:
+    text = (WEB / "js" / "approvals.js").read_text(encoding="utf-8")
+    tables = {
+        name: tuple(re.findall(r"^  (\w+): ", body, re.MULTILINE))
+        for name, body in re.findall(
+            r"^const (\w+) = \{\n(.*?)^\};", text, re.MULTILINE | re.DOTALL
+        )
+    }
+    assert tables["RULES"] == values.SENSITIVE_RULES
+    assert sorted(tables["KINDS"]) == sorted(tables["EFFECTS"]) == sorted(values.APPROVAL_KINDS)
 
 
 def test_the_page_holds_nothing_inline_and_nothing_from_elsewhere() -> None:

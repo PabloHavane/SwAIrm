@@ -1,6 +1,8 @@
-// Session and navigation: `#/` lists the projects, `#/projects/<id>` shows one.
+// Session and navigation: `#/` lists the projects, `#/projects/<id>` shows one,
+// `…/approvals` its pending requests and `…/approvals/<id>` one of them.
 
 import { ApiError, call, get, remember } from "./api.js";
+import { showApproval, showApprovals } from "./approvals.js";
 import { badge, el, mount, untrusted } from "./dom.js";
 import { showProject } from "./project.js";
 
@@ -9,6 +11,8 @@ const crumb = document.getElementById("crumb");
 const who = document.getElementById("who");
 const signOut = document.getElementById("sign-out");
 const notice = document.getElementById("notice");
+
+const ROUTE = /^#\/projects\/([0-9a-f-]{36})(?:\/(approvals)(?:\/([0-9a-f-]{36}))?)?$/;
 
 let leave = () => {};
 let shown = 0;
@@ -68,12 +72,23 @@ async function navigate() {
   leave();
   leave = () => {};
   tell(null);
-  const match = /^#\/projects\/([0-9a-f-]{36})$/.exec(location.hash);
+  const [, projectId, page, approvalId] = ROUTE.exec(location.hash) ?? [];
+  const context = {
+    crumb,
+    tell,
+    signedOut: () => {
+      if (turn === shown) showSignIn("Your session ended. Sign in again.");
+    },
+  };
   try {
-    if (match) {
-      leave = showProject(main, match[1], { crumb, tell, signedOut: () => {
-        if (turn === shown) showSignIn("Your session ended. Sign in again.");
-      } });
+    if (approvalId) {
+      const one = showApproval(main, projectId, approvalId, context);
+      leave = one.leave;
+      await one.ready;
+    } else if (page) {
+      leave = showApprovals(main, projectId, context);
+    } else if (projectId) {
+      leave = showProject(main, projectId, context);
     } else {
       await showProjects(turn);
     }

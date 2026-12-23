@@ -26,7 +26,7 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Messaging](messaging.md): team channels, the director's logbook, and who reads and writes them.
 - [Presence, interim and wakes](direction.md): who is there, who directs, withdrawing an agent, waking directors and managers.
 - [Escalations and wakes](escalations.md): the failure ladder, tasks held for humans, waking a superior, quota and grouping.
-- [Web interface](dashboard.md): the live dashboard, its WebSocket, and how text by agents is kept harmless.
+- [Web interface](dashboard.md): the live dashboard, its WebSocket, the approvals, and how text by agents is kept harmless.
 - [Attaching Claude Code](claude-code.md): registering the MCP server and confining Claude Code to the task workspaces.
 - [Daemon connection and protocol](daemon-protocol.md): running the daemon, the outbound WebSocket, messages, task offers, bundle transfers over HTTPS, work in progress, heartbeat and reconnection.
 - [Database roles](database-roles.md): the server's least-privilege login role, `swairm-db setup` and the startup check.

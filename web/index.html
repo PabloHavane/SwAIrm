@@ -67,5 +67,51 @@
       <div data-slot="detail-text"></div>
     </dialog>
   </template>
+
+  <template id="t-approvals">
+    <p><a data-slot="back" href="#/">Back to the project</a></p>
+    <h1>Waiting for approval</h1>
+    <ul class="projects" data-slot="list"></ul>
+    <p class="hint" data-slot="more"></p>
+    <p class="empty" data-slot="empty" hidden>Nothing waits for a decision.</p>
+  </template>
+
+  <template id="t-approval">
+    <p><a data-slot="back" href="#/">All the requests</a></p>
+    <section class="headline">
+      <h1 data-slot="kind"></h1>
+      <span data-slot="state"></span>
+      <p class="objective" data-slot="effect"></p>
+    </section>
+    <div class="columns">
+      <div class="tasks stack">
+        <section class="card" aria-labelledby="server-title">
+          <h2 id="server-title">What the server knows</h2>
+          <dl data-slot="facts"></dl>
+          <ul class="rules" data-slot="rules"></ul>
+          <div class="stack" data-slot="found"></div>
+        </section>
+        <section class="card agent" aria-labelledby="agent-title">
+          <h2 id="agent-title">Written by agents</h2>
+          <p class="hint">Claims, not facts. Compare them with what the server knows.</p>
+          <div data-slot="words"></div>
+        </section>
+      </div>
+      <aside>
+        <section class="card" aria-labelledby="decision-title">
+          <h2 id="decision-title">Your decision</h2>
+          <form class="stack" data-slot="form">
+            <label>Comment <textarea name="comment" rows="4" maxlength="2000"></textarea></label>
+            <p class="hint" data-slot="why"></p>
+            <p class="error" role="alert"></p>
+            <div class="buttons">
+              <button type="submit" value="approve">Approve</button>
+              <button type="submit" value="reject" class="quiet">Reject</button>
+            </div>
+          </form>
+        </section>
+      </aside>
+    </div>
+  </template>
 </body>
 </html>

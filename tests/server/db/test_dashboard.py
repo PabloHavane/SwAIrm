@@ -7,14 +7,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, select, text, update
 from sqlalchemy.orm import Session
 from starlette.testclient import WebSocketDenialResponse, WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
 from swairm_server import dashboard
 from swairm_server.auth import SESSION_COOKIE
-from swairm_server.db.models import Delivery, Membership, Message, OperatorSession, Task
+from swairm_server.db.models import Approval, Delivery, Membership, Message, OperatorSession, Task
 from swairm_server.ratelimit import SlidingWindowLimiter
 from tests.server.db.test_agents import World, make_world
 
@@ -88,6 +88,31 @@ def test_the_view_is_sent_again_when_something_changes(world: World, engine: Eng
         assert [m["written_by_an_agent"] for m in ws.receive_json()["logbook"]] == [EVIL]
 
 
+def test_the_view_lists_what_waits_for_a_human(world: World, engine: Engine) -> None:
+    director = world.director()
+    with _connect(world, "oda") as ws:
+        assert ws.receive_json()["approvals"] == []
+        asked = datetime.now(UTC)
+        common = {
+            "project_id": uuid.UUID(world.project),
+            "requested_by_id": uuid.UUID(director),
+            "requested_by_name": "director",
+            "requested_at": asked,
+        }
+        _add(
+            engine,
+            Approval(kind="plan", payload={"summary": "s", "tasks": []}, **common),
+            Approval(kind="merge_main", commit_sha="a" * 40, **common),
+        )
+        view = ws.receive_json()
+        assert view["waiting_approvals"] == 2
+        shown = {row["kind"]: row for row in view["approvals"]}
+        assert datetime.fromisoformat(shown["plan"]["takeover_at"]) == asked + timedelta(hours=24)
+        assert shown["merge_main"]["takeover_at"] is None
+        # What the agent wrote is read on the request's own page, apart.
+        assert "payload" not in shown["plan"]
+
+
 def test_the_view_holds_no_email_and_no_token(world: World) -> None:
     world.director()
     with _connect(world, "ada") as ws:
@@ -158,6 +183,16 @@ def test_an_open_page_does_not_keep_its_operator_signed_in(world: World, engine:
                 .values(last_seen_at=earlier - timedelta(minutes=31))
             )
         assert _close_code(ws) == dashboard.CLOSE_SIGNED_OUT
+
+
+def test_a_look_that_waits_gives_up(
+    world: World, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(dashboard, "LOOK_TIMEOUT_MS", 100)
+    with engine.connect() as locker, locker.begin():
+        locker.execute(text("LOCK TABLE task IN ACCESS EXCLUSIVE MODE"))
+        with _connect(world, "ada") as ws:
+            assert _close_code(ws) == 1011
 
 
 def test_the_connection_takes_no_message(world: World) -> None:

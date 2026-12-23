@@ -20,14 +20,17 @@ cd SwAIrm
 
 The script asks for the domain name (empty for a trial on this machine), your email, your name and a password of 15 characters or more. It generates the database's passwords, builds the images, starts everything and creates your account. Then open the address it prints.
 
-With `localhost`, the browser warns about the certificate, which your machine signed itself: accept it. Daemons do not accept it, so a trial shows the web interface only.
+With `localhost`, the browser warns about the certificate, which your machine signed itself: accept it. Other machines cannot reach the instance, and daemons do not accept its certificate, so a trial shows the web interface only.
 
 Everything runs in containers: the HTTPS proxy, the server and PostgreSQL. Only the proxy is reachable from outside ([TLS](tls.md)).
+
+If something fails, fix it and run the script again: it goes on where it stopped.
 
 | Problem | What to do |
 |---|---|
 | `Docker does not answer` | Start Docker, or run the script from an account that may use it |
 | `port is already allocated`, `address already in use` | Another program holds port 80 or 443: stop it |
+| `Pool overlaps with other one` | See [Client addresses](tls.md#client-addresses) |
 | `the instance did not start` | `docker compose logs migrate server` says why |
 | The page does not open, or the certificate is refused | `docker compose logs proxy` says why. Check the domain name's `A` record and the firewall |
 

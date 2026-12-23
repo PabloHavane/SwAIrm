@@ -6,7 +6,7 @@ from CLAUDE.md or docs/development.md.
 
 import json
 import re
-from ipaddress import ip_network
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any
 
@@ -71,12 +71,16 @@ def test_server_starts_after_a_successful_migration() -> None:
 def test_only_the_proxy_is_published() -> None:
     assert {name for name, service in SERVICES.items() if "ports" in service} == {"proxy"}
     # IPv4 only: Docker hides the address of IPv6 clients, who would share their limits.
-    assert SERVICES["proxy"]["ports"] == ["0.0.0.0:80:8080", "0.0.0.0:443:8443"]
+    # This machine only by default.
+    assert SERVICES["proxy"]["ports"] == [
+        "${SWAIRM_BIND:-127.0.0.1}:80:8080",
+        "${SWAIRM_BIND:-127.0.0.1}:443:8443",
+    ]
     assert not any("network_mode" in service for service in SERVICES.values())
 
 
 def test_the_proxy_reaches_the_server_and_not_the_database() -> None:
-    assert SERVICES["proxy"]["networks"] == ["edge"]
+    assert set(SERVICES["proxy"]["networks"]) == {"edge"}
     assert set(SERVICES["server"]["networks"]) == {"backend", "edge"}
     assert SERVICES["db"]["networks"] == SERVICES["migrate"]["networks"] == ["backend"]
 
@@ -139,6 +143,7 @@ def test_env_example_holds_no_secret() -> None:
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
     assert values["SWAIRM_DOMAIN"] == ""
+    assert values["SWAIRM_BIND"] == "127.0.0.1"
     assert values["POSTGRES_PASSWORD"] == ""
     assert values["SWAIRM_SERVER_DB_PASSWORD"] == ""
 
@@ -217,6 +222,18 @@ def test_registration_is_closed_unless_the_operator_opens_it() -> None:
     server = SERVICES["server"]["environment"]
 
     assert server["SWAIRM_REGISTRATION"] == "${SWAIRM_REGISTRATION:-closed}"
-    # Private networks only: "*" would let anyone who reaches the port pick an address.
-    networks = [ip_network(part) for part in server["FORWARDED_ALLOW_IPS"].split(",")]
-    assert networks and all(network.is_private for network in networks)
+
+
+def test_the_server_believes_the_proxy_only_about_client_addresses() -> None:
+    proxy, server = (
+        SERVICES[name]["networks"]["edge"]["ipv4_address"] for name in ("proxy", "server")
+    )
+    subnet = COMPOSE["networks"]["edge"]["ipam"]["config"][0]["subnet"]
+
+    assert SERVICES["server"]["environment"]["FORWARDED_ALLOW_IPS"] == proxy != server
+    default = "${SWAIRM_EDGE_PREFIX:-10.213.77}"
+    network = ip_network(subnet.replace(default, "10.213.77"))
+    assert network.is_private
+    assert {ip_address(part.replace(default, "10.213.77")) for part in (proxy, server)} < set(
+        network.hosts()
+    )

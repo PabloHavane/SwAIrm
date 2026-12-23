@@ -17,6 +17,8 @@ A SwAIrm instance is reached over HTTPS only. The `proxy` service of `compose.ym
 | `swairm.example.org` | From a public authority (Let's Encrypt or ZeroSSL), obtained at the first start and renewed by itself. The name must point to this machine, and ports 80 and 443 must be reachable from the Internet |
 | `localhost` | Signed by an authority that Caddy creates on this machine: browsers show a warning. For a trial only |
 
+`SWAIRM_BIND` goes with it: `0.0.0.0` lets other machines reach the instance, `127.0.0.1` keeps it to this one. The script writes the latter for `localhost`.
+
 After a change, run `./install.sh` again. The certificates and their keys are in the `proxy-data` volume. Keep it: authorities limit how many certificates they give for one name.
 
 ## What the proxy does
@@ -29,13 +31,15 @@ The configuration is `proxy/Caddyfile`:
 
 It faces the Internet, so it can do little else. It runs without any capability, as its own user, on a read-only filesystem, with Caddy's remote control off. It reaches the server, not the database.
 
-Its ports are published on IPv4 only. Through Docker's usual networks, all IPv6 clients would come from one same address, and share one client's limits. Give the domain an `A` record, and no `AAAA` record.
+Never publish the server's own port: it speaks plain HTTP. The proxy's are published on IPv4 only. Through Docker's usual networks, all IPv6 clients would come from one same address, and share one client's limits. Give the domain an `A` record, and no `AAAA` record.
 
 Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [`header`](https://caddyserver.com/docs/caddyfile/directives/header) and [global options](https://caddyserver.com/docs/caddyfile/options).
 
 ## Client addresses
 
-Rate limits apply per client address, which the server (uvicorn) reads from the `X-Forwarded-For` header set by the proxy. It accepts this header from private addresses only (`FORWARDED_ALLOW_IPS` in `compose.yml`): the proxy gets one on Docker's network, not known in advance. The server's port is not published, so only the instance's containers and the programs of the machine itself can reach it. Never publish it: whoever reaches it directly from a private network could pick their own address and dodge the limits.
+Rate limits apply per client address, which the server (uvicorn) reads from the `X-Forwarded-For` header set by the proxy. It accepts this header from the proxy only, which has a fixed address on a private network of its own with the server (`FORWARDED_ALLOW_IPS` in `compose.yml`). Whoever else reaches the server cannot pick an address.
+
+That network is `10.213.77.0/29`. If Docker answers `Pool overlaps with other one on this address space`, or if your own network uses these addresses, set `SWAIRM_EDGE_PREFIX` in `.env` to three other numbers, such as `10.99.12`, then run `docker compose down` and `./install.sh`.
 
 If Docker hides the clients' addresses, as its rootless mode may, every client shares the same limits. Check with `docker compose logs server`: the requests must show different addresses.
 

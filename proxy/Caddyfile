@@ -20,7 +20,7 @@
 }
 
 {$SWAIRM_DOMAIN} {
-	reverse_proxy {$SWAIRM_UPSTREAM:server:8000} {
+	reverse_proxy server:8000 {
 		transport http {
 			max_conns_per_host 400
 		}

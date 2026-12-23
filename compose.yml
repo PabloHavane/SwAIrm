@@ -15,11 +15,13 @@ services:
       server:
         condition: service_healthy
     ports:
+      # This machine only, unless .env says 0.0.0.0, as install.sh writes for a domain name.
       # IPv4 only: through Docker, every IPv6 client would look like the same one.
-      - "0.0.0.0:80:8080"
-      - "0.0.0.0:443:8443"
+      - "${SWAIRM_BIND:-127.0.0.1}:80:8080"
+      - "${SWAIRM_BIND:-127.0.0.1}:443:8443"
     networks:
-      - edge
+      edge:
+        ipv4_address: ${SWAIRM_EDGE_PREFIX:-10.213.77}.2
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
       interval: 10s
@@ -94,10 +96,9 @@ services:
     environment:
       # closed (default): accounts are created with swairm-operator; open: anyone may register.
       SWAIRM_REGISTRATION: ${SWAIRM_REGISTRATION:-closed}
-      # Who may say which client a request comes from: the proxy, whose address on Docker's
-      # private networks is not known in advance. This port is not published
+      # Who may say which client a request comes from: the proxy, and nobody else
       # (docs/hosting/tls.md).
-      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      FORWARDED_ALLOW_IPS: ${SWAIRM_EDGE_PREFIX:-10.213.77}.2
       # Git bundles exchanged with daemons, readable by the server only (docs/internals/daemon-protocol.md).
       SWAIRM_BUNDLE_DIR: /var/lib/swairm/bundles
       # The GitHub App of this instance; without a client ID, no forge (docs/hosting/forge.md).
@@ -109,8 +110,9 @@ services:
       migrate:
         condition: service_completed_successfully
     networks:
-      - backend
-      - edge
+      backend:
+      edge:
+        ipv4_address: ${SWAIRM_EDGE_PREFIX:-10.213.77}.3
     healthcheck:
       test:
         - CMD
@@ -138,7 +140,12 @@ services:
 networks:
   # The database: the proxy is not on it.
   backend:
+  # Fixed, so that the server knows the proxy's address. Change SWAIRM_EDGE_PREFIX in .env if
+  # this machine already uses these addresses.
   edge:
+    ipam:
+      config:
+        - subnet: ${SWAIRM_EDGE_PREFIX:-10.213.77}.0/29
 
 volumes:
   proxy-data:

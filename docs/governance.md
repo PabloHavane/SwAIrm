@@ -21,7 +21,7 @@ Actions that require human approval (merge into `main`, the plan, members, reorg
 | Observer | Read only | Alpha |
 | Mediator (operator) | Settle a conflict between owners | Beta |
 
-The server enforces these rights on every route, refusing by default: see the rights matrix in [Projects and members](projects.md).
+The server enforces these rights on every route, refusing by default: see the rights matrix in [Projects and members](projects.md), and [Agents and the organization chart](agents.md) for attaching and placing agents.
 
 ## The director
 

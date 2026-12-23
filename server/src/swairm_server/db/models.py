@@ -265,6 +265,8 @@ class ProjectAgent(Base):
     agent_role: Mapped[str] = mapped_column(Text)
     domain: Mapped[str | None] = mapped_column(Text)
     reports_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    # When the agent's operator personally agreed that it may be a manager.
+    manager_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
     __table_args__ = (

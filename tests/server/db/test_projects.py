@@ -1,6 +1,7 @@
 """Projects, members and role rights, against the development database."""
 
 import hashlib
+import threading
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -9,10 +10,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from httpx2 import Response
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from swairm_server.app import create_app
+from swairm_server.audit import lock_chain
 from swairm_server.auth import CSRF_HEADER, SESSION_COOKIE, AuthSettings
 from swairm_server.db.models import Agent, AuditEvent, Daemon, Membership, ProjectAgent
 
@@ -298,3 +300,46 @@ def test_state_changes_need_the_csrf_token(api: Api) -> None:
     api.client.cookies.set(SESSION_COOKIE, ada.token)
 
     assert api.client.post("/api/projects", json=PROJECT).status_code == 403
+
+
+@pytest.mark.parametrize("request_kind", ["restore", "remove", "invite", "invite_owner", "interim"])
+def test_a_right_lost_while_waiting_for_the_lock_is_refused(
+    api: Api, engine: Engine, request_kind: str
+) -> None:
+    """An owner being demoted cannot restore themself, nor use their old role."""
+    ada, bob, cid, dee = (api.user(name) for name in ("ada", "bob", "cid", "dee"))
+    project = _project(api, ada)
+    for user, role in ((bob, "owner"), (cid, "developer")):
+        assert _add(api, ada, project, user, role).status_code == 201
+    # The interim is the lead owner's to set: here only its lock and check are exercised.
+    caller = ada if request_kind == "interim" else bob
+    after = "maintainer" if request_kind == "invite_owner" else "developer"
+    base = f"/api/projects/{project}"
+    method, url, body = {
+        "restore": ("PATCH", f"{base}/members/{bob.id}", {"role": "owner"}),
+        "remove": ("DELETE", f"{base}/members/{cid.id}", None),
+        "invite": ("POST", f"{base}/members", {"email": dee.email, "role": "observer"}),
+        "invite_owner": ("POST", f"{base}/members", {"email": dee.email, "role": "owner"}),
+        "interim": ("PUT", f"{base}/interim", {"project_agent_id": None}),
+    }[request_kind]
+    codes: list[int] = []
+    with Session(engine) as db, db.begin():
+        lock_chain(db)
+        waiting = threading.Thread(
+            target=lambda: codes.append(api.call(caller, method, url, body).status_code)
+        )
+        waiting.start()
+        waiting.join(1)
+        assert waiting.is_alive()
+        db.execute(
+            update(Membership)
+            .where(Membership.operator_id == uuid.UUID(caller.id))
+            .values(role=after)
+        )
+    waiting.join(10)
+    assert codes == [403]
+    with Session(engine) as db:
+        roles = dict(db.execute(select(Membership.operator_name, Membership.role)).tuples().all())
+    assert roles[caller.email.split("@")[0]] == after
+    assert "cid" in roles
+    assert "dee" not in roles

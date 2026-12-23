@@ -245,7 +245,9 @@ def release_overdue(db: Session, now: datetime | None = None) -> int:
 def assign_for_daemon(db: Session, daemon_id: uuid.UUID, book: OfferBook) -> list[TaskOffer]:
     """Assign ready tasks to the daemon's idle workers, one each; the offers to send.
 
-    A task goes only to a worker of its team: one reporting to the task's manager."""
+    A task goes only to a worker of its team: one reporting to the task's manager. The
+    caller holds the audit chain's lock (``lock_chain``), so no worker changes place, and
+    no other connection assigns, until the transaction ends."""
     workers = _workers(db, daemon_id)
     if not workers:
         return []

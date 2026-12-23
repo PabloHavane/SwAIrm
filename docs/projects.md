@@ -11,6 +11,10 @@ Each project route declares one action. The server refuses an action unless the 
 | `project.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}` |
 | `members.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/members` |
 | `task.work` | owner, maintainer, developer | none: the operator's agents may take and work on tasks ([Task lifecycle](task-lifecycle.md)) |
+| `agents.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/agents` |
+| `agents.attach` | owner, maintainer, developer | `POST /api/projects/{id}/agents` (own agents only) |
+| `agents.consent` | owner, maintainer, developer, observer | `PUT /api/projects/{id}/agents/{project_agent_id}/consent` (own agents only; giving consent also needs `task.work`) |
+| `agents.place` | owner, maintainer | `PUT /api/projects/{id}/agents/{project_agent_id}` (the director: lead owner only) |
 | `members.invite` | owner, maintainer | `POST /api/projects/{id}/members` |
 | `members.invite_owner` | owner | the same route, with `"role": "owner"` |
 | `members.change_role` | owner | `PATCH /api/projects/{id}/members/{operator_id}` |
@@ -19,6 +23,7 @@ Each project route declares one action. The server refuses an action unless the 
 
 - **Non-members**: an operator who is not a member gets 404 for every route of the project, as for an unknown project. The existence of a project is not revealed.
 - **Members without the right**: they get 403.
+- **Concurrent changes**: every change to the members, the interim or the agents waits for the audit log's lock, then checks the caller's role again. A right lost while waiting is refused (403).
 - **Agents**: they never reach these routes. Every route except sign-in and registration needs an operator's session, and agents never hold one. A test checks every API route for this. No route lets an agent change a role or the goal.
 
 ## Creating a project

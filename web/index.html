@@ -75,6 +75,17 @@
     <p class="hint">What you ask for here holds on the server. To act on the agent itself, on your machine, use the daemon's own commands: they work without the server. The stricter of the two sides applies.</p>
     <div class="stack" data-slot="list"></div>
     <p class="empty" data-slot="empty" hidden>You have no daemon registered.</p>
+    <section class="card stack fresh" data-slot="fresh" hidden>
+      <h2>Token of <span data-slot="fresh-name"></span></h2>
+      <p>Copy it now into the daemon's token file: it is never shown again.</p>
+      <p><code class="token" data-slot="token"></code></p>
+      <div class="buttons"><button type="button" class="quiet" data-slot="hide">I have copied it</button></div>
+    </section>
+    <form class="card limits" data-slot="register">
+      <label>New daemon's name <input name="name" required maxlength="100" placeholder="laptop"></label>
+      <button type="submit">Register a daemon</button>
+      <p class="error" role="alert" data-slot="register-error"></p>
+    </form>
   </template>
 
   <template id="t-daemon">
@@ -82,6 +93,11 @@
       <h2 data-slot="name"></h2>
       <p data-slot="state"></p>
       <ul class="stack" data-slot="agents"></ul>
+      <form class="limits" data-slot="add">
+        <label>New agent's name <input name="name" required maxlength="64" placeholder="worker-1"></label>
+        <label>Program <input name="runtime" required maxlength="40" value="claude-code"></label>
+        <button type="submit" class="quiet">Add an agent</button>
+      </form>
       <div class="buttons" data-slot="actions"></div>
       <form class="limits" data-slot="limits">
         <label>Tasks at once <input name="max_concurrent_tasks" type="number" min="1" max="32" placeholder="none"></label>

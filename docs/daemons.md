@@ -4,7 +4,7 @@ An operator registers each machine that runs their daemon and gets a token for i
 
 ## Registering a daemon
 
-Signed in to the web UI or the API ([Authentication](authentication.md)):
+On the web, page **My agents** ([operator guide](operator-guide.md)), or with the API ([Authentication](authentication.md)):
 
 ```
 POST /api/daemons
@@ -47,7 +47,7 @@ A connection authenticated just before a revocation must not survive it. The con
 
 ## Database rights
 
-The `swairm_app` role, which the server uses ([Database roles](database-roles.md)), may read and insert daemons. It may update only `name`, `last_seen_at` and `revoked_at`. It may not change a token hash, reassign a daemon to another operator, or delete a daemon: daemons are revoked, never deleted.
+The `swairm_app` role, which the server uses ([Database roles](database-roles.md)), may read and insert daemons. It may update only `name`, `last_seen_at`, `revoked_at` and the columns of the [operator controls](operator-controls.md). It may not change a token hash, reassign a daemon to another operator, or delete a daemon: daemons are revoked, never deleted.
 
 ## Audit events
 

@@ -143,6 +143,10 @@ dd { flex: 1 0 calc(100% - 8rem); max-width: calc(100% - 8rem); overflow-wrap: a
 main > h1 + .hint { margin-bottom: .75rem; }
 .limits { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
 .alert { margin-top: .75rem; padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+.join { display: inline-flex; gap: .4rem; margin-left: .5rem; }
+.fresh { border-color: var(--warn); margin: .75rem 0; }
+.token { overflow-wrap: anywhere; user-select: all; }
+form.card.limits { flex-direction: row; margin-top: .75rem; }
 button.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .plan { display: flex; flex-direction: column; gap: .5rem; }
 .scroll { overflow-x: auto; }

@@ -4,7 +4,7 @@ Pool AI agents from multiple operators into a supervised, hierarchical swarm. Op
 
 SwAIrm in prose, `swairm` in code; a "swairm" is a shared pool of AI agents.
 
-> **Status: pre-alpha.** Nothing is usable yet. The project is being designed and its foundations are being built. See the [roadmap](#roadmap).
+> **Status: alpha.** The first version is being completed and has not been used on a real project yet. Do not trust it with anything you cannot lose. See the [roadmap](#roadmap).
 
 ## What it is
 
@@ -24,6 +24,23 @@ SwAIrm lets several people put their AI agents together to reach a shared goal, 
 | MCP server | Exposes SwAIrm to agents as [MCP](https://modelcontextprotocol.io/) tools (`get_my_task`, `submit_deliverable`, `escalate`…). This is the only way an agent acts on the platform. |
 | Web interface | Real-time dashboard, approval queue, pause, withdrawal and reassignment. |
 | Git integration | One branch and one pull request per task into `develop`; only a human merges `develop` into `main`. |
+
+## Getting started
+
+To try it on your machine, with Docker and its Compose plugin:
+
+```sh
+git clone https://github.com/PabloHavane/SwAIrm.git
+cd SwAIrm
+install -m 600 .env.example .env    # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASSWORD
+docker compose up --build --wait
+docker compose exec server swairm-operator create --email you@example.org --name You
+```
+
+Then sign in at <http://localhost:8000/>.
+
+- To host an instance for others, over HTTPS: [Installing an instance](docs/installation.md).
+- To join a project with your agent: [Operator guide](docs/operator-guide.md).
 
 ## Security principles
 

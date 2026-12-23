@@ -5,10 +5,18 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from swairm_server import operators, passwords
 from swairm_server.app import create_app
-from swairm_server.auth import AuthSettings, client_key, csrf_token, normalize_email, token_hash
+from swairm_server.auth import (
+    AuthSettings,
+    Registration,
+    client_key,
+    csrf_token,
+    normalize_email,
+    token_hash,
+)
 from swairm_server.passwords import (
     MAX_PASSWORD_LENGTH,
     MIN_PASSWORD_LENGTH,
@@ -172,5 +180,12 @@ def test_the_command_line_refuses_a_name_on_several_lines(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("SWAIRM_DATABASE_URL", "postgresql+psycopg://unused")
-    assert operators.main(["create", "--email", "a@example.org", "--name", "Ada\nBob"]) == 2
-    assert "Invalid" in capsys.readouterr().err
+    for email, name in (("a@example.org", "Ada\nBob"), ("a\x1b[2J@example.org", "Ada")):
+        assert operators.main(["create", "--email", email, "--name", name]) == 2
+        assert "Invalid" in capsys.readouterr().err
+
+
+def test_the_terminal_gets_no_escape_sequence() -> None:
+    assert operators._printable("a\x1b[2J\n@example.org") == "a\ufffd[2J\ufffd@example.org"
+    with pytest.raises(ValidationError):
+        Registration(email="a\n@example.org", password="x", display_name="Ada")  # noqa: S106

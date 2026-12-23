@@ -30,6 +30,11 @@ def _read_password() -> str:
     return sys.stdin.readline().rstrip("\n")
 
 
+def _printable(text: str) -> str:
+    """No escape sequence reaches the administrator's terminal, whatever was registered."""
+    return "".join(char if char.isprintable() else "\N{REPLACEMENT CHARACTER}" for char in text)
+
+
 def _list(url: str) -> int:
     """One line per account; nothing when there is none, which ``install.sh`` relies on."""
     engine = create_engine(url, poolclass=pool.NullPool)
@@ -38,7 +43,7 @@ def _list(url: str) -> int:
             for email, name in db.execute(
                 select(Operator.email, Operator.display_name).order_by(Operator.email)
             ):
-                print(f"{email}\t{name}")
+                print(f"{_printable(email)}\t{_printable(name)}")
     finally:
         engine.dispose()
     return 0
@@ -61,7 +66,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _list(url)
     email, name = args.email.strip(), args.name.strip()
     valid_name = len(name) <= MAX_NAME_LENGTH and re.fullmatch(NAME_PATTERN, name)
-    if "@" not in email or len(email) > MAX_EMAIL_LENGTH or not valid_name:
+    valid_email = len(email) <= MAX_EMAIL_LENGTH and re.fullmatch(NAME_PATTERN, email)
+    if "@" not in email or not valid_email or not valid_name:
         print("Invalid email or display name.", file=sys.stderr)
         return 2
     try:

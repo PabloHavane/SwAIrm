@@ -86,7 +86,7 @@ docker compose up --detach --build --wait \
 
 if [ "$account" = yes ]; then
 	# Asked of the server: a first run may have stopped before this point.
-	accounts=$(docker compose exec -T server swairm-operator list) \
+	accounts=$(docker compose exec -T server swairm-operator list </dev/null) \
 		|| fail "could not read the accounts: \"docker compose logs server\" says why."
 	if [ -z "$accounts" ]; then
 		say "Now your account."

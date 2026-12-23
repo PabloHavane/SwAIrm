@@ -4,6 +4,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anyio.to_thread
 from fastapi import FastAPI
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -14,8 +15,10 @@ from swairm_server import (
     agents,
     approvals,
     bundles,
+    connector,
     daemon_link,
     daemons,
+    deliveries,
     escalations,
     messaging,
     projects,
@@ -30,6 +33,7 @@ def create_app(
     database_url: str | None = None,
     settings: AuthSettings | None = None,
     bundle_store: bundles.BundleStore | None = None,
+    connect_forge: connector.Factory = connector.from_env,
 ) -> FastAPI:
     """Build the server application.
 
@@ -38,7 +42,8 @@ def create_app(
     it needs (docs/database-roles.md). Authentication settings come from ``settings``,
     else from the environment (docs/authentication.md); an invalid value stops the server.
     Git bundles are kept in ``bundle_store``, else in SWAIRM_BUNDLE_DIR; without one,
-    the bundle routes answer 503 (docs/daemon-protocol.md).
+    the bundle routes answer 503 (docs/daemon-protocol.md). The forge connector comes from
+    ``connect_forge``, by default configured by the environment (docs/forge.md).
 
     The interactive API docs and the OpenAPI schema are disabled: they are not needed
     to run the server, and every exposed route widens the attack surface.
@@ -64,8 +69,15 @@ def create_app(
             with engine.connect() as connection:
                 check_server_role(connection, expected)
             app.state.sessions = sessionmaker(engine)
-            async with mcp_endpoint.running():
-                yield
+            forge_connector = connect_forge(app.state.sessions, store)
+            if forge_connector is not None:
+                forge_connector.start()
+            try:
+                async with mcp_endpoint.running():
+                    yield
+            finally:
+                if forge_connector is not None:
+                    await anyio.to_thread.run_sync(forge_connector.stop)
         finally:
             engine.dispose()
 
@@ -81,6 +93,7 @@ def create_app(
     app.include_router(daemons.build_router())
     app.include_router(daemon_link.build_router())
     app.include_router(bundles.build_router(store, limiters))
+    app.include_router(deliveries.build_router())
     app.include_router(projects.build_router())
     app.include_router(agents.build_router())
     app.include_router(approvals.build_router())

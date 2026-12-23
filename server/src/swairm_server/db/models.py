@@ -24,6 +24,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     PrimaryKeyConstraint,
     Text,
@@ -40,8 +41,11 @@ from swairm_server.db.values import (
     APPROVAL_DECISIONS,
     APPROVAL_KINDS,
     AUDIT_ACTOR_TYPES,
+    DELIVERY_STATUSES,
     DIRECTIONS,
+    FORGES,
     MEMBERSHIP_ROLES,
+    MERGE_METHODS,
     MESSAGE_CHANNELS,
     PROJECT_STATUSES,
     SENSITIVE_RULES,
@@ -196,6 +200,8 @@ class Project(Base):
     large_diff_deleted_files: Mapped[int] = mapped_column(
         Integer, server_default=str(MAX_LARGE_DIFF_DELETED_FILES)
     )
+    # Path patterns the project adds to the sensitive-action rules (S6, ADR 0006).
+    sensitive_patterns: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     lead_owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operator.id"))
     lead_owner_name: Mapped[str] = mapped_column(Text)
     interim_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
@@ -507,6 +513,83 @@ class Approval(Base):
             unique=True,
             postgresql_where=text("kind = 'sensitive_action' AND decision = 'pending'"),
         ),
+    )
+
+
+class ForgeRepository(Base):
+    """The repository a project's work goes to. Written by the instance's administrator
+    only: the server's role may read it, not change it (docs/forge.md)."""
+
+    __tablename__ = "forge_repository"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"), primary_key=True)
+    forge: Mapped[str] = mapped_column(Text)
+    # Lowercase owner/name.
+    repository: Mapped[str] = mapped_column(Text)
+    merge_method: Mapped[str] = mapped_column(Text, server_default="merge")
+    # Without any check on the forge, nothing is merged.
+    requires_checks: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint("forge", "repository"),
+        CheckConstraint(sql_in("forge", FORGES), name="forge"),
+        CheckConstraint(sql_in("merge_method", MERGE_METHODS), name="merge_method"),
+        CheckConstraint("repository = lower(repository)", name="repository_lowercase"),
+    )
+
+
+class Delivery(Base):
+    """The last work received for a task, on its way to the forge."""
+
+    __tablename__ = "delivery"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID, primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"))
+    commit_sha: Mapped[str] = mapped_column(Text)
+    # Submitted for review; otherwise work in progress.
+    final: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    status: Mapped[str] = mapped_column(Text, server_default="received")
+    matched_rules: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # What the work changes, as Git shows it; written by an agent.
+    patch: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    branch_round: Mapped[int] = mapped_column(Integer, server_default="1")
+    pushed_sha: Mapped[str | None] = mapped_column(Text)
+    pushed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    pull_number: Mapped[int | None] = mapped_column(Integer)
+    # The reviewer that accepted the work, and when the merge could start.
+    accepted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The connector's last word: why it waits, retries or refused. No text by an agent.
+    detail: Mapped[str | None] = mapped_column(Text)
+    error_count: Mapped[int] = mapped_column(Integer, server_default="0")
+    next_try_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["task_id", "project_id"],
+            ["task.id", "task.project_id"],
+            name="fk_delivery_task_id_task",
+        ),
+        ForeignKeyConstraint(
+            ["accepted_by_id", "project_id"],
+            ["project_agent.id", "project_agent.project_id"],
+            name="fk_delivery_accepted_by_id_project_agent",
+        ),
+        CheckConstraint(sql_in("status", DELIVERY_STATUSES), name="status"),
+        CheckConstraint("commit_sha ~ '^[0-9a-f]{40}([0-9a-f]{24})?$'", name="commit_sha_format"),
+        CheckConstraint(
+            "status <> 'merging' OR (final AND accepted_by_id IS NOT NULL"
+            " AND accepted_at IS NOT NULL)",
+            name="merging_was_accepted",
+        ),
+        Index("ix_delivery_status_next_try_at", "status", "next_try_at"),
     )
 
 

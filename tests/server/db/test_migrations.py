@@ -24,6 +24,8 @@ TABLES = {
     "message",
     "approval",
     "wake_request",
+    "forge_repository",
+    "delivery",
     "audit_event",
 }
 

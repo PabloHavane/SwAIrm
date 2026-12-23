@@ -15,6 +15,7 @@ Each project route declares one action. The server refuses an action unless the 
 | `messages.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/messages` |
 | `escalations.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/escalations` |
 | `escalations.decide` | owner, maintainer | `POST /api/projects/{id}/escalations/{task_id}` |
+| `deliverables.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/forge`, `GET .../tasks/{task_id}/patch` ([Forge connector](forge.md)) |
 | `members.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/members` |
 | `task.work` | owner, maintainer, developer | none: the operator's agents may take and work on tasks ([Task lifecycle](task-lifecycle.md)) |
 | `agents.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/agents` |
@@ -25,6 +26,7 @@ Each project route declares one action. The server refuses an action unless the 
 | `members.invite_owner` | owner | the same route, with `"role": "owner"` |
 | `members.change_role` | owner | `PATCH /api/projects/{id}/members/{operator_id}` |
 | `members.remove` | owner | `DELETE /api/projects/{id}/members/{operator_id}` |
+| `project.set_patterns` | owner, maintainer | `PUT /api/projects/{id}/sensitive-patterns` ([Project patterns](forge.md#project-patterns)) |
 | `project.set_interim` | owner | `PUT /api/projects/{id}/interim` (lead owner only) |
 | `project.set_objective` | owner | `PUT /api/projects/{id}/objective` ([Changing the goal](direction.md#changing-the-goal)) |
 
@@ -43,7 +45,7 @@ X-CSRF-Token: <the session's CSRF token>
 ```
 
 - Any signed-in operator may create a project. They become its lead owner and an owner member, in the same transaction.
-- `workspace_type` is `git`, the only type in alpha. `workspace_ref` names the workspace, such as a repository. The forge connector (#32) will use it.
+- `workspace_type` is `git`, the only type in alpha. `workspace_ref` names the workspace, such as a repository. It is a label for humans: the repository the server uses is connected by the instance's administrator ([Forge connector](forge.md#setup)).
 - Limits: name up to 200 characters, objective up to 10,000, workspace reference up to 500. Control characters are refused, except newlines and tabs.
 - Project settings take their defaults from [ADR 0007](decisions/0007-provisional-default-values.md).
 - `GET /api/projects` lists the projects the caller is a member of, with their role in each.
@@ -65,7 +67,6 @@ X-CSRF-Token: <the session's CSRF token>
 
 - Deleting a project: no route deletes anything yet.
 - Editing the project settings, other than the goal: later alpha issues.
-- `workspace_ref` is stored as given. It must be checked against the forge settings before the server ever uses it.
 
 ## Interim director
 
@@ -87,4 +88,5 @@ Every change is recorded, with the project and the operator who made it:
 | `member.role_changed` | A role changes (details: previous and new role) |
 | `member.removed` | A member is removed (details: role) |
 | `project.interim_set` | The interim is designated or cleared |
+| `project.sensitive_patterns_set` | The project's sensitive paths change (details: the patterns) |
 | `project.objective_changed` | The goal changes (details: SHA-256 of the new text) |

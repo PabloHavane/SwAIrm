@@ -68,6 +68,7 @@ from swairm_shared.tools import (
     GetTask,
     ProposePlan,
     ProposeReorganization,
+    ReadDeliverable,
     ReadMessages,
     ReportFailure,
     ReportProgress,
@@ -124,6 +125,7 @@ TOOL_RULES: Final[dict[str, ToolRule]] = {
     "take_events": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     "get_team": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
     "get_task": ToolRule(SUPERIORS, "project.read", for_task=False, for_agent=True),
+    "read_deliverable": ToolRule(SUPERIORS, "deliverables.read", for_task=False, for_agent=True),
     **{
         name: ToolRule(SUPERIORS, WORK_RIGHT, for_task=False, for_agent=True, writes=True)
         for name in (
@@ -479,6 +481,10 @@ HANDLERS: Final[dict[str, tuple[type[Arguments], Handler]]] = {
     "take_events": (Arguments, take_events),
     "get_team": (Arguments, _management(lambda db, me, actor, a: management.get_team(db, me))),
     "get_task": (GetTask, _management(lambda db, me, actor, a: management.get_task(db, me, a))),
+    "read_deliverable": (
+        ReadDeliverable,
+        _management(lambda db, me, actor, a: management.read_deliverable(db, me, a)),
+    ),
     "create_subtask": (CreateSubtask, _management(management.create_subtask)),
     "assign_task": (AssignTask, _management(management.assign_task)),
     "review_deliverable": (ReviewDeliverable, _management(management.review_deliverable)),

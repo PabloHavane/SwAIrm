@@ -18,6 +18,8 @@ The server stores the project's shared state in PostgreSQL: who takes part, whic
 | `message` | Messages between agents, the logbook included | Alpha |
 | `approval` | A request for human approval | Alpha |
 | `wake_request` | A subordinate's request to wake its superior, counted against the wake quota and queued beyond it | Alpha |
+| `forge_repository` | The forge repository connected to a project | Alpha |
+| `delivery` | The last work received for a task, on its way to the forge | Alpha |
 | `audit_event` | The append-only audit log | Alpha |
 | `scope_rule` | Authorized scope (targets, time windows, attached authorization) | Beta |
 
@@ -36,6 +38,8 @@ flowchart LR
     TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>feedback<br/>escalation<br/>escalated_from_id<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
     APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>payload<br/>justification<br/>decision<br/>comment<br/>decided_at"]
+    FORGE_REPOSITORY["<b>FORGE_REPOSITORY</b><br/><u>project_id</u><br/>forge<br/>repository<br/>merge_method<br/>requires_checks<br/>created_at"]
+    DELIVERY["<b>DELIVERY</b><br/><u>task_id</u><br/>commit_sha<br/>final<br/>status<br/>matched_rules<br/>analysis<br/>patch<br/>branch, pull request and retry state<br/>updated_at"]
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
     AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash<br/>hash"]
 
@@ -76,6 +80,9 @@ flowchart LR
     PROJECT_AGENT ---|"0,1 subordinate"| reports_to ---|"0,n superior"| PROJECT_AGENT
     PROJECT_AGENT ---|"0,1"| interim_of ---|"0,1"| PROJECT
     PROJECT ---|"0,n"| contains ---|"1,1"| TASK
+    PROJECT ---|"0,1"| connected_to ---|"1,1"| FORGE_REPOSITORY
+    TASK ---|"0,1"| delivered_by ---|"1,1"| DELIVERY
+    PROJECT_AGENT ---|"0,n"| accepts ---|"0,1"| DELIVERY
     TASK ---|"0,1 subtask"| parent_of ---|"0,n parent"| TASK
     TASK ---|"0,n"| depends_on ---|"0,n"| TASK
     PROJECT_AGENT ---|"0,n"| manages ---|"0,1"| TASK
@@ -109,6 +116,9 @@ Associations and their cardinalities:
 | reports to | PROJECT_AGENT as subordinate (0,1) | PROJECT_AGENT as superior (0,n) | |
 | is interim director of | PROJECT_AGENT (0,1) | PROJECT (0,1) | |
 | contains | PROJECT (0,n) | TASK (1,1) | |
+| is connected to | PROJECT (0,1) | FORGE_REPOSITORY (1,1) | |
+| is delivered by | TASK (0,1) | DELIVERY (1,1) | |
+| accepts | PROJECT_AGENT (0,n) | DELIVERY (0,1) | accepted_at |
 | parent of | TASK as subtask (0,1) | TASK as parent (0,n) | |
 | depends on | TASK (0,n) | TASK (0,n) | |
 | manages | PROJECT_AGENT (0,n) | TASK (0,1) | |
@@ -137,7 +147,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - operator_session (**id**, #operator_id, operator_name, token_hash, created_at, last_seen_at, expires_at, revoked_at)
 - daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at)
 - agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
-- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, #lead_owner_id, lead_owner_name, #interim_id, direction, created_at)
+- project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, sensitive_patterns, #lead_owner_id, lead_owner_name, #interim_id, direction, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
 - project_agent (**id**, #project_id, #agent_id, agent_name, agent_role, domain, #reports_to_id, manager_consent_at, created_at)
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, escalation, #escalated_from_id, created_at, updated_at, completed_at)
@@ -145,6 +155,8 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, #team_id, content, created_at)
 - approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, payload, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - wake_request (**id**, #project_id, kind, #from_agent_id, from_agent_name, #about_agent_id, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
+- forge_repository (**#project_id**, forge, repository, merge_method, requires_checks, created_at)
+- delivery (**#task_id**, #project_id, commit_sha, final, status, matched_rules, analysis, patch, branch_round, pushed_sha, pushed_at, pull_number, #accepted_by_id, accepted_at, detail, error_count, next_try_at, updated_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash, hash)
 
 ### From MCD to MLD
@@ -177,6 +189,7 @@ All configurable per project by Owners and Maintainers ([ADR 0007](decisions/000
 | `approval_timeout` | interval | 24 hours | > 0 |
 | `large_diff_lines` | integer | 1,000 | between 1 and 1,000: lowered, never raised |
 | `large_diff_deleted_files` | integer | 20 | between 1 and 20: lowered, never raised |
+| `sensitive_patterns` | text array | empty | none: the server checks the [patterns](forge.md#project-patterns) |
 
 ## Values
 
@@ -190,13 +203,16 @@ Enumerated columns are text with a `CHECK` constraint listing these values (ADR 
 | `project.status` | `active`, `standby`, `archived` |
 | `project.direction` | `director`, `interim`, `none` |
 | `project.workspace_type` | `git` |
-| `task.status` | `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `done`, `failed`, `cancelled` |
+| `task.status` | `created`, `ready`, `assigned`, `in_progress`, `in_review`, `awaiting_approval`, `merging`, `done`, `failed`, `cancelled` |
 | `task.escalation` | `none`, `superior`, `human` |
 | `wake_request.kind` | `progress`, `escalation`, `event` |
 | `message.channel` | `logbook`, `team`, `direct` |
 | `approval.kind` | `plan`, `reorganization`, `merge_main`, `sensitive_action` |
 | `approval.decision` | `pending`, `approved`, `rejected`, `cancelled` |
 | `approval.matched_rules` | `S1`, `S2`, `S3`, `S4`, `S5`, `S6`, `S7`, `S8`, `S9`, `large_diff`, `flag` |
+| `forge_repository.forge` | `github` |
+| `forge_repository.merge_method` | `merge`, `squash`, `rebase` |
+| `delivery.status` | `received`, `sending`, `checked`, `merging`, `merged`, `refused` |
 | `audit_event.actor_type` | `operator`, `agent`, `system` |
 
 Decisions and escalations are steps, not task statuses.
@@ -218,13 +234,15 @@ Decisions and escalations are steps, not task statuses.
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
 - `wake_request`: the wakes an agent caused in the last hour (its distinct `delivered_at`) count against its `wake_quota`; requests beyond the quota stay with an empty `delivered_at` until the next wake, never dropped. A request of kind `event` comes from the server: it has no `from_agent_id`, and a quota applies only to those about an agent's presence (`about_agent_id`), of which one waits at a time. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).
-- `message.content`, `approval.justification`, `approval.payload`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
+- `delivery` follows the last work received ([Forge connector](forge.md)): `matched_rules` takes the values of `approval.matched_rules` without `flag`, `branch_round` counts the work branches of the task, and `accepted_by_id` is the reviewer whose emergency stop takes the merge back. It is required to be `merging`.
+- `delivery.patch`, `delivery.analysis`, `message.content`, `approval.justification`, `approval.payload`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
 
 ## Security-relevant columns
 
 - `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](authentication.md).
 - `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at` and `revoked_at`, and never deletes one. See [Daemon registration](daemons.md).
 - `message`: the `swairm_app` role may only read and insert, so that a message, the logbook included, stays as written.
+- `forge_repository`: the `swairm_app` role may only read it. The instance's administrator connects repositories ([Setup](forge.md#setup)).
 - `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).
 - `task.requires_human_approval` is set by the server's detection, a reviewer or an operator, and can only be raised by an agent, never lowered ([ADR 0006](decisions/0006-sensitive-actions.md)).
 - Composite foreign keys keep every reference inside one project (see above): a defense in depth behind the server's own checks.

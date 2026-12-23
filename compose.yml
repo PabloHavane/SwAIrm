@@ -65,6 +65,10 @@ services:
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
       # Git bundles exchanged with daemons, readable by the server only (docs/daemon-protocol.md).
       SWAIRM_BUNDLE_DIR: /var/lib/swairm/bundles
+      # The GitHub App of this instance; without a client ID, no forge (docs/forge.md).
+      SWAIRM_FORGE_DIR: /var/lib/swairm/forge
+      SWAIRM_GITHUB_CLIENT_ID: ${SWAIRM_GITHUB_CLIENT_ID:-}
+      SWAIRM_GITHUB_PRIVATE_KEY_FILE: /run/secrets/github_app_key
       SWAIRM_DATABASE_URL: postgresql+psycopg://swairm_server:${SWAIRM_SERVER_DB_PASSWORD:?Set SWAIRM_SERVER_DB_PASSWORD in .env (see .env.example)}@db:5432/${POSTGRES_DB:-swairm}
     depends_on:
       migrate:
@@ -86,6 +90,9 @@ services:
     read_only: true
     volumes:
       - bundles:/var/lib/swairm/bundles
+      - forge:/var/lib/swairm/forge
+    secrets:
+      - github_app_key
     tmpfs:
       - /tmp
     cap_drop:
@@ -100,3 +107,9 @@ networks:
 volumes:
   db-data:
   bundles:
+  forge:
+
+secrets:
+  # A file on the host, readable by the server's user (10001) only (docs/forge.md).
+  github_app_key:
+    file: ${SWAIRM_GITHUB_PRIVATE_KEY_PATH:-/dev/null}

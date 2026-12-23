@@ -25,6 +25,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.deliveries import NotReady, accepted, judge, read_page
 from swairm_server.direction import seat_of
 from swairm_server.projects import allowed
 from swairm_server.task_lifecycle import (
@@ -45,6 +46,7 @@ from swairm_shared.tools import (
     GetTask,
     ProposePlan,
     ProposeReorganization,
+    ReadDeliverable,
     RequestApproval,
     ResolveFailure,
     ReviewDeliverable,
@@ -393,18 +395,28 @@ def _in_review(db: Session, me: ProjectAgent, task_id: uuid.UUID) -> Task:
 
 
 def _hold(
-    db: Session, me: ProjectAgent, actor: Actor, task: Task, rules: list[str], why: str | None
+    db: Session,
+    me: ProjectAgent,
+    actor: Actor,
+    task: Task,
+    verdict: tuple[list[str], dict[str, Any]],
+    why: str | None,
+    flagged: bool = False,
 ) -> Approval:
     """Hold a deliverable until a human decides on this very commit."""
     if task.deliverable_ref is None:
         raise Refusal("The server does not know this work's commit: return it to your team.")
+    rules, analysis = verdict
+    if flagged:
+        rules = [*(rule for rule in rules if rule != "flag"), "flag"]
+        analysis = {**analysis, "flagged_by_reviewer": True}
     task.requires_human_approval = True
     transition(
         db,
         task,
         "awaiting_approval",
         actor,
-        "flagged_by_reviewer" if "flag" in rules else "accepted_not_analysed",
+        "flagged_by_reviewer" if flagged else "accepted_sensitive",
     )
     return open_approval(
         db,
@@ -414,9 +426,26 @@ def _hold(
         task_id=task.id,
         commit_sha=task.deliverable_ref,
         matched_rules=rules,
-        analysis={"analysed": False},
+        analysis=analysis,
         justification=why,
     )
+
+
+def _judged(db: Session, me: ProjectAgent, task: Task) -> tuple[list[str], dict[str, Any]]:
+    try:
+        return judge(db, me, task)
+    except NotReady as error:
+        raise Refusal(str(error)) from None
+
+
+def read_deliverable(db: Session, me: ProjectAgent, arguments: ReadDeliverable) -> dict[str, Any]:
+    task = _managed(db, me, arguments.task_id)
+    if task.status not in ("in_review", "awaiting_approval", "merging", "done"):
+        raise Refusal(f"This task is {task.status}: it has no submitted work.")
+    try:
+        return read_page(db, task, arguments.page)
+    except NotReady as error:
+        raise Refusal(str(error)) from None
 
 
 def review_deliverable(
@@ -427,9 +456,11 @@ def review_deliverable(
     if arguments.decision == "return":
         return_to_team(db, task, actor)
         return {"task_id": str(task.id), "status": task.status}
-    # The server cannot analyse a deliverable before the forge connector (#32). One that is
-    # not analysed is sensitive (rule S7): a human approves it.
-    approval = _hold(db, me, actor, task, ["S7"], arguments.comment)
+    verdict = _judged(db, me, task)
+    if not verdict[0]:
+        accepted(db, task, me.id, actor)
+        return {"task_id": str(task.id), "status": task.status}
+    approval = _hold(db, me, actor, task, verdict, arguments.comment)
     return {"task_id": str(task.id), "status": task.status, "approval_id": str(approval.id)}
 
 
@@ -543,7 +574,8 @@ def request_approval(
     if arguments.task_id is not None:
         # Raises the scrutiny of work this agent reviews anyway: no further right needed.
         task = _in_review(db, me, arguments.task_id)
-        approval = _hold(db, me, actor, task, ["S7", "flag"], arguments.justification)
+        verdict = _judged(db, me, task)
+        approval = _hold(db, me, actor, task, verdict, arguments.justification, flagged=True)
     else:
         _may_request(db, me, "merge_main")
         _none_pending(db, me, "merge_main")

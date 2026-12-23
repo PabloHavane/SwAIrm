@@ -47,9 +47,15 @@ TRANSITIONS: Final[dict[str, frozenset[str]]] = {
     "ready": frozenset({"assigned", "done", "cancelled"}),
     "assigned": frozenset({"in_progress", "ready", "cancelled"}),
     "in_progress": frozenset({"in_review", "ready", "failed", "cancelled"}),
-    "in_review": frozenset({"done", "awaiting_approval", "ready", "failed", "cancelled"}),
+    "in_review": frozenset(
+        {"done", "awaiting_approval", "merging", "ready", "failed", "cancelled"}
+    ),
     # Back to review when its request is cancelled.
-    "awaiting_approval": frozenset({"in_review", "done", "ready", "failed", "cancelled"}),
+    "awaiting_approval": frozenset(
+        {"in_review", "merging", "done", "ready", "failed", "cancelled"}
+    ),
+    # Accepted: the forge connector merges it, or gives it back (docs/forge.md).
+    "merging": frozenset({"in_review", "done", "ready", "failed", "cancelled"}),
     "failed": frozenset({"ready", "done", "cancelled"}),
     "done": frozenset(),
     "cancelled": frozenset(),
@@ -490,7 +496,9 @@ def return_to_team(db: Session, task: Task, actor: Actor, reason: str = "returne
         escalate_task(db, task, climbs, SYSTEM)
 
 
-def submitted(db: Session, task: Task, actor: Actor) -> None:
-    """The worker's final work arrived: the task waits for its review."""
+def submitted(db: Session, task: Task, actor: Actor, ready: bool = True) -> None:
+    """The worker's final work arrived: the task waits for its review. Its manager is
+    woken now, unless the work is not ``ready`` to read."""
     transition(db, task, "in_review", actor, "submitted")
-    notify(db, task.manager_id, f"Task {task.id} waits for your review.")
+    if ready:
+        notify(db, task.manager_id, f"Task {task.id} waits for your review.")

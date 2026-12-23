@@ -31,7 +31,8 @@ from swairm_shared.protocol import BUNDLE_MEDIA_TYPE
 pytestmark = pytest.mark.db
 
 PASSWORD = "correct horse battery staple"  # noqa: S105 (test account only)
-BUNDLE = b"# v2 git bundle\n0123 refs/heads/task\n\nPACK...."
+COMMIT = "0123456789" * 4
+BUNDLE = f"# v2 git bundle\n{COMMIT} refs/heads/task\n\nPACK....".encode()
 LIMITS = {"requests_per_minute": 10_000, "auth_attempts_per_minute": 10_000}
 
 

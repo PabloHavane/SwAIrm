@@ -416,7 +416,11 @@ class Approval(Base):
     # Sensitive-action rules matched by the server's analysis, or a reviewer's flag.
     matched_rules: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default="{}")
     # The server's analysis of the diff, shown to the approver.
-    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    analysis: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    # What the approval executes, exactly as shown to the approver: a plan's tasks or a
+    # reorganization's changes. Written by an agent: untrusted.
+    # SQL NULL when absent, never a JSON null, which the constraint below would let pass.
+    payload: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # The requesting agent's justification: untrusted text.
     justification: Mapped[str | None] = mapped_column(Text)
     decided_by_operator_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
@@ -456,7 +460,25 @@ class Approval(Base):
             " AND (decision = 'pending') = (decided_by_operator_id IS NULL)",
             name="decided_by_a_human",
         ),
+        CheckConstraint(
+            "kind NOT IN ('plan', 'reorganization') OR payload IS NOT NULL",
+            name="payload_required",
+        ),
+        CheckConstraint("kind <> 'sensitive_action' OR task_id IS NOT NULL", name="task_required"),
         Index("ix_approval_project_id_decision", "project_id", "decision"),
+        # One pending plan per project, one pending decision per task.
+        Index(
+            "uq_approval_pending_plan",
+            "project_id",
+            unique=True,
+            postgresql_where=text("kind = 'plan' AND decision = 'pending'"),
+        ),
+        Index(
+            "uq_approval_pending_task",
+            "task_id",
+            unique=True,
+            postgresql_where=text("kind = 'sensitive_action' AND decision = 'pending'"),
+        ),
     )
 
 

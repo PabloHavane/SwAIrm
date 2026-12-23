@@ -39,6 +39,13 @@ def test_team_size_ignores_the_agent_already_there() -> None:
     assert check_place(chart, C, A, 2, 3) is None
 
 
+def test_an_agent_of_a_team_over_the_limit_can_be_promoted_in_place() -> None:
+    """To split that team: only the size check is skipped, and only without a move."""
+    chart: dict[uuid.UUID, uuid.UUID | None] = {A: None, B: A, C: A, D: A, E: None}
+    assert check_place(chart, B, A, 2, 3) is None
+    assert check_place(chart, E, A, 2, 3) is not None
+
+
 def test_lookalike_names_are_the_same_name() -> None:
     assert _folded("Worker-1") == _folded("worker 1") == _folded("WORKER.1")
     assert _folded("worker-1") != _folded("worker-2")

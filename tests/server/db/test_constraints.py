@@ -308,6 +308,7 @@ def test_references_stay_inside_one_project(session: Session, world: World) -> N
                 requested_by_id=outsider.id,
                 requested_by_name="x",
                 kind="plan",
+                payload={},
             )
         ),
         lambda: session.add(
@@ -360,11 +361,15 @@ def test_task_counters_and_timestamps(session: Session, world: World) -> None:
     )
 
 
-def approval(world: World, **values: Any) -> Approval:
+def approval(session: Session, world: World, **values: Any) -> Approval:
+    task = Task(project_id=world.project.id, title="t", description="d")
+    session.add(task)
+    session.flush()
     fields: dict[str, Any] = {
         "project_id": world.project.id,
         "requested_by_id": world.worker.id,
         "requested_by_name": "worker-agent",
+        "task_id": task.id,
         "kind": "sensitive_action",
         "commit_sha": SHA,
         "matched_rules": ["S2", "large_diff"],
@@ -374,7 +379,7 @@ def approval(world: World, **values: Any) -> Approval:
 
 
 def test_valid_sensitive_action_approval(session: Session, world: World) -> None:
-    request = approval(world, analysis={"files": 3}, justification="untrusted text")
+    request = approval(session, world, analysis={"files": 3}, justification="untrusted text")
     session.add(request)
     session.flush()
     session.refresh(request)
@@ -388,6 +393,9 @@ def test_valid_sensitive_action_approval(session: Session, world: World) -> None
     "values",
     [
         {"commit_sha": None},  # bound to a commit
+        {"task_id": None},
+        {"kind": "plan", "payload": None},
+        {"kind": "reorganization", "payload": None},
         {"kind": "merge_main", "commit_sha": None},
         {"commit_sha": "HEAD"},
         {"commit_sha": "A" * 40},
@@ -400,14 +408,36 @@ def test_valid_sensitive_action_approval(session: Session, world: World) -> None
 def test_invalid_approvals_are_refused(
     session: Session, world: World, values: dict[str, Any]
 ) -> None:
-    assert rejected(session, lambda: session.add(approval(world, **values)))
+    assert rejected(session, lambda: session.add(approval(session, world, **values)))
 
 
 def test_a_plan_approval_needs_no_commit(session: Session, world: World) -> None:
     assert not rejected(
         session,
-        lambda: session.add(approval(world, kind="plan", commit_sha=None, matched_rules=[])),
+        lambda: session.add(
+            approval(
+                session,
+                world,
+                kind="plan",
+                task_id=None,
+                commit_sha=None,
+                matched_rules=[],
+                payload={},
+            )
+        ),
     )
+
+
+def test_one_pending_request_for_the_same_thing(session: Session, world: World) -> None:
+    def plan() -> Approval:
+        return approval(session, world, kind="plan", task_id=None, commit_sha=None, payload={})
+
+    first = approval(session, world)
+    session.add_all([first, plan()])
+    session.flush()
+    again = {"task_id": first.task_id}
+    assert rejected(session, lambda: session.add(approval(session, world, **again)))
+    assert rejected(session, lambda: session.add(plan()))
 
 
 def test_message_recipient_only_on_direct_channel(session: Session, world: World) -> None:
@@ -469,6 +499,7 @@ def test_approval_is_decided_by_a_member_of_the_project(session: Session, world:
 
     def decided_by(operator: Operator) -> Approval:
         return approval(
+            session,
             world,
             decision="approved",
             decided_at=datetime.now(UTC),

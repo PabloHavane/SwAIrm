@@ -3,6 +3,7 @@
 import threading
 import uuid
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,6 +30,7 @@ class World:
     project: str
     users: dict[str, User]
     daemons: dict[str, str]
+    tokens: dict[str, str]
 
     def register(self, who: str, name: str, **overrides: Any) -> Response:
         body = {"daemon_id": self.daemons[who], "name": name, "runtime": "claude-code"}
@@ -67,8 +69,8 @@ class World:
         return member
 
 
-@pytest.fixture
-def world(server_url: str) -> Iterator[World]:
+@contextmanager
+def make_world(server_url: str) -> Iterator[World]:
     settings = AuthSettings(
         registration="open", requests_per_minute=10_000, auth_attempts_per_minute=1_000
     )
@@ -79,10 +81,22 @@ def world(server_url: str) -> Iterator[World]:
         for name, role in (("mia", "maintainer"), ("dan", "developer"), ("oda", "observer")):
             assert _add(api, users["ada"], project, users[name], role).status_code == 201
         daemons = {
-            name: str(api.call(user, "POST", "/api/daemons", {"name": "d"}).json()["id"])
+            name: api.call(user, "POST", "/api/daemons", {"name": "d"}).json()
             for name, user in users.items()
         }
-        yield World(api, project, users, daemons)
+        yield World(
+            api,
+            project,
+            users,
+            {name: str(daemon["id"]) for name, daemon in daemons.items()},
+            {name: str(daemon["token"]) for name, daemon in daemons.items()},
+        )
+
+
+@pytest.fixture
+def world(server_url: str) -> Iterator[World]:
+    with make_world(server_url) as world:
+        yield world
 
 
 def _row(engine: Engine, member: str) -> ProjectAgent:

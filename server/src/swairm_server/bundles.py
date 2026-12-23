@@ -18,6 +18,7 @@ answer, is acknowledged: nothing changes. Uploads are capped in size and rate; b
 
 import hashlib
 import os
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -37,7 +38,7 @@ from swairm_server.db.models import Agent, Membership, ProjectAgent, Task
 from swairm_server.projects import RIGHTS
 from swairm_server.ratelimit import SlidingWindowLimiter
 from swairm_server.task_lifecycle import WORK_RIGHT, Actor, submitted, transition
-from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BUNDLE_BYTES
+from swairm_shared.protocol import BUNDLE_MEDIA_TYPE, MAX_BUNDLE_BYTES, TASK_REF
 
 BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
 WORK_PATH: Final = "/api/daemon/tasks/{task_id}/work"
@@ -50,6 +51,9 @@ UPLOAD_SECONDS: Final = 300
 ACTIVE_STATUSES: Final = ("assigned", "in_progress")
 # Every Git bundle starts with one of these signatures (gitformat-bundle(5)).
 _SIGNATURES: Final = (b"# v2 git bundle\n", b"# v3 git bundle\n")
+# The header lists references and prerequisites, one line each: far less than this.
+MAX_HEADER_BYTES: Final = 64 * 1024
+_TASK_HEAD: Final = re.compile(rb"([0-9a-f]{40}(?:[0-9a-f]{24})?) " + TASK_REF.encode())
 _CHUNK: Final = 64 * 1024
 
 
@@ -121,13 +125,14 @@ def _assignment(
     return Assignment(daemon.id, task_id, row[0], row[1], row[2], row[3] == "in_review")
 
 
-def _submitted(db: Session, assignment: Assignment) -> None:
+def _submitted(db: Session, assignment: Assignment, commit: str) -> None:
     """The final work moves the task to review; accepted first if the daemon's
     acceptance has not arrived yet."""
     task = db.get_one(Task, assignment.task_id, with_for_update=True)
     actor = Actor("agent", assignment.agent_id, assignment.agent_name)
     if task.status == "assigned":
         transition(db, task, "in_progress", actor, "accepted")
+    task.deliverable_ref = commit
     submitted(db, task, actor)
 
 
@@ -257,6 +262,23 @@ async def _receive(request: Request, part: Path, length: int) -> tuple[int, str]
     return size, digest.hexdigest()
 
 
+def bundle_commit(path: Path) -> str | None:
+    """The commit a bundle's header says the task's branch is at; None unless the bundle
+    carries that branch and no other reference.
+
+    What a human approves is named by it. It is the daemon's claim until the bundle is
+    unpacked, which only the forge connector does (#32)."""
+    with path.open("rb") as bundle:
+        header, end, _ = bundle.read(MAX_HEADER_BYTES).partition(b"\n\n")
+    lines = header.split(b"\n")
+    if not end or lines[0] + b"\n" not in _SIGNATURES:
+        return None
+    # "@" lines are capabilities (v3), "-" lines are prerequisites (gitformat-bundle).
+    heads = [line for line in lines[1:] if not line.startswith((b"@", b"-"))]
+    match = _TASK_HEAD.fullmatch(heads[0]) if len(heads) == 1 else None
+    return match[1].decode() if match else None
+
+
 def _digest(path: Path, size: int) -> str | None:
     """The SHA-256 of the bundle held at ``path``; None if absent or not of ``size``."""
     try:
@@ -281,6 +303,9 @@ def _keep(
     # Hashed before taking the audit chain's lock, which every audited write waits for.
     # Were the task given to another daemon meanwhile, the check below would refuse.
     held = _digest(target, size)
+    commit = bundle_commit(part) if final else None
+    if final and commit is None:
+        raise HTTPException(422, "The final bundle must carry the task's branch, and only it.")
     with factory() as db, db.begin():
         # The upload took time: the daemon may have been revoked, or the task
         # reassigned, in the meantime. Checked under the task's lock, taken after
@@ -296,8 +321,8 @@ def _keep(
                 return
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)
-        if final:
-            _submitted(db, assignment)
+        if commit is not None:
+            _submitted(db, assignment, commit)
         record_event(
             db,
             actor_type="agent",

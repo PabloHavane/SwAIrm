@@ -119,6 +119,9 @@ def test_the_tools_are_listed(setup: Setup) -> None:
         "assign_task",
         "review_deliverable",
         "resolve_failure",
+        "propose_plan",
+        "propose_reorganization",
+        "request_approval",
     ]
 
 

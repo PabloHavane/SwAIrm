@@ -24,7 +24,7 @@ from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed
 from swairm_server.db.models import Agent, Daemon, Membership, Project, ProjectAgent, Task
 from swairm_server.projects import Permission, ProjectAccess, allowed, lock_access
-from swairm_server.task_lifecycle import HELD, WORK_RIGHT
+from swairm_server.task_lifecycle import HELD, WORK_RIGHT, Actor
 from swairm_shared.protocol import AGENT_NAME_PATTERN
 
 AgentRole = Literal["director", "manager", "worker"]
@@ -116,7 +116,9 @@ def _conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=409, detail=detail)
 
 
-def _find(db: Session, project_id: uuid.UUID, member_id: uuid.UUID) -> tuple[ProjectAgent, Agent]:
+def find_agent(
+    db: Session, project_id: uuid.UUID, member_id: uuid.UUID
+) -> tuple[ProjectAgent, Agent]:
     row = db.execute(
         select(ProjectAgent, Agent)
         .join(Agent, Agent.id == ProjectAgent.agent_id)
@@ -160,6 +162,10 @@ def check_place(
         below += 1
     if above + below > max_depth:
         return "The hierarchy would be deeper than the project allows."
+    if chart.get(member_id) == superior_id:
+        # It keeps its superior, whose team does not grow: an agent of a team over the
+        # limit can be promoted, to split that team.
+        return None
     reports = sum(boss == superior_id for agent, boss in chart.items() if agent != member_id)
     if reports >= max_direct_reports:
         return "This superior has as many direct reports as the project allows."
@@ -168,7 +174,6 @@ def check_place(
 
 def _check_role_change(
     db: Session,
-    access: ProjectAccess,
     project: Project,
     member: ProjectAgent,
     agent: Agent,
@@ -205,6 +210,63 @@ def _check_role_change(
             raise _conflict("This agent still manages tasks.")
     elif db.scalar(select(exists().where(Task.assignee_id == member.id, Task.status.in_(HELD)))):
         raise _conflict("This agent is working on a task.")
+
+
+def place_agent(
+    db: Session,
+    project: Project,
+    placed: tuple[ProjectAgent, Agent],
+    place: tuple[str, uuid.UUID | None, str | None],
+    actor: Actor,
+) -> None:
+    """Give an agent its role, superior and domain, and audit it; 404 or 409 if the rules
+    refuse. The caller holds the audit chain's lock and checked who may decide."""
+    member, agent = placed
+    role, reports_to_id, domain = place
+    if role != member.agent_role:
+        _check_role_change(db, project, member, agent, role)
+    if role == "director" and reports_to_id is not None:
+        raise _conflict("The director reports to nobody.")
+    chart = {
+        row.id: row
+        for row in db.scalars(select(ProjectAgent).where(ProjectAgent.project_id == project.id))
+    }
+    if reports_to_id is not None:
+        superior = chart.get(reports_to_id)
+        if superior is None:
+            raise HTTPException(status_code=404, detail="No such superior in this project.")
+        if superior.agent_role not in SUPERIORS:
+            raise _conflict("The superior must be a manager or the director.")
+    problem = check_place(
+        {row.id: row.reports_to_id for row in chart.values()},
+        member.id,
+        reports_to_id,
+        project.max_direct_reports,
+        project.max_depth,
+    )
+    if problem is not None:
+        raise _conflict(problem)
+    before = (member.agent_role, member.reports_to_id, member.domain)
+    if before == place:
+        return
+    member.agent_role, member.reports_to_id, member.domain = place
+    db.flush()
+    record_event(
+        db,
+        actor_type=actor.type,
+        actor_id=actor.id,
+        actor_name=actor.name,
+        action="agent.placed",
+        target=f"project_agent:{member.id}",
+        details={
+            "previous_role": before[0],
+            "role": role,
+            "previous_superior": str(before[1]) if before[1] else "none",
+            "superior": str(reports_to_id) if reports_to_id else "none",
+            "domain": domain or "none",
+        },
+        project_id=project.id,
+    )
 
 
 def build_router() -> APIRouter:
@@ -309,7 +371,7 @@ def build_router() -> APIRouter:
         """The agent's operator agrees, or no longer agrees, that it may be a manager."""
         access = lock_access(db, access)
         project = access.project
-        member, agent = _find(db, project.id, member_id)
+        member, agent = find_agent(db, project.id, member_id)
         if agent.operator_id != access.operator_id:
             # Personal: nobody can give it in the operator's place (docs/governance.md).
             raise HTTPException(status_code=403, detail="Only the agent's operator may do this.")
@@ -328,52 +390,20 @@ def build_router() -> APIRouter:
         """Set an agent's role and superior in the organization chart."""
         access = lock_access(db, access)
         project = access.project
-        member, agent = _find(db, project.id, member_id)
+        member, agent = find_agent(db, project.id, member_id)
         if (
             "director" in (member.agent_role, body.agent_role)
             and access.operator_id != project.lead_owner_id
         ):
             # The lead owner's agent, and theirs alone to designate or change (governance).
             raise HTTPException(status_code=403, detail="Only the lead owner may do this.")
-        if body.agent_role != member.agent_role:
-            _check_role_change(db, access, project, member, agent, body.agent_role)
-        if body.agent_role == "director" and body.reports_to_id is not None:
-            raise _conflict("The director reports to nobody.")
-        chart = {
-            row.id: row
-            for row in db.scalars(select(ProjectAgent).where(ProjectAgent.project_id == project.id))
-        }
-        if body.reports_to_id is not None:
-            superior = chart.get(body.reports_to_id)
-            if superior is None:
-                raise HTTPException(status_code=404, detail="No such superior in this project.")
-            if superior.agent_role not in SUPERIORS:
-                raise _conflict("The superior must be a manager or the director.")
-        problem = check_place(
-            {row.id: row.reports_to_id for row in chart.values()},
-            member.id,
-            body.reports_to_id,
-            project.max_direct_reports,
-            project.max_depth,
+        place_agent(
+            db,
+            project,
+            (member, agent),
+            (body.agent_role, body.reports_to_id, body.domain),
+            Actor("operator", access.operator_id, access.operator_name),
         )
-        if problem is not None:
-            raise _conflict(problem)
-        before = (member.agent_role, member.reports_to_id, member.domain)
-        after = (body.agent_role, body.reports_to_id, body.domain)
-        if before != after:
-            member.agent_role, member.reports_to_id, member.domain = after
-            db.flush()
-            _audit(
-                db,
-                access,
-                "agent.placed",
-                member,
-                previous_role=before[0],
-                role=after[0],
-                previous_superior=str(before[1]) if before[1] else "none",
-                superior=str(after[1]) if after[1] else "none",
-                domain=after[2] or "none",
-            )
         return _member_info(member, agent)
 
     return router

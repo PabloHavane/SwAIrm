@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from swairm_server.agents import SUPERIORS
 from swairm_server.audit import record_event
 from swairm_server.auth import Db
-from swairm_server.db.models import Message, ProjectAgent
+from swairm_server.db.models import Agent, Message, ProjectAgent
 from swairm_server.management import Refusal
 from swairm_server.projects import Permission, ProjectAccess
 from swairm_server.task_lifecycle import Actor
@@ -106,16 +106,31 @@ def _latest(
     return list(db.scalars(query.order_by(Message.id.desc()).limit(MAX_LISTED)))
 
 
+def _operators(db: Session, messages: list[Message]) -> dict[uuid.UUID, str]:
+    """The name of each sender's operator."""
+    rows = db.execute(
+        select(ProjectAgent.id, Agent.operator_name)
+        .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .where(ProjectAgent.id.in_({message.sender_id for message in messages}))
+    )
+    return {sender: name for sender, name in rows}
+
+
 def read_messages(
     db: Session, me: ProjectAgent, actor: Actor, arguments: ReadMessages
 ) -> dict[str, Any]:
     team = _team(me, arguments.team) if arguments.channel == "team" else None
     messages = _latest(db, me.project_id, arguments.channel, team, arguments.before)
+    operators = _operators(db, messages)
     return {
         "messages": [
             {
                 "message_id": str(message.id),
+                # Who wrote it, as the server knows them, whatever the text claims.
                 "sender_name": message.sender_name,
+                "sender_id": str(message.sender_id),
+                "sender_operator": operators[message.sender_id],
+                "sender_leads_this_team": message.sender_id == message.team_id,
                 "sent_at": message.created_at.isoformat(),
                 "written_by_another_agent": {"content": message.content},
             }
@@ -130,6 +145,7 @@ class MessageInfo(BaseModel):
     team_id: uuid.UUID | None
     sender_id: uuid.UUID
     sender_name: str
+    sender_operator: str
     created_at: datetime
     # Untrusted text: to show as text only.
     written_by_an_agent: str
@@ -147,6 +163,8 @@ def build_router() -> APIRouter:
         before: Annotated[uuid.UUID | None, Query()] = None,
     ) -> list[MessageInfo]:
         """The project's members supervise every channel, newest messages first."""
+        found = _latest(db, access.project.id, channel, team_id, before)
+        operators = _operators(db, found)
         return [
             MessageInfo(
                 id=message.id,
@@ -154,10 +172,11 @@ def build_router() -> APIRouter:
                 team_id=message.team_id,
                 sender_id=message.sender_id,
                 sender_name=message.sender_name,
+                sender_operator=operators[message.sender_id],
                 created_at=message.created_at,
                 written_by_an_agent=message.content,
             )
-            for message in _latest(db, access.project.id, channel, team_id, before)
+            for message in found
         ]
 
     return router

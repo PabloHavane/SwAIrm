@@ -52,8 +52,8 @@ CanDecide = Annotated[ProjectAccess, Depends(Permission("approvals.decide"))]
 
 
 class Place(BaseModel):
-    """An agent's place in the chart. The superior comes with its id and its operator: two
-    agents may have the same name."""
+    """An agent's place in the chart. The superior comes with its id and its operator, so
+    that a human knows whose agent it is."""
 
     agent_role: str
     superior_id: uuid.UUID | None

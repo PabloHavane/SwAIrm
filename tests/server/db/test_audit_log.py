@@ -164,6 +164,8 @@ def test_application_role_privileges(session: Session) -> None:
             "audit_event": {"SELECT"},
             "operator_session": {"SELECT", "INSERT"},
             "daemon": {"SELECT", "INSERT"},
+            # Agents' messages and the logbook stay as written.
+            "message": {"SELECT", "INSERT"},
         }.get(table, {"SELECT", "INSERT", "UPDATE", "DELETE"})
         assert rights == expected, table
 

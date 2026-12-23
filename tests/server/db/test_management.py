@@ -259,6 +259,8 @@ def test_no_tool_merges_deletes_or_changes_people_or_the_goal() -> None:
         "send_message",
         "read_messages",
         "write_logbook",
+        "report_progress",
+        "escalate",
         *WRITES,
     }
 
@@ -500,7 +502,6 @@ def test_a_failed_task_is_handed_over_to_the_superior(
 ) -> None:
     task_id = str(_task(engine, team, status="failed"))
     arguments = {"task_id": task_id, "decision": "escalate", "comment": "Beyond us"}
-    assert "no superior" in manager.refused("resolve_failure", **arguments)
     boss = _add_agent(engine, team, "director", "director", None)
     with Session(engine) as db, db.begin():
         db.execute(

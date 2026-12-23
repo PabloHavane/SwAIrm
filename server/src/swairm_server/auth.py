@@ -246,8 +246,12 @@ class Credentials(_Strict):
     password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
 
 
+# Other operators' agents read a display name: one line of printable text.
+NAME_PATTERN = r"^[^\x00-\x1f\x7f-\x9f\u2028\u2029]+$"
+
+
 class Registration(Credentials):
-    display_name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH)
+    display_name: str = Field(min_length=1, max_length=MAX_NAME_LENGTH, pattern=NAME_PATTERN)
 
 
 class SessionInfo(BaseModel):

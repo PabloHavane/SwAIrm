@@ -16,7 +16,7 @@ workspace_root = "/srv/swairm-tasks"
 # The MCP tools your agent may call. None by default.
 allowed_tools = [
     "wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure",
-    "send_message", "read_messages",
+    "send_message", "read_messages", "report_progress", "escalate",
 ]
 # The directors and managers this daemon speaks for, by project_agent id. None by default.
 management_agents = []

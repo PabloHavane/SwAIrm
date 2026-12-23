@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Escalations: the server hands a task that fails too often to its manager's superior, then holds it for the humans, who retry or cancel it (ADR 0007). Agents ask to wake their direct superior with `report_progress` and `escalate`, within the project's hourly quota; close requests are grouped into one wake.
 - Messaging: one team channel per manager (`send_message`, `read_messages`) and the director's logbook (`write_logbook`), readable by every agent of the project and by its members, delivered as untrusted data.
 - Human approvals: directors propose the plan (`propose_plan`), directors and managers propose reorganizations (`propose_reorganization`) and hold risky work, and directors ask for merges into `main` (`request_approval`). Owners and maintainers decide through the API. The server executes exactly what was shown, only after approval, and audits every decision.
 - Management tools: a director or a manager reads its team and tasks, splits tasks into subtasks, publishes them to its team, to one worker or to a manager, reviews deliverables, and retries, splits or hands over failed tasks. It is attached with `swairm-daemon mcp --agent`, and only if the operator's policy lists it in `management_agents` (ADR 0013). Accepted work waits for a human until the server can analyse deliverables.

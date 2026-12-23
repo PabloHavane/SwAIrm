@@ -35,7 +35,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import Receive, Scope, Send
 
-from swairm_server import management, messaging
+from swairm_server import escalations, management, messaging
 from swairm_server.agents import SUPERIORS
 from swairm_server.audit import record_event
 from swairm_server.auth import Limiters, client_key
@@ -63,11 +63,13 @@ from swairm_shared.tools import (
     Arguments,
     AssignTask,
     CreateSubtask,
+    Escalate,
     GetTask,
     ProposePlan,
     ProposeReorganization,
     ReadMessages,
     ReportFailure,
+    ReportProgress,
     RequestApproval,
     ResolveFailure,
     ReviewDeliverable,
@@ -113,6 +115,8 @@ TOOL_RULES: Final[dict[str, ToolRule]] = {
     "report_failure": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT),
     "send_message": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT, for_agent=True, writes=True),
     "read_messages": ToolRule(ALL_AGENT_ROLES, "project.read", for_agent=True),
+    "report_progress": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT, for_agent=True, writes=True),
+    "escalate": ToolRule(ALL_AGENT_ROLES, WORK_RIGHT, for_agent=True, writes=True),
     "write_logbook": ToolRule(
         frozenset({"director"}), WORK_RIGHT, for_task=False, for_agent=True, writes=True
     ),
@@ -441,6 +445,11 @@ HANDLERS: Final[dict[str, tuple[type[Arguments], Handler]]] = {
     "report_failure": (ReportFailure, report_failure),
     "send_message": (SendMessage, _management(messaging.send_message, ALL_AGENT_ROLES)),
     "read_messages": (ReadMessages, _management(messaging.read_messages, ALL_AGENT_ROLES)),
+    "report_progress": (
+        ReportProgress,
+        _management(escalations.report_progress, ALL_AGENT_ROLES),
+    ),
+    "escalate": (Escalate, _management(escalations.escalate, ALL_AGENT_ROLES)),
     "write_logbook": (WriteLogbook, _management(messaging.write_logbook)),
     "get_team": (Arguments, _management(lambda db, me, actor, a: management.get_team(db, me))),
     "get_task": (GetTask, _management(lambda db, me, actor, a: management.get_task(db, me, a))),

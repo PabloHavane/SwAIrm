@@ -79,6 +79,7 @@ def test_registration_does_not_reveal_a_taken_email(client: TestClient, engine: 
         {"email": EMAIL, "password": "short", "display_name": "Ada"},
         {"email": "no-at-sign", "password": GOOD, "display_name": "Ada"},
         {"email": EMAIL, "password": GOOD, "display_name": " "},
+        {"email": EMAIL, "password": GOOD, "display_name": "Ada\nNew line"},
         {"email": EMAIL, "password": GOOD, "display_name": "Ada", "role": "owner"},
         {"email": EMAIL, "password": "x" * 257, "display_name": "Ada"},
     ],

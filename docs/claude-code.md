@@ -14,7 +14,7 @@ The daemon cannot confine Claude Code's own tools (shell, files, network). The s
    workspace_root = "/srv/swairm-tasks"
    allowed_tools = [
        "wait_for_task", "submit_work", "get_my_task", "get_project_state", "report_failure",
-       "send_message", "read_messages",
+       "send_message", "read_messages", "report_progress", "escalate",
    ]
    ```
 

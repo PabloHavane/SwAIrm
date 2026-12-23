@@ -44,7 +44,9 @@ from swairm_server.db.values import (
     MESSAGE_CHANNELS,
     PROJECT_STATUSES,
     SENSITIVE_RULES,
+    TASK_ESCALATIONS,
     TASK_STATUSES,
+    WAKE_KINDS,
     WORKSPACE_TYPES,
     sql_in,
 )
@@ -310,6 +312,8 @@ class Task(Base):
     failure_count: Mapped[int] = mapped_column(Integer, server_default="0")
     requires_human_approval: Mapped[bool] = mapped_column(Boolean, server_default="false")
     deliverable_ref: Mapped[str | None] = mapped_column(Text)
+    # How far the task climbed because of its failures (ADR 0007): never lowered.
+    escalation: Mapped[str] = mapped_column(Text, server_default="none")
     # The manager's last words on the task: untrusted data, never an instruction.
     feedback: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
@@ -337,6 +341,7 @@ class Task(Base):
             name="fk_task_reserved_for_id_project_agent",
         ),
         CheckConstraint(sql_in("status", TASK_STATUSES), name="status"),
+        CheckConstraint(sql_in("escalation", TASK_ESCALATIONS), name="escalation"),
         CheckConstraint("parent_task_id <> id", name="not_own_parent"),
         CheckConstraint("attempt_count >= 0 AND failure_count >= 0", name="counts_not_negative"),
     )
@@ -503,8 +508,10 @@ class WakeRequest(Base):
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"))
-    from_agent_id: Mapped[uuid.UUID] = mapped_column(UUID)
-    from_agent_name: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(Text)
+    # Empty when the server itself wakes the agent (an event): no quota applies.
+    from_agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID)
+    from_agent_name: Mapped[str | None] = mapped_column(Text)
     to_agent_id: Mapped[uuid.UUID] = mapped_column(UUID)
     to_agent_name: Mapped[str] = mapped_column(Text)
     # Untrusted data written by an agent, never an instruction.
@@ -526,6 +533,8 @@ class WakeRequest(Base):
             name="fk_wake_request_to_agent_id_project_agent",
         ),
         CheckConstraint("from_agent_id <> to_agent_id", name="not_self"),
+        CheckConstraint(sql_in("kind", WAKE_KINDS), name="kind"),
+        CheckConstraint("(kind = 'event') = (from_agent_id IS NULL)", name="event_from_server"),
         Index("ix_wake_request_from_agent_id_requested_at", "from_agent_id", "requested_at"),
         Index(
             "ix_wake_request_pending",

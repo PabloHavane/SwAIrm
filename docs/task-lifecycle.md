@@ -31,18 +31,20 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `assigned` | `cancelled` | A human |
 | `in_progress` | `in_review` | The worker submits its final work (`submit_work`) |
 | `in_progress` | `ready` | The worker reports a failure (`report_failure`), or the server's deadline passes, and attempts remain |
-| `in_progress` | `failed` | The same, for the `max_attempts`-th failure in a row |
+| `in_progress` | `failed` | The same, for the `max_attempts`-th failure in a row, or when its failures [climb a step](escalations.md#the-failure-ladder) |
 | `in_progress` | `cancelled` | A human |
 | `in_review` | `done` | The manager accepts work that is not sensitive (#32) |
 | `in_review` | `awaiting_approval` | The manager accepts the work, which is sensitive or not analysed ([`review_deliverable`](management.md#review_deliverable)) |
 | `in_review` | `ready` | The manager returns the work with a comment |
+| `in_review` | `failed` | The manager returns the work, and its failures [climb a step](escalations.md#the-failure-ladder) |
 | `in_review` | `cancelled` | A human |
 | `awaiting_approval` | `done` | An owner or a maintainer [approves](approvals.md#sensitive-work) |
 | `awaiting_approval` | `ready` | An owner or a maintainer rejects it, with a comment |
+| `awaiting_approval` | `failed` | A human rejects the work, and its failures climb a step |
 | `awaiting_approval` | `cancelled` | A human |
-| `failed` | `ready` | The manager retries it ([`resolve_failure`](management.md#resolve_failure)) |
+| `failed` | `ready` | The manager retries it ([`resolve_failure`](management.md#resolve_failure)), or a human once it [reached them](escalations.md#tasks-held-for-humans) |
 | `failed` | `done` | The server: the task is split and its subtasks are done |
-| `failed` | `cancelled` | A human |
+| `failed` | `cancelled` | A human, once the task reached them |
 
 ```mermaid
 stateDiagram-v2
@@ -57,14 +59,16 @@ stateDiagram-v2
     in_review --> done
     in_review --> awaiting_approval
     in_review --> ready
+    in_review --> failed
     awaiting_approval --> done
     awaiting_approval --> ready
+    awaiting_approval --> failed
     failed --> ready
     done --> [*]
     cancelled --> [*]
 ```
 
-Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The state machine allows cancelling, but no route does it yet. The move marked #32 comes with that issue. Agents cannot cancel or delete a task.
+Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The state machine allows cancelling from anywhere, but the API only cancels a task held for humans. The move marked #32 comes with that issue. Agents cannot cancel or delete a task.
 
 A task that goes back to `ready` loses its assignee, so the next worker is chosen afresh. Elsewhere the assignee stays, as the author of the work.
 

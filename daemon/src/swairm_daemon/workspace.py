@@ -39,8 +39,8 @@ from swairm_shared import protocol
 
 log = logging.getLogger(__name__)
 
-TASK_BRANCH = "task"
-TASK_REF = f"refs/heads/{TASK_BRANCH}"
+TASK_BRANCH = protocol.TASK_REF.removeprefix("refs/heads/")
+TASK_REF = protocol.TASK_REF
 BASE_REF = "refs/heads/base"
 # Technical caps on what leaves the operator's machine and on what the daemon
 # unpacks; the server applies its own (ADR 0003).

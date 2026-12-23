@@ -35,7 +35,7 @@ flowchart LR
     PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>manager_consent_at<br/>created_at"]
     TASK["<b>TASK</b><br/><u>id</u><br/>title<br/>description<br/>status<br/>attempt_count<br/>failure_count<br/>requires_human_approval<br/>deliverable_ref<br/>feedback<br/>created_at<br/>updated_at<br/>completed_at"]
     MESSAGE["<b>MESSAGE</b><br/><u>id</u><br/>channel<br/>content<br/>created_at"]
-    APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>justification<br/>decision<br/>comment<br/>decided_at"]
+    APPROVAL["<b>APPROVAL</b><br/><u>id</u><br/>kind<br/>requested_at<br/>commit_sha<br/>matched_rules<br/>analysis<br/>payload<br/>justification<br/>decision<br/>comment<br/>decided_at"]
     WAKE_REQUEST["<b>WAKE_REQUEST</b><br/><u>id</u><br/>reason<br/>requested_at<br/>delivered_at"]
     AUDIT_EVENT["<b>AUDIT_EVENT</b><br/><u>id</u><br/>actor_type<br/>actor_id<br/>action<br/>target<br/>details<br/>created_at<br/>previous_hash<br/>hash"]
 
@@ -143,7 +143,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 - task (**id**, #project_id, #parent_task_id, #manager_id, #assignee_id, assignee_name, #reserved_for_id, title, description, status, attempt_count, failure_count, requires_human_approval, deliverable_ref, feedback, created_at, updated_at, completed_at)
 - task_dependency (#project_id, **#task_id, #depends_on_task_id**)
 - message (**id**, #project_id, channel, #sender_id, sender_name, #recipient_id, recipient_name, content, created_at)
-- approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
+- approval (**id**, #project_id, #requested_by_id, requested_by_name, requested_at, #task_id, kind, commit_sha, matched_rules, analysis, payload, justification, #decided_by_operator_id, decided_by_name, decision, comment, decided_at)
 - wake_request (**id**, #project_id, #from_agent_id, from_agent_name, #to_agent_id, to_agent_name, reason, requested_at, delivered_at)
 - audit_event (**id**, #project_id, actor_type, actor_id, actor_name, action, target, details, created_at, previous_hash, hash)
 
@@ -207,12 +207,14 @@ Decisions and escalations are steps, not task statuses.
 - `task.attempt_count` counts consecutive failures (compared with `max_attempts`); `task.failure_count` counts cumulative failures over the task's life and is never reset (compared with `max_failures` and `max_failures_human`). Both are never negative.
 - `task.updated_at` changes on every update; `task.completed_at` is set when the task reaches `done`, `failed` or `cancelled`.
 - `approval.commit_sha` is the commit the decision applies to: required for `merge_main` and `sensitive_action`, a full lowercase SHA-1 or SHA-256. A new commit voids the approval.
+- `approval.payload` (JSON) is what an approval executes: a plan's tasks or a reorganization's changes, required for those kinds. An approval of kind `sensitive_action` names its task. At most one plan per project and one `sensitive_action` per task are `pending`.
+- `task.deliverable_ref` identifies the last submitted work: for a Git workspace, the commit its bundle announces.
 - `approval.analysis` (JSON) is the server's analysis of the diff shown to the approver; `approval.justification` is the agent's text, shown as untrusted data.
 - An approval is `pending` exactly when it has no `decided_at` and no `decided_by_operator_id`: a decision always names the human who took it. That human is a member of the project: `(project_id, decided_by_operator_id)` references `membership`. Whether their role allows the decision (an Owner or a Maintainer, never an Observer) is checked by the server ([Governance](governance.md)).
 - `project_agent`: one director per project; the director reports to nobody; no agent reports to itself. `manager_consent_at` is set when the agent's operator personally agrees that it may be a manager, and is empty otherwise. The server checks consent, cycles, team size and depth ([Agents](agents.md)).
 - `wake_request`: a request counts against the requesting agent's `wake_quota` by its `requested_at`; requests beyond the quota stay with an empty `delivered_at` until the next allowed wake, never dropped. `reason` is untrusted data. That `to_agent_id` is the requester's direct superior is checked by the server, not the database.
 - `task.reserved_for_id` is the only worker a published task may be offered to; empty for any worker of the team. `task.feedback` is the manager's last comment on the task ([Management tools](management.md)).
-- `message.content`, `approval.justification`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
+- `message.content`, `approval.justification`, `approval.payload`, `wake_request.reason` and `task.feedback` come from agents: untrusted data, never instructions.
 
 ## Security-relevant columns
 

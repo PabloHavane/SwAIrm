@@ -9,6 +9,9 @@ Each project route declares one action. The server refuses an action unless the 
 | Action | Roles | Route |
 |---|---|---|
 | `project.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}` |
+| `approvals.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/approvals`, `GET .../approvals/{approval_id}` |
+| `approvals.request` | owner, maintainer | none: the operator's agents may ask for a plan, a reorganization or a merge into `main` ([Human approvals](approvals.md)) |
+| `approvals.decide` | owner, maintainer | `POST /api/projects/{id}/approvals/{approval_id}/decision` (with [further rules](approvals.md#who-decides)) |
 | `members.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/members` |
 | `task.work` | owner, maintainer, developer | none: the operator's agents may take and work on tasks ([Task lifecycle](task-lifecycle.md)) |
 | `agents.read` | owner, maintainer, developer, observer | `GET /api/projects/{id}/agents` |

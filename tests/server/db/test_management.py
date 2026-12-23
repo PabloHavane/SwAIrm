@@ -18,6 +18,7 @@ from swairm_server.audit import lock_chain
 from swairm_server.auth import AuthSettings
 from swairm_server.bundles import BundleStore
 from swairm_server.db.models import (
+    Approval,
     AuditEvent,
     Daemon,
     Membership,
@@ -28,12 +29,20 @@ from swairm_server.db.models import (
 )
 from swairm_server.task_lifecycle import SYSTEM, promote_ready, transition
 from swairm_shared.protocol import MCP_AGENT_HEADER, MCP_PATH, MCP_TASK_HEADER
-from tests.server.db.test_bundles import LIMITS, _daemon
+from tests.server.db.test_bundles import COMMIT, LIMITS, _daemon
 from tests.server.db.test_task_lifecycle import Team, _agent, _assign, _status, _task, _team
 
 pytestmark = pytest.mark.db
 
-WRITES = ("create_subtask", "assign_task", "review_deliverable", "resolve_failure")
+WRITES = (
+    "create_subtask",
+    "assign_task",
+    "review_deliverable",
+    "resolve_failure",
+    "propose_plan",
+    "propose_reorganization",
+    "request_approval",
+)
 
 
 @pytest.fixture
@@ -389,6 +398,7 @@ def _in_review(engine: Engine, team: Team, author: uuid.UUID | None = None) -> u
         status="in_review",
         assignee_id=author or team.worker_id,
         assignee_name="worker-1",
+        deliverable_ref=COMMIT,
     )
 
 
@@ -398,8 +408,24 @@ def test_accepted_work_waits_for_a_human(engine: Engine, team: Team, manager: Ma
     answer = manager.ok("review_deliverable", task_id=str(task_id), decision="accept")
     assert answer["status"] == "awaiting_approval"
     assert _status(engine, task_id).requires_human_approval is True
+    with Session(engine) as db:
+        approval = db.get_one(Approval, uuid.UUID(answer["approval_id"]))
+        assert (approval.kind, approval.decision) == ("sensitive_action", "pending")
+        assert (approval.commit_sha, approval.matched_rules) == (COMMIT, ["S7"])
+        assert approval.task_id == task_id
     # Deciding again is not possible: it is a human's turn.
     manager.refused("review_deliverable", task_id=str(task_id), decision="accept")
+
+
+def test_work_without_a_known_commit_is_not_accepted(
+    engine: Engine, team: Team, manager: Manager
+) -> None:
+    task_id = _in_review(engine, team)
+    with Session(engine) as db, db.begin():
+        db.execute(update(Task).values(deliverable_ref=None))
+    manager.refused("review_deliverable", task_id=str(task_id), decision="accept", comment="ok")
+    task = _status(engine, task_id)
+    assert (task.status, task.feedback, task.requires_human_approval) == ("in_review", None, False)
 
 
 def test_returned_work_goes_back_with_its_comment(
@@ -430,6 +456,25 @@ def test_a_failed_task_is_retried_with_a_new_round(
     task = _status(engine, task_id)
     assert (task.status, task.attempt_count, task.failure_count) == ("ready", 0, 3)
     assert (task.feedback, task.completed_at) == ("Try X", None)
+
+
+def test_a_retry_drops_the_comment_written_for_a_superior(
+    engine: Engine, team: Team, manager: Manager
+) -> None:
+    task_id = _task(engine, team, status="failed", feedback="For my superior only")
+    manager.ok("resolve_failure", task_id=str(task_id), decision="retry")
+    assert _status(engine, task_id).feedback is None
+
+
+def test_get_team_says_when_tasks_are_left_out(
+    engine: Engine, team: Team, manager: Manager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(management, "MAX_LISTED_TASKS", 2)
+    for expected in (False, False, True):
+        _task(engine, team)
+        answer = manager.ok("get_team")
+        assert answer["tasks_truncated"] is expected
+    assert len(answer["tasks"]) == 2
 
 
 def test_a_failed_task_is_split(engine: Engine, team: Team, manager: Manager) -> None:

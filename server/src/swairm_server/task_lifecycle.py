@@ -72,6 +72,8 @@ MAX_OFFERS_PER_HEARTBEAT: Final = 8
 AGENT_EMAIL_DOMAIN: Final = "agents.swairm.invalid"
 # The human right an agent's operator needs for the agent to work on tasks.
 WORK_RIGHT: Final = "task.work"
+# Provisional technical limit, against a runaway director or manager.
+MAX_OPEN_TASKS: Final = 500
 
 
 class InvalidTransition(Exception):
@@ -382,11 +384,12 @@ def report_failure(db: Session, task: Task, actor: Actor) -> str:
     return _count_failure(db, task, actor, "reported_failure")
 
 
-def return_to_team(db: Session, task: Task, actor: Actor) -> None:
-    """The reviewer returned the work: a failure over the task's life (``failure_count``),
-    so that endless returns escalate, but not an attempt given up."""
+def return_to_team(db: Session, task: Task, actor: Actor, reason: str = "returned") -> None:
+    """The reviewer, or the human asked to approve it, returned the work: a failure
+    over the task's life (``failure_count``), so that endless returns escalate, but not an
+    attempt given up."""
     task.failure_count += 1
-    transition(db, task, "ready", actor, "returned")
+    transition(db, task, "ready", actor, reason)
 
 
 def submitted(db: Session, task: Task, actor: Actor) -> None:

@@ -13,11 +13,21 @@ from typing import Any, Final
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from swairm_server.approvals import open_approval
 from swairm_server.audit import record_event
-from swairm_server.db.models import Agent, Membership, Project, ProjectAgent, Task, TaskDependency
+from swairm_server.db.models import (
+    Agent,
+    Approval,
+    Membership,
+    Project,
+    ProjectAgent,
+    Task,
+    TaskDependency,
+)
 from swairm_server.projects import allowed
 from swairm_server.task_lifecycle import (
     HELD,
+    MAX_OPEN_TASKS,
     WORK_RIGHT,
     Actor,
     has_open_subtasks,
@@ -29,6 +39,9 @@ from swairm_shared.tools import (
     AssignTask,
     CreateSubtask,
     GetTask,
+    ProposePlan,
+    ProposeReorganization,
+    RequestApproval,
     ResolveFailure,
     ReviewDeliverable,
     Subtask,
@@ -39,9 +52,9 @@ CLOSED: Final = ("done", "cancelled")
 IDLE: Final = ("created", "ready")
 # Provisional technical limits, against a runaway manager.
 MAX_LISTED_TASKS: Final = 50
+MAX_LISTED_REQUESTS: Final = 10
 MAX_SUBTASKS: Final = 50
 MAX_NESTING: Final = 5
-MAX_OPEN_TASKS: Final = 500
 
 
 class Refusal(Exception):
@@ -100,6 +113,12 @@ def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
         .order_by(Task.created_at, Task.id)
         .limit(MAX_LISTED_TASKS + 1)
     ).all()
+    requests = db.scalars(
+        select(Approval)
+        .where(Approval.project_id == me.project_id, Approval.requested_by_id == me.id)
+        .order_by(Approval.requested_at.desc(), Approval.id)
+        .limit(MAX_LISTED_REQUESTS)
+    ).all()
     return {
         "reports": [
             {
@@ -124,6 +143,16 @@ def get_team(db: Session, me: ProjectAgent) -> dict[str, Any]:
             for task in tasks[:MAX_LISTED_TASKS]
         ],
         "tasks_truncated": len(tasks) > MAX_LISTED_TASKS,
+        "my_requests": [
+            {
+                "approval_id": str(request.id),
+                "kind": request.kind,
+                "task_id": str(request.task_id) if request.task_id else None,
+                "decision": request.decision,
+                "written_by_an_operator": {"comment": request.comment},
+            }
+            for request in requests
+        ],
     }
 
 
@@ -149,6 +178,7 @@ def get_task(db: Session, me: ProjectAgent, arguments: GetTask) -> dict[str, Any
             "reserved_for_id": str(task.reserved_for_id) if task.reserved_for_id else None,
             "attempt_count": task.attempt_count,
             "failure_count": task.failure_count,
+            "deliverable_ref": task.deliverable_ref,
             "depends_on": [str(dependency) for dependency in depends_on],
             "subtasks": [{"task_id": str(i), "status": status} for i, status in subtasks],
             "written_by_another_agent": {
@@ -188,6 +218,8 @@ def _create(db: Session, parent: Task, subtask: Subtask | CreateSubtask, actor: 
         description=subtask.description,
         # A split does not start a fresh count (ADR 0007).
         failure_count=parent.failure_count,
+        # Nor lowers a flag: sensitivity can only be raised (ADR 0006).
+        requires_human_approval=parent.requires_human_approval,
     )
     db.add(task)
     db.flush()
@@ -304,25 +336,57 @@ def _comment(db: Session, task: Task, actor: Actor, action: str, comment: str | 
     )
 
 
-def review_deliverable(
-    db: Session, me: ProjectAgent, actor: Actor, arguments: ReviewDeliverable
-) -> dict[str, Any]:
-    task = _managed(db, me, arguments.task_id)
+def _in_review(db: Session, me: ProjectAgent, task_id: uuid.UUID) -> Task:
+    """A deliverable this agent may review."""
+    task = _managed(db, me, task_id)
     if task.status != "in_review":
         raise Refusal(f"This task is {task.status}, not in_review.")
     author = db.get(ProjectAgent, task.assignee_id) if task.assignee_id else None
     if author is None or author.agent_id == me.agent_id:
         # Forbidden, whoever approves (ADR 0006).
         raise Refusal("An agent cannot review its own work.")
+    return task
+
+
+def _hold(
+    db: Session, me: ProjectAgent, actor: Actor, task: Task, rules: list[str], why: str | None
+) -> Approval:
+    """Hold a deliverable until a human decides on this very commit."""
+    if task.deliverable_ref is None:
+        raise Refusal("The server does not know this work's commit: return it to your team.")
+    task.requires_human_approval = True
+    transition(
+        db,
+        task,
+        "awaiting_approval",
+        actor,
+        "flagged_by_reviewer" if "flag" in rules else "accepted_not_analysed",
+    )
+    return open_approval(
+        db,
+        me,
+        actor,
+        kind="sensitive_action",
+        task_id=task.id,
+        commit_sha=task.deliverable_ref,
+        matched_rules=rules,
+        analysis={"analysed": False},
+        justification=why,
+    )
+
+
+def review_deliverable(
+    db: Session, me: ProjectAgent, actor: Actor, arguments: ReviewDeliverable
+) -> dict[str, Any]:
+    task = _in_review(db, me, arguments.task_id)
     _comment(db, task, actor, "task.review_commented", arguments.comment)
     if arguments.decision == "return":
         return_to_team(db, task, actor)
-    else:
-        # The server cannot analyse a deliverable before the forge connector (#32). One
-        # that is not analysed is sensitive (rule S7): a human approves it.
-        task.requires_human_approval = True
-        transition(db, task, "awaiting_approval", actor, "accepted_not_analysed")
-    return {"task_id": str(task.id), "status": task.status}
+        return {"task_id": str(task.id), "status": task.status}
+    # The server cannot analyse a deliverable before the forge connector (#32). One that is
+    # not analysed is sensitive (rule S7): a human approves it.
+    approval = _hold(db, me, actor, task, ["S7"], arguments.comment)
+    return {"task_id": str(task.id), "status": task.status, "approval_id": str(approval.id)}
 
 
 def resolve_failure(
@@ -340,6 +404,9 @@ def resolve_failure(
     if arguments.decision == "retry":
         # A new round of max_attempts; failure_count keeps the history (ADR 0007).
         task.attempt_count = 0
+        # The next worker reads this decision's comment, never an older one, which may have
+        # been written for a superior.
+        task.feedback = arguments.comment
         transition(db, task, "ready", actor, "retried")
     elif arguments.decision == "split":
         _check_room(db, task, len(arguments.subtasks))
@@ -362,3 +429,123 @@ def resolve_failure(
         "status": task.status,
         "subtasks": [str(subtask.id) for subtask in created],
     }
+
+
+# --- Asking humans -------------------------------------------------------------------
+
+
+def _may_request(db: Session, me: ProjectAgent) -> None:
+    """An agent never has more rights than its operator: it asks only for what the
+    operator's role allows them to decide."""
+    role = db.scalar(
+        select(Membership.role)
+        .join(Agent, Agent.operator_id == Membership.operator_id)
+        .where(Agent.id == me.agent_id, Membership.project_id == me.project_id)
+    )
+    if not allowed(role, "approvals.request"):
+        raise Refusal("Your operator's role does not allow this: ask your superior.")
+
+
+def _none_pending(db: Session, me: ProjectAgent, kind: str) -> None:
+    if db.scalar(
+        select(
+            exists().where(
+                Approval.project_id == me.project_id,
+                Approval.kind == kind,
+                Approval.decision == "pending",
+            )
+        )
+    ):
+        raise Refusal(f"A request of kind {kind} is already waiting for a human's decision.")
+
+
+def propose_plan(
+    db: Session, me: ProjectAgent, actor: Actor, arguments: ProposePlan
+) -> dict[str, Any]:
+    if me.agent_role != "director":
+        raise Refusal("Only the director proposes the plan.")
+    _may_request(db, me)
+    _none_pending(db, me, "plan")
+    approval = open_approval(
+        db,
+        me,
+        actor,
+        kind="plan",
+        justification=arguments.summary,
+        payload=arguments.model_dump(mode="json"),
+    )
+    return {"approval_id": str(approval.id), "decision": "pending"}
+
+
+def _team_below(db: Session, me: ProjectAgent) -> set[uuid.UUID]:
+    """The agents under ``me``, at every level."""
+    rows = db.execute(
+        select(ProjectAgent.id, ProjectAgent.reports_to_id).where(
+            ProjectAgent.project_id == me.project_id
+        )
+    ).all()
+    below: set[uuid.UUID] = set()
+    level = {me.id}
+    while level := {agent for agent, boss in rows if boss in level} - below - {me.id}:
+        below |= level
+    return below
+
+
+def propose_reorganization(
+    db: Session, me: ProjectAgent, actor: Actor, arguments: ProposeReorganization
+) -> dict[str, Any]:
+    _may_request(db, me)
+    _none_pending(db, me, "reorganization")
+    members = {
+        member.id: member
+        for member in db.scalars(
+            select(ProjectAgent).where(ProjectAgent.project_id == me.project_id)
+        )
+    }
+    # The director proposes for the whole project, a manager for its own team.
+    scope = set(members) if me.agent_role == "director" else _team_below(db, me)
+    without_consent = []
+    for change in arguments.changes:
+        if change.project_agent_id not in scope - {me.id}:
+            raise Refusal("You may only propose changes to agents of your team.")
+        if change.reports_to not in scope | {me.id}:
+            raise Refusal("reports_to must be you or an agent of your team.")
+        member = members[change.project_agent_id]
+        if change.agent_role == "manager" and member.manager_consent_at is None:
+            without_consent.append(str(member.id))
+    approval = open_approval(
+        db,
+        me,
+        actor,
+        kind="reorganization",
+        justification=arguments.justification,
+        payload=arguments.model_dump(mode="json"),
+    )
+    return {
+        "approval_id": str(approval.id),
+        "decision": "pending",
+        "waiting_for_their_operators_consent": without_consent,
+    }
+
+
+def request_approval(
+    db: Session, me: ProjectAgent, actor: Actor, arguments: RequestApproval
+) -> dict[str, Any]:
+    if arguments.task_id is not None:
+        # Raises the scrutiny of work this agent reviews anyway: no further right needed.
+        task = _in_review(db, me, arguments.task_id)
+        approval = _hold(db, me, actor, task, ["S7", "flag"], arguments.justification)
+    else:
+        if me.agent_role != "director":
+            raise Refusal("Only the director asks for a merge into main.")
+        _may_request(db, me)
+        _none_pending(db, me, "merge_main")
+        approval = open_approval(
+            db,
+            me,
+            actor,
+            kind="merge_main",
+            commit_sha=arguments.commit_sha,
+            justification=arguments.justification,
+        )
+    return {"approval_id": str(approval.id), "decision": "pending"}

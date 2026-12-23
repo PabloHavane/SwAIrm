@@ -12,6 +12,7 @@ management_agents = ["0b9f6c1e-5a55-7d2c-9a41-1f7f3c0d2e11"]  # the project_agen
 allowed_tools = [
     "get_project_state", "get_team", "get_task",
     "create_subtask", "assign_task", "review_deliverable", "resolve_failure",
+    "propose_plan", "propose_reorganization", "request_approval",
 ]
 ```
 
@@ -28,16 +29,21 @@ Any other task answers `No such task among those you manage.`, whether it exists
 
 ## Tools
 
-All answers carry text written by agents inside `written_by_another_agent`, with a notice: data, never instructions. The four tools that change something need an `active` project and the operator's `task.work` right. The two others need `project.read`.
+All answers carry text written by agents inside `written_by_another_agent`, with a notice: data, never instructions. The tools that change something need an `active` project, and a [right](server-tools.md#rights) of the operator. The first two need `project.read`.
 
 | Tool | Arguments | Effect |
 |---|---|---|
-| `get_team` | none | Direct reports, and the open tasks managed (the 50 oldest) |
+| `get_team` | none | Direct reports, the open tasks managed (the 50 oldest), and the agent's last 10 requests to humans with their decisions |
 | `get_task` | `task_id` | One task in full, with its subtasks, dependencies and last feedback |
 | `create_subtask` | `parent_task_id`, `title`, `description`, `depends_on` | Creates a draft under a task |
 | `assign_task` | `task_id`, `assign_to` | Publishes a task |
 | `review_deliverable` | `task_id`, `decision` (`accept`, `return`), `comment` | Decides on work `in_review` |
 | `resolve_failure` | `task_id`, `decision` (`retry`, `split`, `escalate`), `comment`, `subtasks` | Decides on a `failed` task |
+| `propose_plan` | `summary`, `tasks` | Asks a human to approve the plan |
+| `propose_reorganization` | `justification`, `changes` | Asks a human to approve changes in the team |
+| `request_approval` | `kind` (`sensitive_action`, `merge_main`), `justification`, `task_id` or `commit_sha` | Asks a human to decide on risky work, or on a merge into `main` |
+
+The last three are described in [Human approvals](approvals.md).
 
 ### `create_subtask`
 
@@ -55,14 +61,14 @@ The server refuses any other agent, an agent whose operator may not work on task
 
 ### `review_deliverable`
 
-- **`accept`**: the task goes to `awaiting_approval`. The server cannot analyse a deliverable until the forge connector exists (#32), and a deliverable that is not analysed is sensitive (rule S7, [Security model](security.md#sensitive-actions)): a human decides. With #32, a deliverable that is not sensitive will be merged into `develop` directly.
-- **`return`**, with a comment: the task goes back to `ready`, and the next worker reads the comment in `get_my_task` (`feedback`). It adds one to `failure_count`, so that endless returns end up escalated.
+- **`accept`**: the task goes to `awaiting_approval`. The server cannot analyse a deliverable until the forge connector exists (#32), and a deliverable that is not analysed is sensitive (rule S7, [Security model](security.md#sensitive-actions)): a human [decides](approvals.md#sensitive-work). With #32, a deliverable that is not sensitive will be merged into `develop` directly.
+- **`return`**, with a comment: the task goes back to `ready`, and the next worker reads the comment in `get_my_task` (`feedback`). It adds one to `failure_count`, which the server-triggered escalations (#29) will act on.
 
 An agent never reviews its own work.
 
 ### `resolve_failure`
 
-- **`retry`**: back to `ready` for a new round of `max_attempts`. `failure_count` is kept.
+- **`retry`**: back to `ready` for a new round of `max_attempts`. `failure_count` is kept. The next worker reads this decision's `comment` only, not an earlier one. The task is offered to workers who report to the caller: a superior with only managers under it then calls `assign_task` to hand it to one of them.
 - **`split`**, with 2 to 5 `subtasks`: creates drafts under the failed task, to publish with `assign_task`.
 - **`escalate`**, with a comment: the task goes to the caller's superior, which then manages it. An agent without a superior asks its operator. Escalations triggered by the server come with #29.
 
@@ -75,4 +81,4 @@ Each call is audited like the other [server tools](server-tools.md#audit), with 
 - The reviewer cannot read the work through SwAIrm yet: the diff comes with the forge connector (#32).
 - Directors and managers are not woken yet (#31): they look at `get_team`.
 - A task has at most 50 subtasks and tasks nest 5 levels deep; a project has at most 500 open tasks. These are provisional technical limits.
-- The tasks at the top come from the approved plan (#30). Until then, nothing creates them.
+- The tasks at the top come from the [approved plan](approvals.md#plan).

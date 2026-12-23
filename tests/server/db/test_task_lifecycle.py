@@ -41,7 +41,7 @@ from swairm_server.task_lifecycle import (
 )
 from swairm_shared import protocol
 from swairm_shared.protocol import MCP_PATH, MCP_TASK_HEADER
-from tests.server.db.test_bundles import BUNDLE, LIMITS, _daemon
+from tests.server.db.test_bundles import BUNDLE, COMMIT, LIMITS, _daemon
 
 pytestmark = pytest.mark.db
 
@@ -424,8 +424,22 @@ def test_the_final_work_moves_the_task_to_review(
     assert client.put(f"{path}?final=true", content=BUNDLE, headers=headers).status_code == 204
     task = _status(engine, task_id)
     assert (task.status, task.assignee_id) == ("in_review", team.worker_id)
+    assert task.deliverable_ref == COMMIT
     # No longer held: more work for it is refused.
     assert client.put(path, content=BUNDLE + b"more", headers=headers).status_code == 404
+
+
+def test_a_final_bundle_names_the_commit_to_approve(
+    client: TestClient, engine: Engine, team: Team
+) -> None:
+    task_id = _task(
+        engine, team, status="in_progress", assignee_id=team.worker_id, assignee_name="worker-1"
+    )
+    headers = {"Authorization": f"Bearer {team.token}", "Content-Type": protocol.BUNDLE_MEDIA_TYPE}
+    path = f"/api/daemon/tasks/{task_id}/work?final=true"
+    other_branch = BUNDLE.replace(b"heads/task", b"heads/main")
+    assert client.put(path, content=other_branch, headers=headers).status_code == 422
+    assert _status(engine, task_id).status == "in_progress"
 
 
 def test_submitting_the_same_work_again_succeeds_and_changes_nothing(

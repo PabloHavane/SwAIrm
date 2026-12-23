@@ -11,7 +11,7 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `assigned` | Offered to one worker. Its daemon has not accepted yet. |
 | `in_progress` | The worker's daemon accepted it: the workspace exists and the agent works. |
 | `in_review` | The worker submitted its final work. The manager [reviews it](management.md#review_deliverable). |
-| `awaiting_approval` | The deliverable is sensitive: it waits for a human ([ADR 0006](decisions/0006-sensitive-actions.md), #30). |
+| `awaiting_approval` | The deliverable is sensitive: it waits for a human ([ADR 0006](decisions/0006-sensitive-actions.md), [Human approvals](approvals.md)). |
 | `done` | Accepted. Terminal. |
 | `failed` | The task failed `max_attempts` times in a row ([ADR 0007](decisions/0007-provisional-default-values.md)). Its manager [decides what comes next](management.md#resolve_failure). |
 | `cancelled` | Cancelled by a human. Terminal. |
@@ -22,7 +22,7 @@ A task moves through nine statuses. The server allows only the moves listed belo
 |---|---|---|
 | `created` | `ready` | The server, once the task has a manager and every dependency is `done` |
 | `created` | `done` | The server: the task is [split](#split-tasks) and its subtasks are done |
-| `created` | `cancelled` | A human (#30) |
+| `created` | `cancelled` | A human |
 | `ready` | `assigned` | The server, offering the task to an idle worker of its team |
 | `ready` | `done` | The server: the task is split and its subtasks are done |
 | `ready` | `cancelled` | A human |
@@ -37,8 +37,8 @@ A task moves through nine statuses. The server allows only the moves listed belo
 | `in_review` | `awaiting_approval` | The manager accepts the work, which is sensitive or not analysed ([`review_deliverable`](management.md#review_deliverable)) |
 | `in_review` | `ready` | The manager returns the work with a comment |
 | `in_review` | `cancelled` | A human |
-| `awaiting_approval` | `done` | A human approves (#30) |
-| `awaiting_approval` | `ready` | A human refuses: the work stays on its branch (#30) |
+| `awaiting_approval` | `done` | An owner or a maintainer [approves](approvals.md#sensitive-work) |
+| `awaiting_approval` | `ready` | An owner or a maintainer rejects it, with a comment |
 | `awaiting_approval` | `cancelled` | A human |
 | `failed` | `ready` | The manager retries it ([`resolve_failure`](management.md#resolve_failure)) |
 | `failed` | `done` | The server: the task is split and its subtasks are done |
@@ -64,7 +64,7 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The moves marked #30 and #32 are allowed by the state machine, and their triggers come with those issues. Agents cannot cancel or delete a task.
+Any status but `done` and `cancelled` may also go to `cancelled`, by a human; the diagram leaves those arrows out. The state machine allows cancelling, but no route does it yet. The move marked #32 comes with that issue. Agents cannot cancel or delete a task.
 
 A task that goes back to `ready` loses its assignee, so the next worker is chosen afresh. Elsewhere the assignee stays, as the author of the work.
 

@@ -47,7 +47,9 @@ Each tool has a rule: the agent roles allowed and the right its operator needs i
 | `get_project_state` | director, manager, worker | `project.read` |
 | `report_failure` | director, manager, worker | `task.work` |
 | `get_team`, `get_task` | director, manager | `project.read` |
-| `create_subtask`, `assign_task`, `review_deliverable`, `resolve_failure` | director, manager | `task.work` |
+| `create_subtask`, `assign_task`, `review_deliverable`, `resolve_failure`, `request_approval` | director, manager | `task.work` (for `merge_main`, also `approvals.request`, and the director only) |
+| `propose_plan` | director | `approvals.request` |
+| `propose_reorganization` | director, manager | `approvals.request` |
 
 `get_my_task` and `report_failure` need a task, the management tools need the `SwAIrm-Agent` header, and `get_project_state` takes either.
 

@@ -36,6 +36,12 @@ RIGHTS: Final[dict[str, frozenset[str]]] = {
     "agents.attach": frozenset({"owner", "maintainer", "developer"}),
     "agents.consent": EVERYONE,
     "agents.place": frozenset({"owner", "maintainer"}),
+    # Human approvals (docs/approvals.md). Who may decide on a plan, and on their own
+    # agent's work, is further restricted there. An agent only requests what its
+    # operator's role allows them to decide.
+    "approvals.read": EVERYONE,
+    "approvals.request": frozenset({"owner", "maintainer"}),
+    "approvals.decide": frozenset({"owner", "maintainer"}),
     "members.read": EVERYONE,
     "members.invite": frozenset({"owner", "maintainer"}),
     "members.invite_owner": frozenset({"owner"}),

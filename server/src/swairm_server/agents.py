@@ -75,6 +75,7 @@ class AgentInfo(BaseModel):
     daemon_id: uuid.UUID
     name: str
     runtime: str
+    status: str
     created_at: datetime
 
 
@@ -96,6 +97,7 @@ def _agent_info(agent: Agent) -> AgentInfo:
         daemon_id=agent.daemon_id,
         name=agent.name,
         runtime=agent.runtime,
+        status=agent.status,
         created_at=agent.created_at,
     )
 

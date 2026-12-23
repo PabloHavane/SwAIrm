@@ -1,6 +1,6 @@
 # Daemon local policy and local commands
 
-Each operator controls their own agent through their daemon's **local policy** and **local commands**. The server can neither read, set nor override them (ADR 0005). The policy is a TOML file that lists the tools the agent may use, the task quotas and the task workspace root. It also records the operator's acknowledgement of the isolation checklist. The local commands pause, resume or withdraw the agent, or trigger the **emergency stop**. The daemon reports each refusal and each command to the server, which records it in the audit log.
+Each operator controls their own agent through their daemon's **local policy** and **local commands**. The server can neither read, set nor override them (ADR 0005). What the operator asks for [on the server](operator-controls.md) comes on top, and only restricts further. The policy is a TOML file that lists the tools the agent may use, the task quotas and the task workspace root. It also records the operator's acknowledgement of the isolation checklist. The local commands pause, resume or withdraw the agent, or trigger the **emergency stop**. The daemon reports each refusal and each command to the server, which records it in the audit log.
 
 The daemon never launches nor kills the agent. Stopping the agent's process is the operator's action. The emergency stop cuts the agent off from SwAIrm: it does not stop the agent from working on the machine with its own tools.
 

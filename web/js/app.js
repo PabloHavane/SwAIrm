@@ -1,8 +1,10 @@
 // Session and navigation: `#/` lists the projects, `#/projects/<id>` shows one,
-// `…/approvals` its pending requests and `…/approvals/<id>` one of them.
+// `…/approvals` its pending requests and `…/approvals/<id>` one of them; `#/agents` the
+// operator's own agents.
 
 import { ApiError, call, get, remember } from "./api.js";
 import { showApproval, showApprovals } from "./approvals.js";
+import { showControls } from "./controls.js";
 import { badge, el, mount, untrusted } from "./dom.js";
 import { showProject } from "./project.js";
 
@@ -10,6 +12,7 @@ const main = document.getElementById("main");
 const crumb = document.getElementById("crumb");
 const who = document.getElementById("who");
 const signOut = document.getElementById("sign-out");
+const ownAgents = document.getElementById("own-agents");
 const notice = document.getElementById("notice");
 
 const ROUTE = /^#\/projects\/([0-9a-f-]{36})(?:\/(approvals)(?:\/([0-9a-f-]{36}))?)?$/;
@@ -26,6 +29,7 @@ function signedIn(session) {
   remember(session);
   who.textContent = session ? session.display_name : "";
   signOut.hidden = !session;
+  ownAgents.hidden = !session;
 }
 
 function showSignIn(message) {
@@ -89,6 +93,10 @@ async function navigate() {
       leave = showApprovals(main, projectId, context);
     } else if (projectId) {
       leave = showProject(main, projectId, context);
+    } else if (location.hash === "#/agents") {
+      const controls = showControls(main, context);
+      leave = controls.leave;
+      await controls.ready;
     } else {
       await showProjects(turn);
     }

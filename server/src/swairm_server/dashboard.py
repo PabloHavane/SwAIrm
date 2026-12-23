@@ -35,6 +35,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
+from swairm_server.direction import interim_candidates
 from swairm_server.projects import Permission, ProjectAccess, allowed
 
 LIVE_PATH: Final = "/api/projects/{project_id}/live"
@@ -140,6 +141,8 @@ def view(db: Session, project: Project, role: str) -> dict[str, Any]:
             "direction": project.direction,
             "interim_id": str(project.interim_id) if project.interim_id else None,
             "lead_owner_name": project.lead_owner_name,
+            # Who could be the interim, while the lead owner has designated nobody.
+            "interim_candidates": interim_candidates(db, project),
         },
         "role": role,
         "waiting_approvals": db.scalar(waiting) or 0,

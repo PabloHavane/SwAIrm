@@ -284,6 +284,8 @@ def _refreshed(db: Session, caller: Caller) -> tuple[str | None, Caller | None]:
             Daemon.id == caller.daemon_id,
             Daemon.revoked_at.is_(None),
             Agent.status != "stopped",
+            # An agent added since has not got its status from the hold yet.
+            Daemon.hold.not_in(("withdrawn", "stopped")),
         )
     ).one_or_none()
     if row is None:

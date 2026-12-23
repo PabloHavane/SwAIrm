@@ -9,8 +9,8 @@ The server follows which agents are there, passes the direction of a project to 
 | Status | When |
 |---|---|
 | `online` | The daemon is connected |
-| `paused` | The operator paused it: no new task, but tools still run |
-| `stopped` | The operator withdrew the agent or used the emergency stop, the daemon connected without a usable policy, or its token is revoked |
+| `paused` | The operator paused it, locally or [on the server](operator-controls.md): no new task, but tools still run |
+| `stopped` | The operator withdrew the agent or used the emergency stop, on either side, the daemon connected without a usable policy, or its token is revoked |
 | `offline` | The daemon has not been heard of for 5 minutes (provisional technical limit) |
 
 The server looks at each heartbeat of any daemon of the project. The operator's commands apply at once. Presence tells that the daemon is there, not that the agent itself is running.

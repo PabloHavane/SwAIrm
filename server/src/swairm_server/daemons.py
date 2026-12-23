@@ -22,9 +22,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from swairm_server.audit import record_event
+from swairm_server.audit import lock_chain, record_event
 from swairm_server.auth import Db, Signed, token_hash
 from swairm_server.db.models import Daemon
+from swairm_server.direction import daemon_revoked
 from swairm_shared.protocol import TaskOffer
 
 # 256 random bits; the prefix makes a leaked token recognizable by secret scanners.
@@ -155,19 +156,29 @@ class DaemonInfo(BaseModel):
     created_at: datetime
     last_seen_at: datetime | None
     revoked_at: datetime | None
+    # What the daemon last said of its agents, and what the operator asked for on the
+    # server (docs/operator-controls.md).
+    reported: str
+    hold: str
+    max_concurrent_tasks: int | None
+    max_task_minutes: int | None
 
 
 class RegisteredDaemon(DaemonInfo):
     token: str
 
 
-def _info(daemon: Daemon) -> DaemonInfo:
+def daemon_info(daemon: Daemon) -> DaemonInfo:
     return DaemonInfo(
         id=daemon.id,
         name=daemon.name,
         created_at=daemon.created_at,
         last_seen_at=daemon.last_seen_at,
         revoked_at=daemon.revoked_at,
+        reported=daemon.reported,
+        hold=daemon.hold,
+        max_concurrent_tasks=daemon.max_concurrent_tasks,
+        max_task_minutes=daemon.max_task_minutes,
     )
 
 
@@ -199,7 +210,7 @@ def build_router() -> APIRouter:
             target=f"daemon:{daemon.id}",
             details={"name": name},
         )
-        return RegisteredDaemon(**_info(daemon).model_dump(), token=token)
+        return RegisteredDaemon(**daemon_info(daemon).model_dump(), token=token)
 
     @router.get("")
     def list_daemons(current: Signed, db: Db) -> list[DaemonInfo]:
@@ -209,15 +220,17 @@ def build_router() -> APIRouter:
             .where(Daemon.operator_id == current.operator_id)
             .order_by(Daemon.created_at)
         )
-        return [_info(daemon) for daemon in daemons]
+        return [daemon_info(daemon) for daemon in daemons]
 
     @router.post("/{daemon_id}/revoke", status_code=204)
     def revoke(daemon_id: uuid.UUID, request: Request, current: Signed) -> None:
         """Revoke one of the operator's daemons, then close its live connections.
 
         The revocation is committed in its own transaction before any connection is
-        closed, so a reconnection already finds the token revoked. Another
-        operator's daemon answers 404, as an unknown one does.
+        closed, so a reconnection already finds the token revoked. The agents' tasks
+        and requests are settled last: trouble there cannot undo the revocation, and
+        the same request may be sent again. Another operator's daemon answers 404, as
+        an unknown one does.
         """
         factory: sessionmaker[Session] = request.app.state.sessions
         with factory() as db, db.begin():
@@ -241,5 +254,8 @@ def build_router() -> APIRouter:
         live: LiveConnections = request.app.state.live_connections
         # Sync routes run in a worker thread: close on the event loop and wait.
         anyio.from_thread.run(live.close_all, daemon_id)
+        with factory() as db, db.begin():
+            lock_chain(db)
+            daemon_revoked(db, daemon_id)
 
     return router

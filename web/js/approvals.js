@@ -123,7 +123,7 @@ async function readWork(projectId, approval) {
   try {
     const response = await fetch(href, { credentials: "same-origin", redirect: "error" });
     if (response.ok) return { task, href, patch: await response.text() };
-    return { task, patch: null, failed: response.status !== 404 };
+    return { task, patch: null, failed: true };
   } catch {
     return { task, patch: null, failed: true };
   }

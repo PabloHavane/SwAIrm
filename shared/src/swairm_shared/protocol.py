@@ -57,9 +57,12 @@ AGENT_EMAIL_PATTERN: Final = r"^[a-z0-9][a-z0-9._+-]{0,63}@[a-z0-9][a-z0-9.-]{0,
 ErrorCode = Literal["malformed_message", "unexpected_message", "unsupported_protocol"]
 
 # What the daemon's local policy did, reported to the server (docs/daemon-policy.md).
-# No control character, line separator or character that changes the direction of the text:
-# they could disguise a title in a terminal or a prompt.
-_DISGUISES: Final = r"\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff"
+# No control character, line separator, character that changes the direction of the text or
+# that shows nothing: they could disguise a title in a terminal or a prompt.
+_DISGUISES: Final = (
+    r"\x00-\x1f\x7f-\x9f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f"
+    r"\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb\U000e0000-\U000e0fff"
+)
 TASK_TITLE_PATTERN: Final = rf"^[^{_DISGUISES}]+$"
 # What a sender replaces to make any text fit ``TASK_TITLE_PATTERN``.
 NOT_IN_A_TITLE: Final = rf"[{_DISGUISES}]"

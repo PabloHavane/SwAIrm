@@ -108,17 +108,18 @@ def test_offers_are_capped_per_daemon() -> None:
 
 
 def test_uploads_in_progress_are_one_per_task_and_two_per_daemon() -> None:
+    me = uuid.uuid4()
     slots = UploadSlots()
     daemon, other = uuid.uuid4(), uuid.uuid4()
     first, second, third = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    slots.acquire(daemon, first)
+    slots.acquire(me, daemon, first)
     with pytest.raises(HTTPException) as same_task:
-        slots.acquire(daemon, first)
+        slots.acquire(me, daemon, first)
     assert same_task.value.status_code == 409
-    slots.acquire(daemon, second)
+    slots.acquire(me, daemon, second)
     with pytest.raises(HTTPException) as too_many:
-        slots.acquire(daemon, third)
+        slots.acquire(me, daemon, third)
     assert too_many.value.status_code == 429
-    slots.acquire(other, third)  # another daemon has its own slots
-    slots.release(daemon, first)
-    slots.acquire(daemon, third)
+    slots.acquire(me, other, third)  # another daemon has its own slots
+    slots.release(me, daemon, first)
+    slots.acquire(me, daemon, third)

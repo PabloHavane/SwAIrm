@@ -202,6 +202,8 @@ def test_a_revoked_daemon_says_nothing_more(engine: Engine, cast: Cast) -> None:
     hello = Hello(protocol=1, daemon_version="0.1.0", status="online")
     daemon_link._record_hello(factory, cast.bob.daemon_id, hello, book)
     daemon_link._record_report(factory, cast.bob.daemon_id, Report(event="resumed"), book)
+    _task(engine, cast.bob, status="ready")
+    assert daemon_link._turn(factory, cast.bob.daemon_id, book) == []
     assert _presence(engine, cast.bob.worker_id) == "stopped"
 
 

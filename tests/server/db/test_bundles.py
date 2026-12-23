@@ -307,14 +307,27 @@ def test_a_stalled_upload_is_cut_and_leaves_nothing(
 
 def test_the_whole_instance_takes_so_many_uploads(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bundles, "MAX_UPLOADS", 2)
-    slots, daemons, task = bundles.UploadSlots(), [uuid.uuid4() for _ in range(3)], uuid.uuid4()
-    slots.acquire(daemons[0], task)
-    slots.acquire(daemons[1], task)
+    slots = bundles.UploadSlots()
+    places = [(uuid.uuid4(), uuid.uuid4(), uuid.uuid4()) for _ in range(3)]
+    slots.acquire(*places[0])
+    slots.acquire(*places[1])
     with pytest.raises(HTTPException) as refused:
-        slots.acquire(daemons[2], task)
+        slots.acquire(*places[2])
     assert (refused.value.status_code, refused.value.headers) == (503, {"Retry-After": "60"})
-    slots.release(daemons[0], task)
-    slots.acquire(daemons[2], task)
+    slots.release(*places[0])
+    slots.acquire(*places[2])
+
+
+def test_an_operator_leaves_places_to_the_others() -> None:
+    """However many daemons they register."""
+    assert bundles.MAX_UPLOADS_PER_OPERATOR <= bundles.MAX_UPLOADS // 4
+    slots, operator = bundles.UploadSlots(), uuid.uuid4()
+    for _ in range(bundles.MAX_UPLOADS_PER_OPERATOR):
+        slots.acquire(operator, uuid.uuid4(), uuid.uuid4())
+    with pytest.raises(HTTPException) as refused:
+        slots.acquire(operator, uuid.uuid4(), uuid.uuid4())
+    assert refused.value.status_code == 429
+    slots.acquire(uuid.uuid4(), uuid.uuid4(), uuid.uuid4())
 
 
 def test_an_upload_waits_for_free_space(setup: Setup, monkeypatch: pytest.MonkeyPatch) -> None:

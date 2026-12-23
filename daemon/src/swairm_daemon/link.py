@@ -20,7 +20,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus, SecurityError, WebSocketException
 
 from swairm_daemon.config import Settings
-from swairm_daemon.control import TRACE_EVENTS, Outbox
+from swairm_daemon.control import URGENT_EVENTS, Outbox
 from swairm_shared import protocol
 from swairm_shared.protocol import (
     Error,
@@ -41,9 +41,9 @@ BACKOFF_MAX_SECONDS: Final = 60.0
 STABLE_SECONDS: Final = 60.0
 # Below the server's limit of 20 reports a minute per connection.
 REPORTS_PER_MINUTE: Final = 18
-# Refusals get only part of it: the rest stays free for the operator's commands, so
-# that a flood of refused tool calls cannot delay an emergency stop.
-REFUSALS_PER_MINUTE: Final = 10
+# Task events and tool calls get only part of it: the rest stays free for the operator's
+# commands, so that no flood or backlog delays an emergency stop.
+OTHER_REPORTS_PER_MINUTE: Final = 10
 # A hostile or broken server must not make the daemon ping in a tight loop.
 MIN_HEARTBEAT_SECONDS: Final = 5
 # The server queues at most this many offers per heartbeat; more is a protocol error.
@@ -123,10 +123,10 @@ async def session(
     goes for wakes and ``on_wake``.
 
     Pending local policy reports are sent before each ping: the operator's commands
-    first, at most ``REPORTS_PER_MINUTE`` in all and ``REFUSALS_PER_MINUTE`` about tool calls,
-    below the server's limit. Between heartbeats the session waits with ``wait``, by
+    first, at most ``REPORTS_PER_MINUTE`` in all, ``OTHER_REPORTS_PER_MINUTE`` of them not
+    commands, below the server's limit. Between heartbeats the session waits with ``wait``, by
     default until a report arrives (``Outbox.wait``), so that an emergency stop
-    reaches the server at once. Once the budget of tool calls is spent, it still
+    reaches the server at once. Once the budget of the other reports is spent, it still
     wakes for a command or a task event (``wait_urgent``).
     """
     if wait is None:
@@ -147,23 +147,23 @@ async def session(
         raise ProtocolError("Expected a welcome for this protocol version.")
     on_welcome(welcome)
     heartbeat = max(MIN_HEARTBEAT_SECONDS, welcome.heartbeat_seconds)
-    window_start, sent, refusals = clock(), 0, 0
+    window_start, sent, others = clock(), 0, 0
     while True:
         if clock() - window_start >= 60:
-            window_start, sent, refusals = clock(), 0, 0
+            window_start, sent, others = clock(), 0, 0
         if outbox is not None:
-            total, refused = await _send_reports(
-                channel, outbox, REPORTS_PER_MINUTE - sent, REFUSALS_PER_MINUTE - refusals
+            total, other = await _send_reports(
+                channel, outbox, REPORTS_PER_MINUTE - sent, OTHER_REPORTS_PER_MINUTE - others
             )
-            sent, refusals = sent + total, refusals + refused
+            sent, others = sent + total, others + other
         await channel.send(protocol.encode(Ping()))
         await _await_pong(channel, on_offer, on_wake)
         window_left = max(0.0, window_start + 60 - clock())
         if outbox is not None and sent >= REPORTS_PER_MINUTE:
             # Out of budget: wait for the next window, whatever is pending.
             await sleep(min(heartbeat, window_left))
-        elif wait_urgent is not None and refusals >= REFUSALS_PER_MINUTE:
-            # Refusals wait for the next window; a command still goes out at once.
+        elif wait_urgent is not None and others >= OTHER_REPORTS_PER_MINUTE:
+            # The others wait for the next window; a command still goes out at once.
             await wait_urgent(min(heartbeat, window_left))
         else:
             await wait(heartbeat)
@@ -190,11 +190,11 @@ async def _await_pong(
 
 
 async def _send_reports(
-    channel: Channel, outbox: Outbox, budget: int, refusal_budget: int
+    channel: Channel, outbox: Outbox, budget: int, other_budget: int
 ) -> tuple[int, int]:
     """Send pending reports within the budgets; returns how many, and how many of
-    the tool calls' trace."""
-    reports = outbox.take(max(0, budget), max(0, refusal_budget))
+    them are not commands."""
+    reports = outbox.take(max(0, budget), max(0, other_budget))
     for index, report in enumerate(reports):
         try:
             await channel.send(protocol.encode(report))
@@ -202,7 +202,7 @@ async def _send_reports(
             # Not lost: sent on the next connection.
             outbox.put_back(reports[index:])
             raise
-    return len(reports), sum(1 for report in reports if report.event in TRACE_EVENTS)
+    return len(reports), sum(1 for report in reports if report.event not in URGENT_EVENTS)
 
 
 async def run(

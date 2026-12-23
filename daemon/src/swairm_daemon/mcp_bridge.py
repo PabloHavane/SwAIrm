@@ -188,15 +188,24 @@ class Bridge:
         return _result(str(answer.get("error", "The call failed.")), True)
 
     async def _exchange(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        if self._stream is None or self._reader is None:
-            self._stream = await anyio.connect_unix(self.path)
-            self._reader = BufferedByteReceiveStream(self._stream)
+        reused = self._stream is not None
+        stream, reader = await self._connected()
         self._next_id = (self._next_id + 1) % 2**31
         request: dict[str, Any] = {"id": self._next_id, "tool": tool, "arguments": arguments}
         if self.agent is not None:
             request["agent"] = str(self.agent)
-        await self._stream.send(json.dumps(request, ensure_ascii=False).encode() + b"\n")
-        answer = json.loads(await self._reader.receive_until(b"\n", MAX_ANSWER_BYTES))
+        line = json.dumps(request, ensure_ascii=False).encode() + b"\n"
+        try:
+            await stream.send(line)
+        except anyio.BrokenResourceError:
+            if not reused:
+                raise
+            # The daemon had closed this idle session, or restarted: it never got the whole
+            # request, so sending it again cannot run it twice.
+            await self._drop()
+            stream, reader = await self._connected()
+            await stream.send(line)
+        answer = json.loads(await reader.receive_until(b"\n", MAX_ANSWER_BYTES))
         if not isinstance(answer, dict):
             raise ValueError("unexpected answer")
         if answer.get("id") is None and answer.get("ok") is False:
@@ -205,6 +214,12 @@ class Bridge:
         elif answer.get("id") != self._next_id:
             raise ValueError("unexpected answer")
         return answer
+
+    async def _connected(self) -> tuple[SocketStream, BufferedByteReceiveStream]:
+        if self._stream is None or self._reader is None:
+            self._stream = await anyio.connect_unix(self.path)
+            self._reader = BufferedByteReceiveStream(self._stream)
+        return self._stream, self._reader
 
     async def _drop(self) -> None:
         if self._stream is not None:

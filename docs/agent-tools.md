@@ -17,7 +17,7 @@ agent ──stdio MCP──▶ swairm-daemon mcp ──Unix socket──▶ swai
 Each connection to the socket is an **agent session**. `swairm-daemon mcp` opens one when the agent first calls a tool, and keeps it for its whole life.
 
 - The daemon checks the connecting process's user with `SO_PEERCRED`, and serves only its own user. A process of another user gets no answer.
-- At most 4 sessions are served at once; more are refused. When all are taken, a new one replaces a session that holds no task and has made no call for 10 minutes.
+- At most 4 sessions are served at once; more are refused. When all are taken, a new one replaces a session that holds no task and has made no call for 10 minutes. The agent behind the replaced session notices nothing: its next call opens another.
 - A task is bound to one session at a time: `wait_for_task` binds it, and only that session can `submit_work` it. When a session ends (the agent exits), its task stays the daemon's and goes to the next session that calls `wait_for_task`.
 - One request at a time per session, one JSON object per line, at most 64 KiB per request.
 

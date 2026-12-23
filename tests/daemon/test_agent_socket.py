@@ -665,6 +665,26 @@ async def test_an_idle_session_gives_its_place_and_one_with_a_task_keeps_it(
 
 
 @needs_unix_sockets
+async def test_a_session_that_lost_its_place_comes_back_with_its_next_call(
+    world: World, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_socket, "MAX_SESSIONS", 1)
+    now = [0.0]
+    tools = AgentSocket(world.control, world.tasks, clock=lambda: now[0])
+    async with anyio.create_task_group() as group:
+        group.start_soon(tools.run, state)
+        with anyio.fail_after(5):
+            while not socket_path(state).exists():
+                await anyio.sleep(0.01)
+        first, second = Bridge(socket_path(state)), Bridge(socket_path(state))
+        for bridge in (first, second, first):
+            answer = await bridge.call("wait_for_task", {"timeout_seconds": 1})
+            assert answer.is_error is False
+            now[0] += agent_socket.IDLE_SECONDS
+        group.cancel_scope.cancel()
+
+
+@needs_unix_sockets
 async def test_a_call_cancelled_midway_leaves_the_bridge_usable(
     world: World, state: Path, served: AgentSocket
 ) -> None:

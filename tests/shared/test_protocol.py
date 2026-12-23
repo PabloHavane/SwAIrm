@@ -167,7 +167,21 @@ def test_a_task_offer_is_not_a_daemon_message() -> None:
         parse_daemon_message(frame)
 
 
-@pytest.mark.parametrize("sign", ["\x1b", "\x9b", "\u2028", "\u202e", "\u2066", "\u200b", "\n"])
+@pytest.mark.parametrize(
+    "sign",
+    [
+        "\x1b",
+        "\x9b",
+        "\u2028",
+        "\u202e",
+        "\u2066",
+        "\u200b",
+        "\n",
+        "\u00ad",
+        "\u3164",
+        "\U000e0041",
+    ],
+)
 def test_a_title_cannot_disguise_itself(sign: str) -> None:
     fields = {"task_id": uuid.uuid4(), "agent_name": "a", "agent_email": "a@b.c", "description": ""}
     with pytest.raises(ValidationError):

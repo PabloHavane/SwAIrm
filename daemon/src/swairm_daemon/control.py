@@ -95,22 +95,22 @@ class Outbox:
                 if len(queue) != queue.maxlen:
                     queue.appendleft(report)
 
-    def take(self, limit: int | None = None, trace_limit: int | None = None) -> list[Report]:
-        """Up to ``limit`` reports, commands first, then task events, and at most
-        ``trace_limit`` of the tool calls' trace."""
+    def take(self, limit: int | None = None, other_limit: int | None = None) -> list[Report]:
+        """Up to ``limit`` reports: commands first, then at most ``other_limit`` others,
+        task events before the tool calls' trace."""
         with self._lock:
             taken: list[Report] = []
-            for queue in (self._urgent, self._tasks):
-                while queue and (limit is None or len(taken) < limit):
+            while self._urgent and (limit is None or len(taken) < limit):
+                taken.append(self._urgent.popleft())
+            others = 0
+            for queue in (self._tasks, self._trace):
+                while (
+                    queue
+                    and (limit is None or len(taken) < limit)
+                    and (other_limit is None or others < other_limit)
+                ):
                     taken.append(queue.popleft())
-            traced = 0
-            while (
-                self._trace
-                and (limit is None or len(taken) < limit)
-                and (trace_limit is None or traced < trace_limit)
-            ):
-                taken.append(self._trace.popleft())
-                traced += 1
+                    others += 1
         return taken
 
     def __len__(self) -> int:
@@ -118,12 +118,12 @@ class Outbox:
             return len(self._urgent) + len(self._tasks) + len(self._trace)
 
     async def wait(self, timeout: float, urgent_only: bool = False) -> None:
-        """Return when a report (or, with ``urgent_only``, a command or a task event) is
+        """Return when a report (or, with ``urgent_only``, a command) is
         pending, or after ``timeout`` seconds."""
         with anyio.move_on_after(timeout):
             while True:
                 with self._lock:
-                    if self._urgent or self._tasks or (self._trace and not urgent_only):
+                    if self._urgent or ((self._tasks or self._trace) and not urgent_only):
                         return
                     self._event = event = anyio.Event()
                 await event.wait()

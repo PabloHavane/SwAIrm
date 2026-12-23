@@ -47,9 +47,11 @@ BASE_PATH: Final = "/api/daemon/tasks/{task_id}/base"
 WORK_PATH: Final = "/api/daemon/tasks/{task_id}/work"
 # A daemon sends work in progress every few minutes per task: far more is abuse.
 TRANSFERS_PER_MINUTE: Final = 12
-# Uploads open at once: one per task, two per daemon, each finished within a
+# Uploads open at once: one per task, two per daemon, four per operator, each finished within a
 # deadline, so that stalled uploads cannot pile up partial files on the disk.
 MAX_UPLOADS_PER_DAEMON: Final = 2
+# All their daemons together: nobody uses up the instance's places.
+MAX_UPLOADS_PER_OPERATOR: Final = 4
 MAX_UPLOADS: Final = 16
 # Kept free on the bundles' disk, beyond every upload in progress.
 MIN_FREE_BYTES: Final = 1024 * 1024 * 1024
@@ -87,6 +89,7 @@ class BundleStore:
 
 @dataclass(frozen=True)
 class Assignment:
+    operator_id: uuid.UUID
     daemon_id: uuid.UUID
     task_id: uuid.UUID
     project_id: uuid.UUID
@@ -128,7 +131,9 @@ def _assignment(
     row = db.execute(query).one_or_none()
     if row is None:
         return None
-    return Assignment(daemon.id, task_id, row[0], row[1], row[2], row[3] == "in_review")
+    return Assignment(
+        daemon.operator_id, daemon.id, task_id, row[0], row[1], row[2], row[3] == "in_review"
+    )
 
 
 def _submitted(db: Session, assignment: Assignment, commit: str) -> None:
@@ -154,32 +159,35 @@ def _check_space(directory: Path) -> None:
 
 
 class UploadSlots:
-    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon and
-    ``MAX_UPLOADS`` in all."""
+    """The uploads in progress: one per task, ``MAX_UPLOADS_PER_DAEMON`` per daemon,
+    ``MAX_UPLOADS_PER_OPERATOR`` for all the daemons of an operator and ``MAX_UPLOADS`` in
+    all."""
 
     def __init__(self) -> None:
-        self._tasks: dict[uuid.UUID, set[uuid.UUID]] = {}
+        # By operator and daemon.
+        self._tasks: dict[tuple[uuid.UUID, uuid.UUID], set[uuid.UUID]] = {}
         self._lock = threading.Lock()
 
-    def acquire(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+    def acquire(self, operator_id: uuid.UUID, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
         with self._lock:
-            tasks = self._tasks.get(daemon_id, set())
+            tasks = self._tasks.get((operator_id, daemon_id), set())
+            theirs = sum(len(held) for (who, _), held in self._tasks.items() if who == operator_id)
             if task_id in tasks:
                 raise HTTPException(409, "An upload for this task is already in progress.")
-            if len(tasks) >= MAX_UPLOADS_PER_DAEMON:
+            if len(tasks) >= MAX_UPLOADS_PER_DAEMON or theirs >= MAX_UPLOADS_PER_OPERATOR:
                 raise HTTPException(
                     429, "Too many uploads in progress. Try again later.", {"Retry-After": "60"}
                 )
             if sum(len(uploads) for uploads in self._tasks.values()) >= MAX_UPLOADS:
                 raise HTTPException(503, "The server is busy. Try again later.", RETRY_LATER)
-            self._tasks[daemon_id] = {*tasks, task_id}
+            self._tasks[operator_id, daemon_id] = {*tasks, task_id}
 
-    def release(self, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
+    def release(self, operator_id: uuid.UUID, daemon_id: uuid.UUID, task_id: uuid.UUID) -> None:
         with self._lock:
-            tasks = self._tasks.get(daemon_id, set())
+            tasks = self._tasks.get((operator_id, daemon_id), set())
             tasks.discard(task_id)
             if not tasks:
-                self._tasks.pop(daemon_id, None)
+                self._tasks.pop((operator_id, daemon_id), None)
 
 
 def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
@@ -240,7 +248,8 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
             raise HTTPException(413, "The bundle is too large.")
         target = storage().work(assignment.task_id)
         part = target.with_name(f".{target.name}.{uuid.uuid4().hex}.part")
-        slots.acquire(assignment.daemon_id, assignment.task_id)
+        place = assignment.operator_id, assignment.daemon_id, assignment.task_id
+        slots.acquire(*place)
         try:
             _check_space(target.parent)
             # The upload has its own deadline and size, below.
@@ -257,7 +266,7 @@ def build_router(store: BundleStore | None, limiters: Limiters) -> APIRouter:
             )
         finally:
             part.unlink(missing_ok=True)
-            slots.release(assignment.daemon_id, assignment.task_id)
+            slots.release(*place)
         return Response(status_code=204)
 
     return router

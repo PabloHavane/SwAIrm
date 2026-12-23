@@ -252,8 +252,7 @@ def test_a_looping_agent_does_not_push_task_events_out() -> None:
     outbox.put(Report(event="task_accepted", task_id=task_id))
     for _ in range(MAX_PENDING_REPORTS + 50):
         outbox.put(Report(event="tool_called", tool="get_my_task"))
-    # Even with no budget left for the trace of tool calls.
-    assert outbox.take(5, 0) == [Report(event="task_accepted", task_id=task_id)]
+    assert outbox.take(18, 1) == [Report(event="task_accepted", task_id=task_id)]
     assert len(outbox.take()) == MAX_PENDING_REPORTS
 
 

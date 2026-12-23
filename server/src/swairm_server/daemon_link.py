@@ -124,7 +124,8 @@ def _turn(
     with factory() as db, db.begin():
         # The audit chain first, then task rows (lock_chain). This also serializes
         # assignment, so two connections cannot both see a worker idle.
-        lock_chain(db)
+        if _lock_live(db, daemon_id) is None:
+            return []
         heartbeat(db, daemon_id)
         expire_offers(db)
         release_overdue(db)

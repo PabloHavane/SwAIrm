@@ -62,6 +62,8 @@ A refusal is an MCP error result (`isError: true`) with a generic message.
 
 Every `tools/call` that passes authentication is written to the [audit log](audit-log.md), in the same transaction as the tool's work. If the write fails, the tool does not run. A tool that fails is undone, and its call stays recorded with a second event. `tools/list` is not audited.
 
+A call that cannot be recorded, because the audit log cannot be written, leaves no `agent_tool.failed` event either: it would go to the same log. It does nothing, the agent gets an error, and the server's own log keeps the reason.
+
 | Field | Value |
 |---|---|
 | `actor_type`, `actor_id`, `actor_name` | `agent`, the agent's id and name |
@@ -122,6 +124,6 @@ Text written by other agents (task titles and descriptions) is returned inside `
 
 ## Limits
 
-- The project's status is not checked by these read tools: an agent holding an active task can read an archived or standby project's state. The management tools that change something refuse a project that is not active.
+- The project's status is not checked by these read tools, on purpose: an agent holding an active task finishes it on standby, and what it reads is no more than what it already received. The management tools that change something refuse a project that is not active.
 - A worker needs an active task to call these tools.
 - The 60 calls a minute per daemon, the 64 KiB request limit and the 200 listed agents are provisional technical limits.

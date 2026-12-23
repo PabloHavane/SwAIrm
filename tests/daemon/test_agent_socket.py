@@ -17,7 +17,13 @@ from anyio.abc import SocketStream
 from mcp import types
 
 from swairm_daemon import agent_socket
-from swairm_daemon.agent_socket import AgentSocket, Request, peer_uid, socket_path
+from swairm_daemon.agent_socket import (
+    MAX_SERVER_ERROR_CHARS,
+    AgentSocket,
+    Request,
+    peer_uid,
+    socket_path,
+)
 from swairm_daemon.mcp_bridge import MAX_ANSWER_BYTES, Bridge, build_server, relay
 from swairm_shared.protocol import Wake
 from tests.daemon.test_tasks import World, accepted, anyio_backend, base_bundle, world
@@ -197,6 +203,17 @@ async def test_server_refusals_and_bad_answers_fail_the_call(
     assert answer["ok"] is False
     assert message in str(answer["error"])
     assert _reports(world) == [("tool_failed", None, "get_my_task")]
+
+
+async def test_a_long_server_refusal_is_cut(world: World) -> None:
+    accepted(world)
+    tools = AgentSocket(world.control, world.tasks)
+    session = object()
+    await tools.call(session, _call("wait_for_task", timeout_seconds=1))
+    world.transfer.tool_answer = ("x" * MAX_SERVER_ERROR_CHARS + "tail", True)
+    answer = await tools.call(session, _call("get_my_task"))
+    assert answer["ok"] is False
+    assert str(answer["error"]).endswith("x" * MAX_SERVER_ERROR_CHARS)
 
 
 async def test_server_tools_go_through_the_local_policy(world: World) -> None:

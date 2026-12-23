@@ -301,6 +301,25 @@ def test_a_failing_tool_answers_a_generic_error(
     ]
 
 
+def test_a_failing_tools_own_writes_are_undone_and_its_call_stays_recorded(
+    setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(db: Session, caller: agent_tools.Caller, arguments: object) -> dict[str, Any]:
+        db.execute(update(Task).where(Task.id == caller.task_id).values(title="half done"))
+        # The database refuses this status, after the first write.
+        db.execute(update(Task).where(Task.id == caller.task_id).values(status="nonsense"))
+        return {}
+
+    monkeypatch.setitem(agent_tools.HANDLERS, "get_my_task", (Arguments, broken))
+    assert _call(setup, "get_my_task")["isError"] is True
+    with Session(engine) as db:
+        assert db.scalars(select(Task.title).where(Task.id == setup.task_id)).one() != "half done"
+    assert [action for action, _ in _audit(engine, setup.project_id)] == [
+        "agent_tool.called",
+        "agent_tool.failed",
+    ]
+
+
 def test_a_call_that_cannot_be_audited_does_not_run(
     setup: Setup, engine: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:

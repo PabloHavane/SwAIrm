@@ -15,14 +15,14 @@ The page is read-only. The number of requests that wait for a decision leads to 
 
 ## Approvals
 
-`#/projects/<id>/approvals` lists the pending [requests to humans](approvals.md), oldest first, with who asked, when, and the deadline if there is one: nothing is ever approved by waiting, but a plan may be decided by any owner or maintainer after `approval_timeout`.
+`#/projects/<id>/approvals` lists the pending [requests to humans](approvals.md), oldest first, with who asked, when, and the deadline if there is one: nothing is ever approved by waiting, but a plan may be decided by any owner or maintainer after `approval_timeout`. It shows 50 requests and says how many more wait: they appear as the first ones are decided.
 
 A request opens on two separate parts:
 
-- **what the server knows**: the commit, the rules matched and their paths, the split tasks an approval would also finish, the agents' current and new places, and the diff the server computed for that very commit;
+- **what the server knows**: the commit, the rules matched and their paths, the split tasks an approval would also finish, the agents' current and new places, the diff the server computed for that very commit, and whether approving leads to a merge;
 - **what agents wrote**: the justification, the task and the plan. Claims, not facts.
 
-Only owners and maintainers see the form. Approving is hidden, with the reason, from those who [may not approve](approvals.md#who-decides) this request; rejecting needs a comment. The buttons are a convenience: the server checks the right again, and refuses (409) a decision about something else than what the page showed, such as a newer commit.
+Only owners and maintainers see the form. Approving is hidden, with the reason, from those who [may not approve](approvals.md#who-decides) this request; rejecting needs a comment. Approving is hidden too when the diff exists but could not be loaded. The buttons are a convenience: the server checks the right again, and refuses (409) a decision about something else than what the page showed, such as a newer commit.
 
 ## The live view
 

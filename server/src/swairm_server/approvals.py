@@ -29,7 +29,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
-from swairm_server.deliveries import NotReady, accepted
+from swairm_server.deliveries import NotReady, accepted, merges
 from swairm_server.direction import seat_of
 from swairm_server.projects import RIGHTS, Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import (
@@ -124,6 +124,8 @@ class ApprovalInfo(BaseModel):
 
 class ApprovalDetail(ApprovalInfo):
     analysis: dict[str, Any] | None
+    # For sensitive work: whether the server merges it once approved; null for the rest.
+    approving_merges: bool | None
     # Split tasks that approving this work would also finish, with no review of their own.
     also_finishes: list[uuid.UUID]
     # What a pending reorganization changes, by name; null if one of its agents is unknown.
@@ -510,6 +512,11 @@ def _detail(db: Session, access: ProjectAccess, approval: Approval) -> ApprovalD
     return ApprovalDetail(
         **_info(db, access, approval),
         analysis=approval.analysis,
+        approving_merges=(
+            merges(db, approval.project_id, approval.matched_rules)
+            if approval.kind == "sensitive_action"
+            else None
+        ),
         also_finishes=_also_finished(db, approval),
         placements=_placements(db, approval),
         written_by_an_agent=WrittenByAnAgent(

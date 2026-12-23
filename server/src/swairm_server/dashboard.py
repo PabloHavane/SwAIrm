@@ -68,6 +68,12 @@ TASK_COLUMNS: Final = (
     Task.updated_at,
 )
 
+APPROVAL_COLUMNS: Final = (
+    Approval.kind,
+    Approval.requested_by_name,
+    Approval.requested_at,
+)
+
 # WebSocket close codes: the page signs in again, or tries again later.
 CLOSE_SIGNED_OUT: Final = 4401
 CLOSE_NOT_A_MEMBER: Final = 4404
@@ -113,6 +119,7 @@ def view(db: Session, project: Project, role: str) -> dict[str, Any]:
     )
     pending = db.execute(
         select(Approval, Task.title)
+        .options(load_only(*APPROVAL_COLUMNS))
         .outerjoin(Task, Task.id == Approval.task_id)
         .where(Approval.project_id == project.id, Approval.decision == "pending")
         .order_by(Approval.requested_at, Approval.id)

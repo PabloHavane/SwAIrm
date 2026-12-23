@@ -6,6 +6,8 @@ import { watch } from "./live.js";
 
 const MAY_DECIDE = new Set(["owner", "maintainer"]);
 const MAX_PATCH_SHOWN = 300_000;
+// The server keeps this many paths per rule (MAX_SHOWN in analysis.py).
+const MAX_PATHS = 20;
 
 const KINDS = {
   plan: "Plan",
@@ -98,8 +100,15 @@ export function showApproval(into, projectId, approvalId, { crumb, tell }) {
       placements: approval.placements,
     });
     if (left) return;
-    await load();
-    if (!left) tell(`Your decision is recorded: ${choice === "approve" ? "approved" : "rejected"}.`);
+    const recorded = `Your decision is recorded: ${choice === "approve" ? "approved" : "rejected"}.`;
+    try {
+      await load();
+    } catch {
+      if (!left) into.replaceChildren();
+      if (!left) tell(`${recorded} Reload the page to see it.`);
+      return;
+    }
+    if (!left) tell(recorded);
   }
 
   return { ready: load(), leave: () => { left = true; } };
@@ -111,8 +120,13 @@ async function readWork(projectId, approval) {
   const task = await get(base);
   if (!task.patch_available || task.commit !== approval.commit_sha) return { task, patch: null };
   const href = `${base}/patch?commit=${id(approval.commit_sha)}`;
-  const response = await fetch(href, { credentials: "same-origin", redirect: "error" });
-  return { task, href, patch: response.ok ? await response.text() : null };
+  try {
+    const response = await fetch(href, { credentials: "same-origin", redirect: "error" });
+    if (response.ok) return { task, href, patch: await response.text() };
+    return { task, patch: null, failed: response.status !== 404 };
+  } catch {
+    return { task, patch: null, failed: true };
+  }
 }
 
 function render(slots, project, approval, work, decide) {
@@ -126,12 +140,15 @@ function render(slots, project, approval, work, decide) {
     el("li", {}, badge(rule, "sensitive"), " ", RULES[rule] ?? "")));
   slots.found.replaceChildren(...found(approval, work));
   slots.words.replaceChildren(...agentWords(approval, work));
-  decision(slots, project, approval, decide);
+  decision(slots, project, approval, work, decide);
 }
 
 function effect(approval) {
   if (approval.matched_rules.includes("S1")) {
     return "Approving finishes the task without a merge: apply the patch with your own forge account.";
+  }
+  if (approval.kind === "sensitive_action" && approval.approving_merges !== true) {
+    return "Approving finishes the task. The server merges nothing: no repository is connected.";
   }
   return EFFECTS[approval.kind];
 }
@@ -164,6 +181,10 @@ function found(approval, work) {
   for (const [rule, paths] of Object.entries(analysis?.matches ?? {})) {
     parts.push(el("p", {}, `${rule}: `, paths.flatMap((path, n) =>
       [n ? ", " : null, el("code", {}, untrusted(path))])));
+    if (paths.length >= MAX_PATHS) {
+      parts.push(el("p", { class: "warn" },
+        `Only the first ${MAX_PATHS} paths are kept for ${rule}: others may match. Read the changes.`));
+    }
   }
   if (approval.also_finishes.length) {
     parts.push(el("p", { class: "warn" },
@@ -171,6 +192,10 @@ function found(approval, work) {
       approval.also_finishes.join(", ")));
   }
   if (approval.kind === "reorganization") parts.push(places(approval));
+  if (approval.kind === "merge_main") {
+    parts.push(el("p", { class: "warn" },
+      "This page does not show what this commit holds: read it on the forge before you decide."));
+  }
   if (work) parts.push(patch(work));
   return parts;
 }
@@ -195,7 +220,10 @@ function places(approval) {
       place(change.new))))));
 }
 
-function patch({ href, patch: text }) {
+function patch({ href, patch: text, failed }) {
+  if (failed) {
+    return el("p", { class: "warn" }, "The changes could not be loaded: reload the page.");
+  }
   if (text === null) {
     return el("p", { class: "warn" },
       "The server has no diff to show for this commit: read the work elsewhere before you decide.");
@@ -231,7 +259,7 @@ function agentWords(approval, work) {
   return parts;
 }
 
-function decision(slots, project, approval, decide) {
+function decision(slots, project, approval, work, decide) {
   const { form, why } = slots;
   if (approval.decision !== "pending" || !MAY_DECIDE.has(project.role)) {
     form.replaceWith(el("p", { class: "hint" }, approval.decision === "pending"
@@ -243,6 +271,9 @@ function decision(slots, project, approval, decide) {
   if (approval.you_may_not_approve) {
     form.querySelector("[value=approve]").remove();
     why.textContent = `You may reject, not approve: ${approval.you_may_not_approve}`;
+  } else if (work?.failed) {
+    form.querySelector("[value=approve]").remove();
+    why.textContent = "You may not approve changes that could not be loaded: reload the page.";
   }
   const buttons = [...form.querySelectorAll("button")];
   form.addEventListener("submit", async (event) => {

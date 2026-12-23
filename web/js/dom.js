@@ -21,8 +21,8 @@ export function el(tag, attributes = {}, ...children) {
 }
 
 // Characters that show nothing, or reorder what surrounds them: controls (but tab and line
-// feed), zero-width and direction marks.
-const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]|[\u{e0000}-\u{e0fff}]/gu;
+// feed), zero-width and direction marks, and letters or signs drawn as a blank.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb]|[\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0000}-\u{e0fff}]/gu;
 
 /** The same text with its hidden characters spelled out, such as ⟨U+202E⟩. */
 export function reveal(text) {

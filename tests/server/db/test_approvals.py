@@ -532,7 +532,10 @@ def test_the_approver_sees_the_split_tasks_it_would_finish(
             world, "mia", manager, "review_deliverable", task_id=task, decision="accept"
         )
         url = f"/api/projects/{world.project}/approvals/{approval}"
-        return approval, world.api.call(world.users["ada"], "GET", url).json()["also_finishes"]
+        shown = world.api.call(world.users["ada"], "GET", url).json()
+        # No repository is connected: the page must not announce a merge.
+        assert shown["approving_merges"] is False
+        return approval, shown["also_finishes"]
 
     approval, finishes = ask(first)
     assert finishes == []

@@ -120,6 +120,11 @@ def judge(db: Session, me: ProjectAgent, task: Task) -> tuple[list[str], dict[st
     return rules, analysis
 
 
+def merges(db: Session, project_id: uuid.UUID, rules: Collection[str]) -> bool:
+    """Whether accepting work that matches ``rules`` leads to a merge by the server."""
+    return HUMAN_APPLIES not in rules and repository_of(db, project_id) is not None
+
+
 def accepted(
     db: Session, task: Task, by: uuid.UUID, actor: Actor, reason: str = "accepted"
 ) -> None:

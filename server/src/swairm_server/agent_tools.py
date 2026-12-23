@@ -20,13 +20,13 @@ import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 import anyio.to_thread
 from mcp import types
 from mcp.server import Server, ServerRequestContext
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 from starlette.requests import Request
@@ -117,8 +117,20 @@ class _Arguments(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+def _storable(text: str) -> str:
+    """Refuse text the database cannot store (NUL, lone surrogates) and other control
+    characters than newlines and tabs, so that such a call is audited as denied."""
+    if any((ord(c) < 32 and c not in "\n\t") or 0xD800 <= ord(c) <= 0xDFFF for c in text):
+        raise ValueError("control characters are not allowed")
+    return text
+
+
+# Text written by an agent: untrusted, but always storable.
+AgentText = Annotated[str, AfterValidator(_storable)]
+
+
 class ReportFailureArguments(_Arguments):
-    reason: str = Field(min_length=1, max_length=MAX_FAILURE_REASON_CHARS)
+    reason: AgentText = Field(min_length=1, max_length=MAX_FAILURE_REASON_CHARS)
 
 
 @dataclass(frozen=True)

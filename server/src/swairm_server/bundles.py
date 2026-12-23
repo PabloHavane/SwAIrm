@@ -257,8 +257,11 @@ async def _receive(request: Request, part: Path, length: int) -> tuple[int, str]
     return size, digest.hexdigest()
 
 
-def _digest(path: Path) -> str | None:
+def _digest(path: Path, size: int) -> str | None:
+    """The SHA-256 of the bundle held at ``path``; None if absent or not of ``size``."""
     try:
+        if path.stat().st_size != size:
+            return None
         with path.open("rb") as held:
             return hashlib.file_digest(held, "sha256").hexdigest()
     except FileNotFoundError:
@@ -275,6 +278,9 @@ def _keep(
     """Keep the bundle as the task's latest, and audit it, if the task is still ours."""
     part, target = paths
     final, size, digest = received
+    # Hashed before taking the audit chain's lock, which every audited write waits for.
+    # No other upload can change the file meanwhile: this one holds the task's slot.
+    held = _digest(target, size)
     with factory() as db, db.begin():
         # The upload took time: the daemon may have been revoked, or the task
         # reassigned, in the meantime. Checked under the task's lock, taken after
@@ -286,7 +292,7 @@ def _keep(
         if current.submitted:
             # A retry after a lost answer: a success if it is the work already held,
             # which stays as it is. Anything else comes too late.
-            if _digest(target) == digest:
+            if held == digest:
                 return
             raise HTTPException(404, "No such task for this daemon.")
         os.replace(part, target)

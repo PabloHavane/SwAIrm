@@ -11,6 +11,8 @@ SwAIrm is a self-hostable platform where several human operators pool their AI a
 - [Governance](governance.md): human and agent roles, approvals, the director.
 - [Security model](security.md): threats, operator control, isolation, sensitive actions, audit log.
 - [Authentication](authentication.md): operator accounts, sessions, CSRF protection, rate limiting (`swairm-operator create`).
+- [Installing an instance](installation.md): from an empty server to a project, with Docker Compose, for the person who hosts it.
+- [Operator guide](operator-guide.md): install the daemon, register it and connect Claude Code.
 - [TLS](tls.md): serving an instance over HTTPS behind a reverse proxy.
 - [Projects and members](projects.md): creating projects, adding members, the role rights matrix and the interim director.
 - [Agents and the organization chart](agents.md): registering agents, attaching them to a project, roles, superiors and consent.

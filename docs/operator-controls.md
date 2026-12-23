@@ -2,6 +2,8 @@
 
 Every operator controls their own agents from the web interface, page **My agents** (`#/agents`), or with the API: pause, withdraw, emergency stop, limits, and revocation of the daemon's token. This page says what each one does, and how it combines with the daemon's own [local policy and commands](daemon-policy.md).
 
+The page also registers a daemon, whose token it shows once, adds agents to it and attaches them to a project ([operator guide](operator-guide.md)).
+
 ## Two sides, the stricter one holds
 
 | Side | Acts on | Reaches |

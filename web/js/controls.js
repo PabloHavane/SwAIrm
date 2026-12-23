@@ -39,30 +39,83 @@ export function showControls(into, { crumb, signedOut }) {
   let left = false;
 
   async function load() {
-    const [daemons, agents] = await Promise.all([get("/api/daemons"), get("/api/agents")]);
+    const [daemons, agents, projects] = await Promise.all(
+      [get("/api/daemons"), get("/api/agents"), get("/api/projects")]);
     if (left) return;
     const live = daemons.filter((daemon) => !daemon.revoked_at);
     slots.empty.hidden = live.length > 0;
     slots.list.replaceChildren(...live.map((daemon) =>
-      card(daemon, agents.filter((agent) => agent.daemon_id === daemon.id), act)));
+      card(daemon, agents.filter((agent) => agent.daemon_id === daemon.id), projects, act)));
   }
 
   async function act(error, method, path, body) {
     error.textContent = "";
     try {
-      await call(method, path, body);
+      const answer = await call(method, path, body);
       await load();
+      return answer;
     } catch (failure) {
       if (left) return;
       if (failure.status === 401) signedOut();
       else error.textContent = failure.message;
     }
+    return null;
   }
 
-  return { ready: load(), leave: () => { left = true; } };
+  // The token is shown once, and forgotten as soon as the page is left.
+  const forget = () => {
+    slots.token.textContent = "";
+    slots.fresh.hidden = true;
+  };
+  slots.hide.addEventListener("click", forget);
+  slots.register.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = slots["register-error"];
+    const field = slots.register.elements.namedItem("name");
+    error.textContent = "";
+    let daemon;
+    try {
+      daemon = await call("POST", "/api/daemons", { name: field.value });
+    } catch (failure) {
+      if (left) return;
+      if (failure.status === 401) signedOut();
+      else error.textContent = failure.message;
+      return;
+    }
+    if (left) return;
+    // Shown first: whatever fails next, the token must not be lost.
+    field.value = "";
+    slots["fresh-name"].textContent = reveal(daemon.name);
+    slots.token.textContent = daemon.token;
+    slots.fresh.hidden = false;
+    try {
+      await load();
+    } catch (failure) {
+      if (!left) error.textContent = failure.message;
+    }
+  });
+
+  return { ready: load(), leave: () => { left = true; forget(); } };
 }
 
-function card(daemon, agents, act) {
+/** Attach an agent to one of the operator's projects; an owner or a maintainer places it. */
+function joining(agent, projects, error, act) {
+  if (!projects.length) return null;
+  const choice = el("select", { name: "project", "aria-label": "Project" },
+    projects.map((project) => el("option", { value: project.id }, reveal(project.name))));
+  const form = el("form", { class: "join" }, choice,
+    el("button", { type: "submit", class: "quiet" }, "Attach to project"));
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const project = choice.value;
+    const done = await act(error, "POST", `/api/projects/${id(project)}/agents`,
+      { agent_id: agent.id });
+    if (done) location.hash = `#/projects/${id(project)}`;
+  });
+  return form;
+}
+
+function card(daemon, agents, projects, act) {
   const holder = document.createElement("div");
   const slots = mount("t-daemon", holder);
   const path = `/api/daemons/${id(daemon.id)}`;
@@ -74,8 +127,16 @@ function card(daemon, agents, act) {
   slots.agents.append(...agents.map((agent) =>
     el("li", {},
       el("span", { class: `dot ${agent.status}`, title: agent.status }),
-      untrusted(agent.name), " ", badge(agent.status))));
+      untrusted(agent.name), " ", badge(agent.status), " ",
+      joining(agent, projects, slots.error, act))));
   if (!agents.length) slots.agents.append(el("li", { class: "empty" }, "No agent yet."));
+
+  slots.add.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const field = (name) => slots.add.elements.namedItem(name).value;
+    act(slots.error, "POST", "/api/agents",
+      { daemon_id: daemon.id, name: field("name"), runtime: field("runtime") });
+  });
 
   const button = (label, kind, ask, run) => {
     const node = el("button", { type: "button", class: kind }, label);

@@ -11,7 +11,7 @@ After signing in ([Authentication](authentication.md)), an operator sees the pro
 - the organization chart, with each agent's presence and operator;
 - the last 30 entries of the director's logbook.
 
-The page is read-only. The number of requests that wait for a decision leads to the approvals.
+The page is read-only, and warns while [no interim is named](operator-controls.md#alert-no-interim-director). **My agents** leads to the [operator's own controls](operator-controls.md). The number of requests that wait for a decision leads to the approvals.
 
 ## Approvals
 

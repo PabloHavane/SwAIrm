@@ -9,6 +9,9 @@ from typing import Final
 MEMBERSHIP_ROLES: Final = ("owner", "maintainer", "developer", "observer")
 AGENT_ROLES: Final = ("director", "manager", "worker")
 AGENT_STATUSES: Final = ("online", "offline", "paused", "stopped")
+# What a daemon says of its agents, and what their operator asks for on the server.
+DAEMON_REPORTS: Final = ("online", "paused", "stopped")
+DAEMON_HOLDS: Final = ("none", "paused", "withdrawn", "stopped")
 PROJECT_STATUSES: Final = ("active", "standby", "archived")
 # Who directs the project now (docs/direction.md).
 DIRECTIONS: Final = ("director", "interim", "none")

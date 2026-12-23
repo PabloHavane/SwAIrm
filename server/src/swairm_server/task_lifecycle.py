@@ -16,12 +16,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from sqlalchemy import Exists, exists, or_, select
+from sqlalchemy import Exists, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from swairm_server.audit import record_event
 from swairm_server.db.models import (
     Agent,
+    Daemon,
     Membership,
     Project,
     ProjectAgent,
@@ -261,7 +262,8 @@ class OfferBook:
 
 def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agent]]:
     """The daemon's agents that may take a task now: workers with a superior, in an
-    active project, whose operator's role allows work, holding no task."""
+    active project, whose operator's role allows work, holding no task. No more of them
+    than the operator's limit on this daemon leaves (docs/operator-controls.md)."""
     busy = exists().where(Task.assignee_id == ProjectAgent.id, Task.status.in_(HELD))
     rows = db.execute(
         select(ProjectAgent, Agent, Membership.role)
@@ -284,7 +286,21 @@ def _workers(db: Session, daemon_id: uuid.UUID) -> list[tuple[ProjectAgent, Agen
         )
         .order_by(ProjectAgent.created_at, ProjectAgent.id)
     ).all()
-    return [(worker, agent) for worker, agent, role in rows if allowed(role, WORK_RIGHT)]
+    idle = [(worker, agent) for worker, agent, role in rows if allowed(role, WORK_RIGHT)]
+    limit = db.scalar(select(Daemon.max_concurrent_tasks).where(Daemon.id == daemon_id))
+    return idle if limit is None else idle[: max(0, limit - _held_count(db, daemon_id))]
+
+
+def _held_count(db: Session, daemon_id: uuid.UUID) -> int:
+    """The tasks this daemon's workers work on now."""
+    held = (
+        select(func.count())
+        .select_from(Task)
+        .join(ProjectAgent, ProjectAgent.id == Task.assignee_id)
+        .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .where(Agent.daemon_id == daemon_id, Task.status.in_(HELD))
+    )
+    return db.scalar(held) or 0
 
 
 def expire_offers(db: Session, now: datetime | None = None) -> int:
@@ -302,15 +318,25 @@ def expire_offers(db: Session, now: datetime | None = None) -> int:
 
 
 def release_overdue(db: Session, now: datetime | None = None) -> int:
-    """Take back the tasks in progress for longer than ``WORK_DEADLINE_SECONDS``, each
-    counted as a failed attempt (ADR 0007); returns how many.
+    """Take back the tasks in progress for longer than ``WORK_DEADLINE_SECONDS``,
+    or than their operator's own limit, each counted as a failed attempt (ADR 0007);
+    returns how many.
 
     A task's row does not change while it is in progress, so ``updated_at`` is when
     the work started."""
-    cutoff = (now or datetime.now(UTC)) - timedelta(seconds=WORK_DEADLINE_SECONDS)
+    now = now or datetime.now(UTC)
+    limited = exists().where(
+        ProjectAgent.id == Task.assignee_id,
+        Agent.id == ProjectAgent.agent_id,
+        Daemon.id == Agent.daemon_id,
+        Task.updated_at + Daemon.max_task_minutes * timedelta(minutes=1) < now,
+    )
     tasks = db.scalars(
         select(Task)
-        .where(Task.status == "in_progress", Task.updated_at < cutoff)
+        .where(
+            Task.status == "in_progress",
+            or_(Task.updated_at < now - timedelta(seconds=WORK_DEADLINE_SECONDS), limited),
+        )
         .with_for_update(skip_locked=True)
     ).all()
     for task in tasks:

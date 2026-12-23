@@ -41,6 +41,8 @@ from swairm_server.db.values import (
     APPROVAL_DECISIONS,
     APPROVAL_KINDS,
     AUDIT_ACTOR_TYPES,
+    DAEMON_HOLDS,
+    DAEMON_REPORTS,
     DELIVERY_STATUSES,
     DIRECTIONS,
     FORGES,
@@ -142,8 +144,19 @@ class Daemon(Base):
     created_at: Mapped[datetime] = _created_at()
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What the daemon last said of its agents, and what its operator asked for on the
+    # server (docs/operator-controls.md): the stricter of the two holds.
+    reported: Mapped[str] = mapped_column(Text, server_default="online")
+    hold: Mapped[str] = mapped_column(Text, server_default="none")
+    # The operator's limits on the server; none by default. The local policy still applies.
+    max_concurrent_tasks: Mapped[int | None] = mapped_column(Integer)
+    max_task_minutes: Mapped[int | None] = mapped_column(Integer)
 
     __table_args__ = (
+        CheckConstraint(sql_in("reported", DAEMON_REPORTS), name="reported"),
+        CheckConstraint(sql_in("hold", DAEMON_HOLDS), name="hold"),
+        CheckConstraint("max_concurrent_tasks BETWEEN 1 AND 32", name="max_concurrent_tasks"),
+        CheckConstraint("max_task_minutes BETWEEN 1 AND 1440", name="max_task_minutes"),
         UniqueConstraint("id", "operator_id"),
         CheckConstraint(f"token_hash ~ '{SHA256_HEX}'", name="token_hash_format"),
     )

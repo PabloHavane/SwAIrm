@@ -53,6 +53,11 @@ function render(slots, view, crumb, openTask) {
   slots.name.textContent = reveal(view.project.name);
   slots.objective.textContent = reveal(view.project.objective);
   slots.facts.replaceChildren(...facts(view).map((fact) => el("li", {}, fact)));
+  const candidates = view.project.interim_candidates;
+  slots.alert.hidden = !candidates.length;
+  slots.alert.replaceChildren("No interim director is named: if the director goes away, "
+    + "the project stops. The lead owner can designate ",
+  ...candidates.flatMap((name, n) => [n ? ", " : "", untrusted(name)]), ".");
   const names = new Map(view.agents.map((agent) => [agent.id, agent.name]));
   // Keep each column's scroll position and the focused task across a redraw.
   const focused = document.activeElement?.id;

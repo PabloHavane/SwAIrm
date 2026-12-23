@@ -31,7 +31,7 @@ Entities (rectangles) carry only their own attributes, identifier underlined; as
 flowchart LR
     OPERATOR["<b>OPERATOR</b><br/><u>id</u><br/>display_name<br/>email<br/>password_hash<br/>created_at"]
     OPERATOR_SESSION["<b>OPERATOR_SESSION</b><br/><u>id</u><br/>token_hash<br/>created_at<br/>last_seen_at<br/>expires_at<br/>revoked_at"]
-    DAEMON["<b>DAEMON</b><br/><u>id</u><br/>name<br/>token_hash<br/>created_at<br/>last_seen_at<br/>revoked_at"]
+    DAEMON["<b>DAEMON</b><br/><u>id</u><br/>name<br/>token_hash<br/>created_at<br/>last_seen_at<br/>revoked_at<br/>reported<br/>hold<br/>max_concurrent_tasks<br/>max_task_minutes"]
     AGENT["<b>AGENT</b><br/><u>id</u><br/>name<br/>runtime<br/>status<br/>created_at"]
     PROJECT["<b>PROJECT</b><br/><u>id</u><br/>name<br/>objective<br/>workspace_type<br/>workspace_ref<br/>status<br/>project settings<br/>created_at"]
     PROJECT_AGENT["<b>PROJECT_AGENT</b><br/><u>id</u><br/>agent_role<br/>domain<br/>manager_consent_at<br/>created_at"]
@@ -145,7 +145,7 @@ Notation: primary key in **bold**, foreign key prefixed with `#`. The `*_name` c
 
 - operator (**id**, display_name, email, password_hash, created_at)
 - operator_session (**id**, #operator_id, operator_name, token_hash, created_at, last_seen_at, expires_at, revoked_at)
-- daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at)
+- daemon (**id**, #operator_id, operator_name, name, token_hash, created_at, last_seen_at, revoked_at, reported, hold, max_concurrent_tasks, max_task_minutes)
 - agent (**id**, #operator_id, operator_name, #daemon_id, name, runtime, status, created_at)
 - project (**id**, name, objective, workspace_type, workspace_ref, status, max_direct_reports, max_depth, max_attempts, max_failures, max_failures_human, wake_quota, wake_grouping_window, fallback_wake_interval, approval_timeout, large_diff_lines, large_diff_deleted_files, sensitive_patterns, #lead_owner_id, lead_owner_name, #interim_id, direction, created_at)
 - membership (**#project_id, #operator_id**, operator_name, role, created_at)
@@ -240,7 +240,8 @@ Decisions and escalations are steps, not task statuses.
 ## Security-relevant columns
 
 - `operator.password_hash`: an Argon2id hash; the database refuses any other value. `operator_session.token_hash`: the SHA-256 of the session token, unique; the `swairm_app` role may update only `last_seen_at` and `revoked_at`, and never deletes a session. See [Authentication](authentication.md).
-- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at` and `revoked_at`, and never deletes one. See [Daemon registration](daemons.md).
+- `daemon.token_hash`: the server never keeps a daemon token in plain text, and a test refuses any column named like a secret unless it ends in `_hash`. The hash is a unique SHA-256 digest. `revoked_at` revokes it, finally: a trigger refuses to clear it, on `daemon` and `operator_session` alike. The `swairm_app` role may update only a daemon's `name`, `last_seen_at`, `revoked_at`, `reported`, `hold` and limits, and never deletes one. See [Daemon registration](daemons.md).
+- `daemon.reported` (`online`, `paused`, `stopped`) is what the daemon last said of its agents; `daemon.hold` (`none`, `paused`, `withdrawn`, `stopped`), `max_concurrent_tasks` and `max_task_minutes` are what its operator asked for on the server. See [Operator controls](operator-controls.md).
 - `message`: the `swairm_app` role may only read and insert, so that a message, the logbook included, stays as written.
 - `forge_repository`: the `swairm_app` role may only read it. The instance's administrator connects repositories ([Setup](forge.md#setup)).
 - `audit_event.previous_hash` and `audit_event.hash`: each row holds the SHA-256 of the previous one and its own; the chain cannot fork and has one first entry. Triggers refuse updates, deletes and truncation, and the `swairm_app` role may only read and insert. See [Audit log](audit-log.md).

@@ -16,6 +16,7 @@ from swairm_server import (
     approvals,
     bundles,
     connector,
+    controls,
     daemon_link,
     daemons,
     dashboard,
@@ -93,6 +94,7 @@ def create_app(
     app.state.live_connections = daemons.LiveConnections()
     app.state.offer_book = OfferBook()
     app.include_router(daemons.build_router())
+    app.include_router(controls.build_router())
     app.include_router(daemon_link.build_router())
     app.include_router(bundles.build_router(store, limiters))
     app.include_router(deliveries.build_router())

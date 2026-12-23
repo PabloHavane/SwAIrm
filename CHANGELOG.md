@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Operator controls, on the web and in the API: pause, withdraw or stop one's own agents on the server, limit their tasks, revoke a daemon's token; an alert while no interim director is named.
 - Web interface: the approvals page, with what the server knows about each request apart from what agents wrote, the diff, and the decision.
 - Web interface: sign in, projects, and a live dashboard of a project's tasks, agents, organization chart and logbook, under a strict Content Security Policy.
 - GitHub connector: the server checks each deliverable, matches the sensitive-action rules (S1 to S9), sends it to its own branch and pull request, and merges it into `develop` once accepted and once the checks pass (ADR 0015). Reviewers read the diff with `read_deliverable`; owners and maintainers add sensitive paths; administrators connect a repository with `swairm-forge`. Tasks have a new status, `merging`. The server image now contains Git.

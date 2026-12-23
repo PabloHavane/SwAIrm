@@ -139,7 +139,11 @@ dd { flex: 1 0 calc(100% - 8rem); max-width: calc(100% - 8rem); overflow-wrap: a
 .agent { border-style: dashed; }
 .rules { display: flex; flex-direction: column; gap: .3rem; margin-bottom: 1rem; }
 .warn { color: var(--warn); }
-.buttons { display: flex; gap: .6rem; }
+.buttons { display: flex; flex-wrap: wrap; gap: .6rem; }
+main > h1 + .hint { margin-bottom: .75rem; }
+.limits { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.alert { margin-top: .75rem; padding: .5rem .75rem; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+button.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .plan { display: flex; flex-direction: column; gap: .5rem; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: .9rem; }

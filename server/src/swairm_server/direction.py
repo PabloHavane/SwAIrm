@@ -38,6 +38,7 @@ from swairm_server.wakes import notify
 OFFLINE_AFTER: Final = timedelta(minutes=5)
 # A paused agent takes no new task, but its tools still run.
 PRESENT: Final = ("online", "paused")
+MAX_CANDIDATES_SHOWN: Final = 10
 
 # The role an agent acts with, for a query on ProjectAgent joined with Project.
 ACTING_ROLE: Final[ColumnElement[str]] = case(
@@ -117,12 +118,12 @@ def daemon_connected(
 ) -> None:
     """A daemon said hello: its agents are as it says, whatever they were before. ``book``
     is as for ``daemon_commanded``."""
-    agents = _agents_of(db, daemon_id)
+    agents, daemon = _agents_of(db, daemon_id), _reported(db, daemon_id, status)
     if status == "stopped":
         # It serves no tool, and its report may have been lost: nobody works on its tasks.
         _leave_alone(book, withdraw(db, agents, "stopped"))
     else:
-        set_presence(db, agents, status, "connected")
+        set_presence(db, agents, held_status(daemon), "connected")
     _settle(db, _projects_of(db, daemon_id))
 
 
@@ -132,17 +133,53 @@ def daemon_commanded(
     """The operator paused, resumed, withdrew or stopped their agents, locally. ``book``
     keeps a task from going straight back to the worker that left it."""
     if event in ("paused", "resumed"):
-        set_presence(
-            db, _agents_of(db, daemon_id), "paused" if event == "paused" else "online", event
-        )
+        daemon = _reported(db, daemon_id, "paused" if event == "paused" else "online")
+        set_presence(db, _agents_of(db, daemon_id), held_status(daemon), event)
     elif event in ("withdrawn", "emergency_stop"):
-        agents = _agents_of(db, daemon_id)
+        agents, _ = _agents_of(db, daemon_id), _reported(db, daemon_id, "stopped")
         _leave_alone(book, withdraw(db, agents, event))
         if event == "emergency_stop":
             _cancel_requests(db, agents, event)
     else:
         return
     _settle(db, _projects_of(db, daemon_id))
+
+
+def _reported(db: Session, daemon_id: uuid.UUID, status: str) -> Daemon:
+    daemon = db.get_one(Daemon, daemon_id, with_for_update=True, populate_existing=True)
+    daemon.reported = status
+    return daemon
+
+
+def held_status(daemon: Daemon) -> str:
+    """The status of a connected daemon's agents: the stricter of what the daemon says and
+    what its operator asked for on the server."""
+    if daemon.reported == "stopped" or daemon.hold in ("withdrawn", "stopped"):
+        return "stopped"
+    return "paused" if "paused" in (daemon.reported, daemon.hold) else "online"
+
+
+def operator_held(db: Session, daemon: Daemon, hold: str, book: OfferBook | None = None) -> None:
+    """The operator paused, withdrew, stopped or let go of this daemon's agents, on the
+    server. The caller holds the audit chain's lock and the daemon's row."""
+    daemon.hold = hold
+    db.flush()
+    agents = _agents_of(db, daemon.id)
+    if hold in ("withdrawn", "stopped"):
+        reason = "withdrawn" if hold == "withdrawn" else "emergency_stop"
+        _leave_alone(book, withdraw(db, agents, reason))
+        if hold == "stopped":
+            _cancel_requests(db, agents, reason)
+    elif silent(daemon, datetime.now(UTC)):
+        # Nobody is there to pause or to resume.
+        set_presence(db, agents, "offline", "silent")
+    else:
+        set_presence(db, agents, held_status(daemon), "paused" if hold == "paused" else "resumed")
+    _settle(db, _projects_of(db, daemon.id))
+
+
+def silent(daemon: Daemon, now: datetime) -> bool:
+    return daemon.last_seen_at is None or daemon.last_seen_at < now - OFFLINE_AFTER
 
 
 def _leave_alone(book: OfferBook | None, left: list[tuple[uuid.UUID, uuid.UUID]]) -> None:
@@ -249,7 +286,10 @@ def _refresh_presence(db: Session, daemon_id: uuid.UUID, now: datetime) -> list[
     """This daemon is alive; look at the others it shares projects with. Returns these
     projects."""
     set_presence(
-        db, [a for a in _agents_of(db, daemon_id) if a.status == "offline"], "online", "heartbeat"
+        db,
+        [a for a in _agents_of(db, daemon_id) if a.status == "offline"],
+        held_status(db.get_one(Daemon, daemon_id, populate_existing=True)),
+        "heartbeat",
     )
     projects = _projects_of(db, daemon_id)
     others = db.execute(
@@ -320,6 +360,33 @@ def _audit(db: Session, project: Project, action: str, before: str, to: str) -> 
         target=f"project:{project.id}",
         details={"from": before, "to": to},
         project_id=project.id,
+    )
+
+
+def interim_candidates(db: Session, project: Project) -> list[str]:
+    """The names of the agents that could be the interim, while none is designated."""
+    if project.interim_id is not None or project.status == "archived":
+        return []
+    return list(
+        db.scalars(
+            select(ProjectAgent.agent_name)
+            .join(Agent, Agent.id == ProjectAgent.agent_id)
+            .join(Daemon, Daemon.id == Agent.daemon_id)
+            .join(
+                Membership,
+                (Membership.project_id == ProjectAgent.project_id)
+                & (Membership.operator_id == Agent.operator_id),
+            )
+            .where(
+                ProjectAgent.project_id == project.id,
+                ProjectAgent.agent_role != "director",
+                ProjectAgent.manager_consent_at.is_not(None),
+                Membership.role.in_(sorted(INTERIM_ROLES)),
+                Daemon.revoked_at.is_(None),
+            )
+            .order_by(ProjectAgent.created_at, ProjectAgent.id)
+            .limit(MAX_CANDIDATES_SHOWN)
+        )
     )
 
 

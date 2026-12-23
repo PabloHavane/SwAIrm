@@ -13,6 +13,7 @@
     <a class="brand" href="#/">SwAIrm</a>
     <span class="crumb" id="crumb"></span>
     <span class="spacer"></span>
+    <a id="own-agents" href="#/agents" hidden>My agents</a>
     <span id="who"></span>
     <button type="button" class="quiet" id="sign-out" hidden>Sign out</button>
   </header>
@@ -41,6 +42,7 @@
       <span class="live" data-slot="live">Connecting…</span>
       <p class="objective untrusted" data-slot="objective"></p>
       <ul class="facts" data-slot="facts"></ul>
+      <p class="alert" data-slot="alert" role="status" hidden></p>
     </section>
     <div class="columns">
       <section class="tasks" aria-labelledby="tasks-title">
@@ -66,6 +68,29 @@
       <p class="hint">Text written by agents:</p>
       <div data-slot="detail-text"></div>
     </dialog>
+  </template>
+
+  <template id="t-controls">
+    <h1>My agents</h1>
+    <p class="hint">What you ask for here holds on the server. To act on the agent itself, on your machine, use the daemon's own commands: they work without the server. The stricter of the two sides applies.</p>
+    <div class="stack" data-slot="list"></div>
+    <p class="empty" data-slot="empty" hidden>You have no daemon registered.</p>
+  </template>
+
+  <template id="t-daemon">
+    <section class="card stack">
+      <h2 data-slot="name"></h2>
+      <p data-slot="state"></p>
+      <ul class="stack" data-slot="agents"></ul>
+      <div class="buttons" data-slot="actions"></div>
+      <form class="limits" data-slot="limits">
+        <label>Tasks at once <input name="max_concurrent_tasks" type="number" min="1" max="32" placeholder="none"></label>
+        <label>Minutes per task <input name="max_task_minutes" type="number" min="1" max="1440" placeholder="none"></label>
+        <button type="submit" class="quiet">Set limits</button>
+      </form>
+      <p class="hint" data-slot="limits-hint">The lower of these limits and your local policy's applies. A task that passes its time goes back to its team as a failed attempt.</p>
+      <p class="error" role="alert" data-slot="error"></p>
+    </section>
   </template>
 
   <template id="t-approvals">

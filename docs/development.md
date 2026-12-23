@@ -18,7 +18,9 @@ shared/           swairm-shared: server ↔ daemon protocol schemas and messages
 web/              templates, JavaScript and CSS of the web interface
 migrations/       Alembic migrations (configuration: alembic.ini)
 tests/            one subdirectory per package; tests/server/db needs PostgreSQL
-compose.yml       local instance
+proxy/            the instance's HTTPS proxy (Caddy)
+install.sh        sets up and updates an instance
+compose.yml       the instance: proxy, server, PostgreSQL
 compose.test.yml  disposable test stack (database tests)
 ```
 
@@ -64,18 +66,16 @@ To add a dependency: `uv add --package swairm-server <name>` (or `--dev` for a t
 ## Local instance
 
 ```sh
-cp .env.example .env      # then set POSTGRES_PASSWORD and SWAIRM_SERVER_DB_PASSWORD
-docker compose up --build --wait
-curl http://127.0.0.1:8000/health
-docker compose exec server swairm-operator create --email you@example.org --name You
+./install.sh --domain localhost    # again after a change: it rebuilds
+curl --insecure https://localhost/health
 docker compose down       # add --volumes to delete the database and the bundles
 ```
 
-- Compose refuses to start without `POSTGRES_PASSWORD` and `SWAIRM_SERVER_DB_PASSWORD`. Never commit `.env`.
+- The script writes `.env`, with a domain name and two passwords without which Compose refuses to start. Never commit it.
 - The one-shot `migrate` service applies the migrations as the owner and sets the server's `swairm_server` role, then exits; the server starts after it and never gets the owner's password ([Database roles](hosting/database-roles.md)).
-- All containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the filesystems of the server and the migrate service are read-only.
-- PostgreSQL is reachable only on the internal Compose network. The server listens on `127.0.0.1:8000` only.
-- **TLS**: the local instance speaks plain HTTP on localhost. Before exposing an instance, put a TLS reverse proxy in front of it: see [TLS](hosting/tls.md).
+- All containers run as non-root users, with all capabilities dropped and `no-new-privileges`; the filesystems of the proxy, the server and the migrate service are read-only.
+- PostgreSQL is reachable only on the internal Compose network. Only the proxy publishes ports.
+- **TLS**: on `localhost`, the proxy signs the certificate itself ([TLS](hosting/tls.md)).
 - Registration is closed by default: create accounts with `swairm-operator create` ([Authentication](internals/authentication.md)).
 
 ## Continuous integration
@@ -86,13 +86,13 @@ docker compose down       # add --volumes to delete the database and the bundles
 |---|---|
 | `lint` | `uv sync --locked`, Ruff lint and format, mypy |
 | `test` | pytest, then the database tests in `compose.test.yml` |
-| `compose` | the stack starts with `docker compose up --wait` and `/health` answers |
+| `compose` | `install.sh` starts the whole stack, which answers over HTTPS only, and keeps its configuration when run again |
 
 The three jobs are required status checks on `develop` and `main`. The workflow token is read-only, checkouts keep no credentials, and actions and images are pinned by commit SHA or digest.
 
 ## Dependencies
 
-Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the server's Docker image (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
+Dependabot raises alerts and security-update pull requests only, for uv, GitHub Actions and the Docker images of the server and the proxy (`.github/dependabot.yml`). Version updates are done by hand. The PostgreSQL image in `compose.yml` is also updated by hand.
 
 ## Working with Claude Code
 

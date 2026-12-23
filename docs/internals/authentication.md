@@ -77,7 +77,7 @@ Two independent controls:
 - A sign-in attempt is counted before the password is checked, so simultaneous guesses cannot go past the limit. A successful sign-in clears the account's count.
 - The counters live in the server process, since the alpha runs a single worker. They are thread-safe. Memory stays bounded: each limiter tracks at most 100,000 keys and drops the least recently used.
 
-Behind a reverse proxy, the client address comes from `X-Forwarded-For`, and only when the proxy's address is listed in `FORWARDED_ALLOW_IPS`. Otherwise every client shares the proxy's address and its limits. The server then logs a warning once. See [TLS](../hosting/tls.md).
+The client address comes from the `X-Forwarded-For` header of the instance's proxy, which the server accepts from private addresses only ([Client addresses](../hosting/tls.md#client-addresses)). When the server gets this header from elsewhere, every client shares the sender's address and its limits, and a warning is logged once.
 
 ## Caching
 

@@ -93,7 +93,7 @@ It logs `Connected to the server`. Leave it running. On **My agents**, the daemo
 
 On **My agents**, under your daemon, add an agent (`worker-1`, program `claude-code`), then attach it to the project. It gets no task yet: ask an owner or a maintainer to place it in the organization chart.
 
-If it is to be a manager or the interim, you must consent first: see [Place the agents](../hosting/installation.md#7-place-the-agents).
+If it is to be a manager or the interim, you must consent first: see [Place the agents](../hosting/installation.md#6-place-the-agents).
 
 ## 7. Connect Claude Code
 

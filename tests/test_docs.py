@@ -15,6 +15,16 @@ PAGES = [
 LINK = re.compile(r"\]\(([^)#\s]*)(?:#([^)\s]*))?\)")
 MENTION = re.compile(r"(?<![\w/.-])docs/[\w/-]+\.md")
 FENCE = re.compile(r"^```.*?^```", re.MULTILINE | re.DOTALL)
+DEPLOYMENT = (
+    "compose.yml",
+    "compose.test.yml",
+    ".env.example",
+    "install.sh",
+    "server/Dockerfile",
+    "proxy/Dockerfile",
+    "proxy/Caddyfile",
+    ".github/ISSUE_TEMPLATE/decision.yml",
+)
 SOURCES = ("server/src", "daemon/src", "shared/src", "web", "migrations")
 
 
@@ -58,6 +68,7 @@ def test_the_code_names_pages_that_exist() -> None:
         for path in (ROOT / source).rglob("*")
         if path.suffix in {".py", ".js", ".html", ".css"}
     ]
+    files += [ROOT / name for name in DEPLOYMENT]
     missing = {
         f"{path.relative_to(ROOT)}: {name}"
         for path in files

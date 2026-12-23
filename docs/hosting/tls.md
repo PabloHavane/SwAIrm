@@ -1,6 +1,6 @@
 # TLS
 
-A SwAIrm instance is reached over HTTPS only. The server speaks plain HTTP on `127.0.0.1:8000`. A TLS reverse proxy on the same machine terminates HTTPS and forwards requests to it. This page shows one setup with Caddy, which obtains and renews certificates automatically. Any reverse proxy that does the same works.
+A SwAIrm instance is reached over HTTPS only. The `proxy` service of `compose.yml` runs [Caddy](https://caddyserver.com/), which gets the certificate, renews it, and forwards the requests to the server. It is always on: there is nothing to install or configure beside the domain name.
 
 ## Why it is required
 
@@ -8,50 +8,36 @@ A SwAIrm instance is reached over HTTPS only. The server speaks plain HTTP on `1
 - Passwords and session tokens must never cross a network in clear text.
 - Daemons connect over TLS too ([Architecture](../concepts/architecture.md)).
 
-## Caddy
+## The domain name
 
-The `Caddyfile`, with your domain name in place of `swairm.example.org`:
+`SWAIRM_DOMAIN` in `.env`, which `install.sh` writes, is the name only, without `https://`, a port or a path.
 
-```
-{
-	servers {
-		timeouts {
-			read_header 10s
-			read_body 10m
-			idle 2m
-		}
-		max_header_size 16KB
-	}
-}
+| Value | Certificate |
+|---|---|
+| `swairm.example.org` | From a public authority (Let's Encrypt or ZeroSSL), obtained at the first start and renewed by itself. The name must point to this machine, and ports 80 and 443 must be reachable from the Internet |
+| `localhost` | Signed by an authority that Caddy creates on this machine: browsers show a warning. For a trial only |
 
-swairm.example.org {
-	reverse_proxy 127.0.0.1:8000 {
-		transport http {
-			max_conns_per_host 400
-		}
-	}
-	header Strict-Transport-Security "max-age=31536000"
-}
-```
+After a change, run `./install.sh` again. The certificates and their keys are in the `proxy-data` volume. Keep it: authorities limit how many certificates they give for one name.
 
-- When Caddy knows a domain name, it gets a certificate for it and redirects HTTP to HTTPS. Ports 80 and 443 must be reachable from the Internet, and Caddy's data directory must be persistent.
-- `reverse_proxy` sends `X-Forwarded-For` and `X-Forwarded-Proto` to the server, passes the original `Host` header, which the [dashboard](../coordination/dashboard.md) needs, and by default ignores the values a client sends.
-- The `servers` block and `max_conns_per_host` bound slow and numerous clients: see [Connection limits](#connection-limits).
-- The `Strict-Transport-Security` header tells browsers to use HTTPS only for this domain for one year. Add it once HTTPS works: browsers remember it.
+## What the proxy does
 
-Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) [`header`](https://caddyserver.com/docs/caddyfile/directives/header) and [global options](https://caddyserver.com/docs/caddyfile/options).
+The configuration is `proxy/Caddyfile`:
+
+- it redirects HTTP to HTTPS, and tells browsers to use HTTPS only for this domain for one year (`Strict-Transport-Security`, except on `localhost`);
+- it passes the original `Host` header, which the [dashboard](../coordination/dashboard.md) needs, and replaces the `X-Forwarded-*` headers that a client sends;
+- it bounds slow and numerous clients: see [Connection limits](#connection-limits).
+
+It faces the Internet, so it can do little else. It runs without any capability, as its own user, on a read-only filesystem, with Caddy's remote control off. It reaches the server, not the database.
+
+Its ports are published on IPv4 only. Through Docker's usual networks, all IPv6 clients would come from one same address, and share one client's limits. Give the domain an `A` record, and no `AAAA` record.
+
+Sources: Caddy's documentation on [automatic HTTPS](https://caddyserver.com/docs/automatic-https), [`reverse_proxy`](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [`header`](https://caddyserver.com/docs/caddyfile/directives/header) and [global options](https://caddyserver.com/docs/caddyfile/options).
 
 ## Client addresses
 
-Rate limits apply per client address. The server (uvicorn) reads the client address from `X-Forwarded-For` only when the request comes from an address listed in `FORWARDED_ALLOW_IPS`. The default is `127.0.0.1,::1`.
+Rate limits apply per client address, which the server (uvicorn) reads from the `X-Forwarded-For` header set by the proxy. It accepts this header from private addresses only (`FORWARDED_ALLOW_IPS` in `compose.yml`): the proxy gets one on Docker's network, not known in advance. The server's port is not published, so only the instance's containers and the programs of the machine itself can reach it. Never publish it: whoever reaches it directly from a private network could pick their own address and dodge the limits.
 
-With Docker Compose, a proxy on the host reaches the server container through Docker's network, from the Compose network's gateway address rather than from `127.0.0.1`. Find it with:
-
-```sh
-docker network inspect swairm_backend --format '{{(index .IPAM.Config 0).Gateway}}'
-```
-
-Then set it in `.env`, for example `FORWARDED_ALLOW_IPS=172.18.0.1`, and restart the server. Without this, every client shares the proxy's address, and so its rate limits. Never set `*`: any client could then pick its own address and dodge the limits.
+If Docker hides the clients' addresses, as its rootless mode may, every client shares the same limits. Check with `docker compose logs server`: the requests must show different addresses.
 
 ## Connection limits
 
@@ -73,11 +59,9 @@ The server's [rate limits](../internals/authentication.md) count requests per cl
 The uvicorn options are in `server/Dockerfile`. Its limit stays above Caddy's, so that requests alone, at the proxy's limit, leave room for the health check.
 
 - Each connected daemon and each open dashboard holds one WebSocket, which only uvicorn's limit counts. They are authenticated before they are kept open; a dashboard's connection without a session is accepted only to say so, at most 10 times a minute per client address. With more than about a hundred, raise `--limit-concurrency` by as many: past it, requests get 503, the health check included.
-- The server knows a client by its address only, before it checks who is calling: the people and daemons behind one address share its 40 places, and leave the other addresses theirs. A client with several addresses, or several IPv6 /64 blocks, has as many shares: block it with the machine's firewall. The cap bounds connections, not the database's work, which all requests share. If `FORWARDED_ALLOW_IPS` is wrong, everyone shares them ([Client addresses](#client-addresses)).
-- uvicorn has no timeout for request headers: the proxy's is the only one. This is one more reason never to expose port 8000.
+- The server knows a client by its address only, before it checks who is calling: the people and daemons behind one address share its 40 places, and leave the other addresses theirs. A client with several addresses, or several IPv6 /64 blocks, has as many shares: block it with the machine's firewall. The cap bounds connections, not the database's work, which all requests share. If Docker hides the clients' addresses, everyone shares them ([Client addresses](#client-addresses)).
+- uvicorn has no timeout for request headers: the proxy's is the only one. This is one more reason never to publish the server's port.
 - Caddy's documentation lists no cap on the connections of clients themselves, and does not say whether `read_body` applies to an open WebSocket. If it closes one, daemons and dashboards reconnect by themselves. To cap connections per address, use the machine's firewall.
-
-With another proxy, set the equivalents: a header timeout of a few seconds, a body timeout above 5 minutes, and a cap on connections to the server.
 
 Source for uvicorn: its [settings](https://uvicorn.dev/settings/).
 
@@ -85,7 +69,7 @@ Source for uvicorn: its [settings](https://uvicorn.dev/settings/).
 
 - `https://swairm.example.org/health` answers `{"status":"ok"}`.
 - `http://swairm.example.org/` redirects to HTTPS.
-- Port 8000 is not reachable from another machine. Compose publishes it on `127.0.0.1` only.
+- `docker compose ps` shows published ports for `proxy` only.
 
 ## Limits
 
@@ -93,4 +77,4 @@ Source for uvicorn: its [settings](https://uvicorn.dev/settings/).
 
 ## Request size
 
-Daemons upload Git bundles of up to 50 MiB to `PUT /api/daemon/tasks/{task_id}/work` ([Bundles](../internals/daemon-protocol.md#bundles)). If your proxy limits request bodies, allow at least that much on this route. The server checks the size itself.
+Daemons upload Git bundles of up to 50 MiB to `PUT /api/daemon/tasks/{task_id}/work` ([Bundles](../internals/daemon-protocol.md#bundles)). The proxy does not limit the size of requests: the server does.

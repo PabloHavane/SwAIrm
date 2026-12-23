@@ -1,11 +1,44 @@
-# SwAIrm instance: server and PostgreSQL.
-# Images are pinned by digest. Both containers run as non-root users, with no
-# added capabilities. The server listens on localhost only: put a TLS reverse
-# proxy in front of it before exposing it (see docs/development.md).
+# SwAIrm instance: HTTPS proxy, server and PostgreSQL. ./install.sh sets it up
+# (docs/hosting/installation.md). Images are pinned by digest. Every container runs as
+# a non-root user, with no capability. Only the proxy is reachable from outside.
 # Only the one-shot migrate service gets the database owner's credentials; the
 # server connects as swairm_server, a least-privilege role (docs/hosting/database-roles.md).
 
 services:
+  proxy:
+    # Caddy: gets the certificate for SWAIRM_DOMAIN and renews it (docs/hosting/tls.md).
+    build:
+      context: ./proxy
+    environment:
+      SWAIRM_DOMAIN: ${SWAIRM_DOMAIN:?Run ./install.sh, or set SWAIRM_DOMAIN in .env (see .env.example)}
+    depends_on:
+      server:
+        condition: service_healthy
+    ports:
+      # IPv4 only: through Docker, every IPv6 client would look like the same one.
+      - "0.0.0.0:80:8080"
+      - "0.0.0.0:443:8443"
+    networks:
+      - edge
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    read_only: true
+    volumes:
+      # The certificates and their keys.
+      - proxy-data:/data
+    tmpfs:
+      - /tmp
+      - /config
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
   db:
     image: postgres:18.7-trixie@sha256:768da55bc59463b98ff61568830df30af8bd092a37cd58b96de65ce3ceb8b2a1
     user: postgres
@@ -61,8 +94,10 @@ services:
     environment:
       # closed (default): accounts are created with swairm-operator; open: anyone may register.
       SWAIRM_REGISTRATION: ${SWAIRM_REGISTRATION:-closed}
-      # Addresses whose X-Forwarded-For is trusted: your TLS reverse proxy (docs/hosting/tls.md).
-      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+      # Who may say which client a request comes from: the proxy, whose address on Docker's
+      # private networks is not known in advance. This port is not published
+      # (docs/hosting/tls.md).
+      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
       # Git bundles exchanged with daemons, readable by the server only (docs/internals/daemon-protocol.md).
       SWAIRM_BUNDLE_DIR: /var/lib/swairm/bundles
       # The GitHub App of this instance; without a client ID, no forge (docs/hosting/forge.md).
@@ -73,10 +108,9 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-    ports:
-      - "127.0.0.1:8000:8000"
     networks:
       - backend
+      - edge
     healthcheck:
       test:
         - CMD
@@ -102,9 +136,12 @@ services:
     restart: unless-stopped
 
 networks:
+  # The database: the proxy is not on it.
   backend:
+  edge:
 
 volumes:
+  proxy-data:
   db-data:
   bundles:
   forge:

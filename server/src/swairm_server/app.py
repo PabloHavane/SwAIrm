@@ -28,6 +28,7 @@ from swairm_server import (
 )
 from swairm_server.auth import AuthSettings, Limiters, build_router, install_protections
 from swairm_server.body_limits import BodyLimits
+from swairm_server.client_share import ClientShare
 from swairm_server.db.setup import alembic_config, check_server_role, latest_revision
 from swairm_server.task_lifecycle import OfferBook
 from swairm_shared.protocol import MCP_PATH
@@ -90,7 +91,8 @@ def create_app(
     )
 
     install_protections(app, limiters)
-    # Added last, so it wraps everything else that may read a body.
+    app.add_middleware(ClientShare)
+    # Added last, so it wraps everything else that may read a body, or refuse one unread.
     app.add_middleware(BodyLimits)
     app.state.limiters = limiters
     app.include_router(build_router(auth_settings, limiters))

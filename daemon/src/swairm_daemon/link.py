@@ -127,7 +127,7 @@ async def session(
     commands, below the server's limit. Between heartbeats the session waits with ``wait``, by
     default until a report arrives (``Outbox.wait``), so that an emergency stop
     reaches the server at once. Once the budget of the other reports is spent, it still
-    wakes for a command or a task event (``wait_urgent``).
+    wakes for a command (``wait_urgent``).
     """
     if wait is None:
         wait = outbox.wait if outbox is not None else anyio.sleep

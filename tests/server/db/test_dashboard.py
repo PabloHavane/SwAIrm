@@ -136,6 +136,18 @@ def test_without_a_session_nothing_is_sent(world: World) -> None:
     assert closed.value.code == dashboard.CLOSE_SIGNED_OUT
 
 
+def test_connections_without_a_session_are_soon_refused_unopened(world: World) -> None:
+    for _ in range(dashboard.SIGNED_OUT_PER_MINUTE):
+        with _connect(world, None) as ws:
+            assert _close_code(ws) == dashboard.CLOSE_SIGNED_OUT
+    with pytest.raises(WebSocketDenialResponse) as refused:
+        _connect(world, None).__enter__()
+    assert refused.value.status_code == 429
+    # Someone signed in behind the same address is not concerned.
+    with _connect(world, "ada") as ws:
+        ws.receive_json()
+
+
 def test_connections_count_in_the_rate_limit(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     app: Any = world.api.client.app
     monkeypatch.setattr(app.state.limiters, "requests", SlidingWindowLimiter(1, 60))

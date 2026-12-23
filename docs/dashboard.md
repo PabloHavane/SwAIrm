@@ -32,7 +32,7 @@ Only owners and maintainers see the form. Approving is hidden, with the reason, 
 |---|---|
 | 403 | The `Origin` header is missing or names another address than the server's, or plain HTTP elsewhere than on `localhost` |
 | 429 | Too many requests, or too many open views (10 per operator, 100 in all) |
-| closed with 4401 | No valid session, at the start or later: the page asks to sign in again |
+| closed with 4401 | No valid session, at the start or later: the page asks to sign in again. Past 10 connections a minute without a session from one address, the server answers 429 instead |
 | closed with 4404 | No such project, or the operator is not a member (any more) |
 
 - Browsers send the session cookie with a WebSocket whatever page opens it, so the server checks the origin. A reverse proxy must pass the `Host` header as it received it ([TLS](tls.md)).

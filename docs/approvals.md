@@ -13,7 +13,9 @@ Some decisions belong to humans: the plan, reorganizations, sensitive work and m
 
 An agent never asks for more than its operator could decide: a plan, a reorganization or a merge into `main` needs an operator who is an owner or a maintainer (`approvals.request`). The manager agent of a developer asks its superior to propose the change. Holding risky work is open to every reviewer, since it only adds a human check.
 
-At most one request of each kind `plan`, `reorganization` and `merge_main` waits per project, and one `sensitive_action` per task. The agent reads the decisions and comments in `get_team`.
+These rights are checked again on approval: if the agent is no longer the director or a manager, if its operator lost the role, or if a change is no longer inside its team, the approval answers 409. Reject such a request.
+
+At most one `plan` and one `merge_main` wait per project, one `reorganization` per agent, and one `sensitive_action` per task. The agent reads the decisions and comments in `get_team`.
 
 ### Plan
 
@@ -29,7 +31,7 @@ At most one request of each kind `plan`, `reorganization` and `merge_main` waits
 }
 ```
 
-On approval, the server creates these tasks with the director as their manager. The director splits and assigns them ([Management tools](management.md)). A task without dependencies is `ready` at once, and may be offered to workers who report directly to the director. If the agent is no longer the director, the approval answers 409: reject the request.
+On approval, the server creates these tasks with the director as their manager. The director splits and assigns them ([Management tools](management.md)). A task without dependencies is `ready` at once, and may be offered to workers who report directly to the director. 
 
 ### Reorganization
 
@@ -57,7 +59,7 @@ When a manager accepts work that needs a human, the task goes to `awaiting_appro
 - **Approve**: the task is `done`. Nothing is merged before #32.
 - **Reject**: the task goes back to `ready` with the comment as `feedback`, and `failure_count` grows by one.
 
-A split task has no review of its own: it is done with its last subtask. When approving would finish such parents, `also_finishes` lists them: check that the subtasks really cover them, or reject. A subtask of a task marked sensitive is sensitive too.
+A split task has no review of its own: it is done with its last subtask. When approving would finish such parents, `also_finishes` lists them: check that the subtasks really cover them, or reject. The approval sends that list back, and answers 409 if it changed meanwhile. A subtask of a task marked sensitive is sensitive too.
 
 The decision is about **one commit**, named by the submitted bundle. The task must still wait for it on that commit, or the approval answers 409.
 
@@ -87,8 +89,10 @@ The timeout never approves anything: it only lets a maintainer decide. Approving
 
 - `decision` is `approve` or `reject`. A rejection needs a `comment`.
 - `commit_sha` is required when the request has one, and must match it (409 otherwise): the human confirms what they looked at.
+- `also_finishes` repeats the list shown by the request, when it is not empty (409 otherwise).
 - A decision is final. A second one answers 409.
-- In answers, `you_may_not_approve` says why the caller may not approve now, or is `null`. `takeover_at` says when a maintainer may decide on a plan.
+- In answers, `you_may_not_approve` says why the caller is not the one to approve now, or is `null`. Approving may still answer 409 for a reason that concerns the request itself, such as a missing consent. `takeover_at` says when a maintainer may decide on a plan.
+- For a reorganization, `placements` gives each change by name, with the agent's operator and its current place, as the server knows them. Trust it, not the names in the justification.
 - `written_by_an_agent` holds the justification and the exact `payload` that an approval executes. It is untrusted text: read it before approving, and a user interface must show it as text only.
 
 ## Audit

@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session
 
-from swairm_server.agents import find_agent, place_agent
+from swairm_server.agents import SUPERIORS, find_agent, place_agent
 from swairm_server.audit import record_event
 from swairm_server.auth import Db
 from swairm_server.db.models import (
@@ -29,7 +29,7 @@ from swairm_server.db.models import (
     Task,
     TaskDependency,
 )
-from swairm_server.projects import RIGHTS, Permission, ProjectAccess, lock_access
+from swairm_server.projects import RIGHTS, Permission, ProjectAccess, allowed, lock_access
 from swairm_server.task_lifecycle import (
     MAX_OPEN_TASKS,
     Actor,
@@ -37,7 +37,7 @@ from swairm_server.task_lifecycle import (
     return_to_team,
     transition,
 )
-from swairm_shared.tools import Comment, ProposePlan, ProposeReorganization
+from swairm_shared.tools import ChartChange, Comment, ProposePlan, ProposeReorganization
 
 MAX_LISTED: Final = 100
 
@@ -51,6 +51,8 @@ class Decision(BaseModel):
     decision: Literal["approve", "reject"]
     # The commit shown to the human, when the request has one: the decision is about it.
     commit_sha: str | None = Field(default=None, max_length=64)
+    # The split tasks shown as finished by this approval (``also_finishes``), if any.
+    also_finishes: list[uuid.UUID] = Field(default_factory=list, max_length=20)
     comment: Comment | None = None
 
     @model_validator(mode="after")
@@ -65,6 +67,18 @@ class WrittenByAnAgent(BaseModel):
 
     justification: str | None
     payload: dict[str, Any] | None
+
+
+class PlacementChange(BaseModel):
+    """One change of a reorganization, as the server knows the agents: the ids an agent
+    writes in its request say nothing to a human."""
+
+    agent_name: str
+    operator_name: str
+    current_role: str
+    current_superior: str | None
+    new_role: str
+    new_superior: str
 
 
 class ApprovalInfo(BaseModel):
@@ -82,7 +96,8 @@ class ApprovalInfo(BaseModel):
     comment: str | None
     # For a plan: when a maintainer may decide in the director's operator's place.
     takeover_at: datetime | None
-    # Why the caller may not approve it now; null if they may, or if it is settled.
+    # Why this caller is not the one to approve it now; null if they are, or if it is
+    # settled. Approving may still answer 409, for reasons that concern the request itself.
     you_may_not_approve: str | None
 
 
@@ -90,6 +105,8 @@ class ApprovalDetail(ApprovalInfo):
     analysis: dict[str, Any] | None
     # Split tasks that approving this work would also finish, with no review of their own.
     also_finishes: list[uuid.UUID]
+    # What a reorganization changes, by name; null if one of its agents is unknown.
+    placements: list[PlacementChange] | None
     written_by_an_agent: WrittenByAnAgent
 
 
@@ -127,6 +144,51 @@ def _facts(approval: Approval) -> dict[str, Any]:
         "commit_sha": approval.commit_sha,
         "matched_rules": list(approval.matched_rules or []),
     }
+
+
+def may_request(db: Session, requester: ProjectAgent, kind: str) -> str | None:
+    """Why this agent may not ask for ``kind`` now, or None: an agent never has more rights
+    than its operator, so it asks only for what the operator's role allows them to decide.
+
+    Checked when it asks, and again when a human approves: both may have changed."""
+    roles = SUPERIORS if kind == "reorganization" else frozenset({"director"})
+    if requester.agent_role not in roles:
+        return "Only the director may ask for this."
+    role = db.scalar(
+        select(Membership.role)
+        .join(Agent, Agent.operator_id == Membership.operator_id)
+        .where(Agent.id == requester.agent_id, Membership.project_id == requester.project_id)
+    )
+    if not allowed(role, "approvals.request"):
+        return "The operator's role does not allow this: the superior may ask."
+    return None
+
+
+def _team_below(db: Session, requester: ProjectAgent) -> set[uuid.UUID]:
+    """The agents under ``requester``, at every level."""
+    rows = db.execute(
+        select(ProjectAgent.id, ProjectAgent.reports_to_id).where(
+            ProjectAgent.project_id == requester.project_id
+        )
+    ).all()
+    if requester.agent_role == "director":
+        # The director proposes for the whole project, a manager for its own team.
+        return {agent for agent, _ in rows} - {requester.id}
+    below: set[uuid.UUID] = set()
+    level = {requester.id}
+    while level := {agent for agent, boss in rows if boss in level} - below - {requester.id}:
+        below |= level
+    return below
+
+
+def out_of_scope(db: Session, requester: ProjectAgent, changes: list[ChartChange]) -> str | None:
+    """Why the requester may not propose these changes now, or None."""
+    team = _team_below(db, requester)
+    if any(change.project_agent_id not in team for change in changes):
+        return "Changes are for agents of the requester's own team."
+    if any(change.reports_to not in team | {requester.id} for change in changes):
+        return "reports_to must be the requester or an agent of its team."
+    return None
 
 
 # --- Who may decide ------------------------------------------------------------------
@@ -177,8 +239,6 @@ def _execute_plan(db: Session, project: Project, approval: Approval, actor: Acto
     """Create the plan's tasks, published to the director that proposed it."""
     plan = ProposePlan.model_validate(approval.payload)
     director, _ = find_agent(db, project.id, approval.requested_by_id)
-    if director.agent_role != "director":
-        raise _conflict("The agent that proposed this plan is no longer the director.")
     still_open = db.scalar(
         select(func.count()).where(
             Task.project_id == project.id, Task.status.not_in(("done", "cancelled"))
@@ -222,7 +282,11 @@ def _execute_reorganization(
 ) -> None:
     """Apply the changes in order, under the same rules as a human's own placement: the
     operator of an agent promoted to manager must have consented (docs/agents.md)."""
-    for change in ProposeReorganization.model_validate(approval.payload).changes:
+    changes = ProposeReorganization.model_validate(approval.payload).changes
+    requester, _ = find_agent(db, project.id, approval.requested_by_id)
+    if (problem := out_of_scope(db, requester, changes)) is not None:
+        raise _conflict(f"This request no longer holds. {problem}")
+    for change in changes:
         placed = find_agent(db, project.id, change.project_agent_id)
         if placed[0].agent_role == "director":
             raise _conflict("Only the lead owner changes the director's place.")
@@ -249,6 +313,10 @@ def _held_task(db: Session, approval: Approval) -> Task | None:
 
 
 def _execute(db: Session, project: Project, approval: Approval, actor: Actor) -> None:
+    if approval.kind != "sensitive_action":
+        requester, _ = find_agent(db, project.id, approval.requested_by_id)
+        if (problem := may_request(db, requester, approval.kind)) is not None:
+            raise _conflict(f"This request no longer holds. {problem}")
     if approval.kind == "plan":
         _execute_plan(db, project, approval, actor)
     elif approval.kind == "reorganization":
@@ -285,6 +353,8 @@ def _decide(
     if approving:
         if project.status != "active":
             raise _conflict("The project is not active.")
+        if body.also_finishes != _also_finished(db, approval):
+            raise _conflict("Approving would finish other tasks than shown: read it again.")
         try:
             _execute(db, project, approval, actor)
         except ValidationError:
@@ -372,11 +442,45 @@ def _also_finished(db: Session, approval: Approval) -> list[uuid.UUID]:
     return finished
 
 
+def _placements(db: Session, approval: Approval) -> list[PlacementChange] | None:
+    if approval.kind != "reorganization":
+        return None
+    try:
+        changes = ProposeReorganization.model_validate(approval.payload).changes
+    except ValidationError:
+        return None
+    rows = db.execute(
+        select(ProjectAgent, Agent.operator_name)
+        .join(Agent, Agent.id == ProjectAgent.agent_id)
+        .where(ProjectAgent.project_id == approval.project_id)
+    ).all()
+    agents = {member.id: member for member, _ in rows}
+    operators = {member.id: name for member, name in rows}
+    if any(c.project_agent_id not in agents or c.reports_to not in agents for c in changes):
+        return None
+    shown = []
+    for change in changes:
+        agent = agents[change.project_agent_id]
+        superior = agents.get(agent.reports_to_id) if agent.reports_to_id else None
+        shown.append(
+            PlacementChange(
+                agent_name=agent.agent_name,
+                operator_name=operators[agent.id],
+                current_role=agent.agent_role,
+                current_superior=superior.agent_name if superior else None,
+                new_role=change.agent_role,
+                new_superior=agents[change.reports_to].agent_name,
+            )
+        )
+    return shown
+
+
 def _detail(db: Session, access: ProjectAccess, approval: Approval) -> ApprovalDetail:
     return ApprovalDetail(
         **_info(db, access, approval),
         analysis=approval.analysis,
         also_finishes=_also_finished(db, approval),
+        placements=_placements(db, approval),
         written_by_an_agent=WrittenByAnAgent(
             justification=approval.justification, payload=approval.payload
         ),

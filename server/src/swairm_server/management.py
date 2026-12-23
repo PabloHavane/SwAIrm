@@ -13,7 +13,7 @@ from typing import Any, Final
 from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from swairm_server.approvals import open_approval
+from swairm_server.approvals import may_request, open_approval, out_of_scope
 from swairm_server.audit import record_event
 from swairm_server.db.models import (
     Agent,
@@ -434,37 +434,29 @@ def resolve_failure(
 # --- Asking humans -------------------------------------------------------------------
 
 
-def _may_request(db: Session, me: ProjectAgent) -> None:
-    """An agent never has more rights than its operator: it asks only for what the
-    operator's role allows them to decide."""
-    role = db.scalar(
-        select(Membership.role)
-        .join(Agent, Agent.operator_id == Membership.operator_id)
-        .where(Agent.id == me.agent_id, Membership.project_id == me.project_id)
-    )
-    if not allowed(role, "approvals.request"):
-        raise Refusal("Your operator's role does not allow this: ask your superior.")
+def _may_request(db: Session, me: ProjectAgent, kind: str) -> None:
+    if (problem := may_request(db, me, kind)) is not None:
+        raise Refusal(problem)
 
 
 def _none_pending(db: Session, me: ProjectAgent, kind: str) -> None:
-    if db.scalar(
-        select(
-            exists().where(
-                Approval.project_id == me.project_id,
-                Approval.kind == kind,
-                Approval.decision == "pending",
-            )
-        )
-    ):
+    """One request of a kind waits at a time: per project for the director's, per agent for
+    a reorganization, so that a manager cannot block the others."""
+    waiting = exists().where(
+        Approval.project_id == me.project_id,
+        Approval.kind == kind,
+        Approval.decision == "pending",
+    )
+    if kind == "reorganization":
+        waiting = waiting.where(Approval.requested_by_id == me.id)
+    if db.scalar(select(waiting)):
         raise Refusal(f"A request of kind {kind} is already waiting for a human's decision.")
 
 
 def propose_plan(
     db: Session, me: ProjectAgent, actor: Actor, arguments: ProposePlan
 ) -> dict[str, Any]:
-    if me.agent_role != "director":
-        raise Refusal("Only the director proposes the plan.")
-    _may_request(db, me)
+    _may_request(db, me, "plan")
     _none_pending(db, me, "plan")
     approval = open_approval(
         db,
@@ -477,42 +469,22 @@ def propose_plan(
     return {"approval_id": str(approval.id), "decision": "pending"}
 
 
-def _team_below(db: Session, me: ProjectAgent) -> set[uuid.UUID]:
-    """The agents under ``me``, at every level."""
-    rows = db.execute(
-        select(ProjectAgent.id, ProjectAgent.reports_to_id).where(
-            ProjectAgent.project_id == me.project_id
-        )
-    ).all()
-    below: set[uuid.UUID] = set()
-    level = {me.id}
-    while level := {agent for agent, boss in rows if boss in level} - below - {me.id}:
-        below |= level
-    return below
-
-
 def propose_reorganization(
     db: Session, me: ProjectAgent, actor: Actor, arguments: ProposeReorganization
 ) -> dict[str, Any]:
-    _may_request(db, me)
+    _may_request(db, me, "reorganization")
     _none_pending(db, me, "reorganization")
-    members = {
-        member.id: member
+    if (problem := out_of_scope(db, me, arguments.changes)) is not None:
+        raise Refusal(problem)
+    promoted = [c.project_agent_id for c in arguments.changes if c.agent_role == "manager"]
+    without_consent = [
+        str(member)
         for member in db.scalars(
-            select(ProjectAgent).where(ProjectAgent.project_id == me.project_id)
+            select(ProjectAgent.id)
+            .where(ProjectAgent.id.in_(promoted), ProjectAgent.manager_consent_at.is_(None))
+            .order_by(ProjectAgent.id)
         )
-    }
-    # The director proposes for the whole project, a manager for its own team.
-    scope = set(members) if me.agent_role == "director" else _team_below(db, me)
-    without_consent = []
-    for change in arguments.changes:
-        if change.project_agent_id not in scope - {me.id}:
-            raise Refusal("You may only propose changes to agents of your team.")
-        if change.reports_to not in scope | {me.id}:
-            raise Refusal("reports_to must be you or an agent of your team.")
-        member = members[change.project_agent_id]
-        if change.agent_role == "manager" and member.manager_consent_at is None:
-            without_consent.append(str(member.id))
+    ]
     approval = open_approval(
         db,
         me,
@@ -536,9 +508,7 @@ def request_approval(
         task = _in_review(db, me, arguments.task_id)
         approval = _hold(db, me, actor, task, ["S7", "flag"], arguments.justification)
     else:
-        if me.agent_role != "director":
-            raise Refusal("Only the director asks for a merge into main.")
-        _may_request(db, me)
+        _may_request(db, me, "merge_main")
         _none_pending(db, me, "merge_main")
         approval = open_approval(
             db,

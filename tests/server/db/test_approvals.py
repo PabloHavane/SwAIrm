@@ -228,6 +228,38 @@ def test_requests_need_the_agents_role_and_its_operators_right(world: World) -> 
         assert _tool(world, "dan", manager, tool, **arguments)[0] is False
 
 
+def test_a_director_whose_operator_lost_the_right_asks_for_nothing(
+    world: World, engine: Engine
+) -> None:
+    director = world.director()
+    plan = _ask(world, "ada", director, "propose_plan", **PLAN)
+    with Session(engine) as db, db.begin():
+        db.execute(
+            update(Membership)
+            .where(Membership.operator_id == uuid.UUID(world.users["ada"].id))
+            .values(role="developer")
+        )
+    merge = {"kind": "merge_main", "justification": "j", "commit_sha": COMMIT}
+    assert _tool(world, "ada", director, "propose_plan", **PLAN)[0] is False
+    assert "operator" in _tool(world, "ada", director, "request_approval", **merge)[1]
+    # Nor is what it asked before executed.
+    _expire(engine)
+    assert _decide(world, "mia", plan, "approve").status_code == 409
+    assert _tasks(engine) == []
+
+
+def test_one_request_of_a_kind_waits_per_project(world: World) -> None:
+    director = world.director()
+    worker = world.attach("ada", "worker-1")
+    change = {"project_agent_id": worker, "agent_role": "worker", "reports_to": director}
+    for tool, arguments in (
+        ("propose_reorganization", {"justification": "j", "changes": [change]}),
+        ("request_approval", {"kind": "merge_main", "justification": "j", "commit_sha": COMMIT}),
+    ):
+        _ask(world, "ada", director, tool, **arguments)
+        assert "already waiting" in _tool(world, "ada", director, tool, **arguments)[1]
+
+
 # --- Reorganization ------------------------------------------------------------------
 
 
@@ -258,6 +290,12 @@ def test_a_promotion_needs_a_human_and_the_operators_own_consent(
             rows = [db.get_one(ProjectAgent, uuid.UUID(member)) for member in (lead, other)]
             return [(row.agent_role, str(row.reports_to_id)) for row in rows]
 
+    url = f"/api/projects/{world.project}/approvals/{approval}"
+    shown = world.api.call(world.users["mia"], "GET", url).json()["placements"]
+    assert [(p["agent_name"], p["operator_name"], p["new_superior"]) for p in shown] == [
+        ("lead", "dan", "director"),
+        ("other", "mia", "lead"),
+    ]
     before = places()
     # The approver, even the lead owner, never consents for Dan.
     assert _decide(world, "ada", approval, "approve").status_code == 409
@@ -291,6 +329,29 @@ def test_a_refused_change_undoes_the_whole_reorganization(world: World, engine: 
             AuditEvent.action == "agent.placed", AuditEvent.target == f"project_agent:{first}"
         )
         assert db.scalar(placed) == 0
+
+
+@pytest.mark.parametrize("lost", ["requester_demoted", "agent_moved"])
+def test_a_reorganization_that_left_its_requesters_reach_is_not_executed(
+    world: World, engine: Engine, lost: str
+) -> None:
+    director = world.director()
+    mine, theirs = world.manager("mia", "mine", director), world.manager("ada", "theirs", director)
+    member = world.attach("mia", "member")
+    assert world.place("ada", member, "worker", mine) == 200
+    change = {"project_agent_id": member, "agent_role": "worker", "reports_to": mine}
+    change["domain"] = "api"
+    approval = _ask(
+        world, "mia", mine, "propose_reorganization", justification="j", changes=[change]
+    )
+    assert world.place("ada", member, "worker", theirs) == 200
+    if lost == "requester_demoted":
+        assert world.place("ada", mine, "worker", director) == 200
+    assert _decide(world, "ada", approval, "approve").status_code == 409
+    with Session(engine) as db:
+        row = db.get_one(ProjectAgent, uuid.UUID(member))
+        assert (str(row.reports_to_id), row.domain) == (theirs, None)
+    assert _decide(world, "ada", approval, "reject").status_code == 200
 
 
 def test_a_manager_proposes_for_its_own_team_only(world: World) -> None:
@@ -424,7 +485,12 @@ def test_the_approver_sees_the_split_tasks_it_would_finish(
     assert _decide(world, "ada", approval, "approve", commit_sha=COMMIT).status_code == 200
     approval, finishes = ask(last)
     assert finishes == [middle, top]
-    assert _decide(world, "ada", approval, "approve", commit_sha=COMMIT).status_code == 200
+    # The human confirms what they were shown.
+    for shown in ([], [middle]):
+        answer = _decide(world, "ada", approval, "approve", commit_sha=COMMIT, also_finishes=shown)
+        assert answer.status_code == 409
+    answer = _decide(world, "ada", approval, "approve", commit_sha=COMMIT, also_finishes=finishes)
+    assert answer.status_code == 200
     assert {task.status for task in _tasks(engine)} == {"done"}
 
 

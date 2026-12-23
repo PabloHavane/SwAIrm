@@ -33,7 +33,7 @@ status() { agent curl --silent --output /dev/null --max-time 20 --write-out "%{h
 [[ $(status https://example.org/) == 403\ * ]] || refuse "another domain is within reach"
 [[ $(status https://1.1.1.1/) == 403\ * ]] || refuse "a bare address is within reach"
 [[ $(status https://api.anthropic.com:8443/) == 403\ * ]] || refuse "another port is within reach"
-[[ $(status http://api.anthropic.com/) == *403 ]] || refuse "plain HTTP is within reach"
+[[ $(status --proxy http://egress:3128 http://api.anthropic.com/) == *403 ]] || refuse "plain HTTP is within reach"
 ! agent curl --silent --max-time 5 --noproxy '*' https://1.1.1.1/ || refuse "the agent goes around the proxy"
 ! agent getent hosts example.org || refuse "the agent resolves names by itself"
 gateway=$(docker network inspect swairm-agent-ci-check_agent --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')

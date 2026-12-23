@@ -408,7 +408,10 @@ class Message(Base):
         CheckConstraint(
             "(channel = 'direct') = (recipient_id IS NOT NULL)", name="recipient_only_if_direct"
         ),
-        Index("ix_message_project_id_channel_created_at", "project_id", "channel", "created_at"),
+        # Ids are in order of time. Nothing deletes a message: every read is a page.
+        Index("ix_message_project_id_channel_id", "project_id", "channel", "id"),
+        Index("ix_message_team_id_id", "team_id", "id"),
+        Index("ix_message_sender_id_created_at", "sender_id", "created_at"),
     )
 
 

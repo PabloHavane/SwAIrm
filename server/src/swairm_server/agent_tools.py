@@ -506,15 +506,14 @@ def run_tool(
     audit("agent_tool.called" if allowed_call else "agent_tool.denied")
     if parsed is None:
         return ToolError(REFUSED)
-    if TOOL_RULES[tool].writes:
-        # ``audit`` holds the chain's lock: a change of status or of rights waits, or is
-        # seen here, even one committed while this call was waiting.
-        status, now = _refreshed(db, caller)
-        if now is None or not permitted(now, tool):
-            audit("agent_tool.denied")
-            return ToolError(REFUSED)
-        if status != "active":
-            return ToolError(INACTIVE)
+    # ``audit`` holds the chain's lock: a change of status or of rights waits, or is seen
+    # here, even one committed while this call was waiting.
+    status, now = _refreshed(db, caller)
+    if now is None or not permitted(now, tool):
+        audit("agent_tool.denied")
+        return ToolError(REFUSED)
+    if TOOL_RULES[tool].writes and status != "active":
+        return ToolError(INACTIVE)
     if tool in BEFORE and (error := BEFORE[tool](db, caller, parsed)) is not None:
         return error
     try:

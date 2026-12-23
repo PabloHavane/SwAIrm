@@ -28,7 +28,7 @@ from swairm_shared.tools import (
     input_schema,
 )
 
-# The daemon's answers carry at most a task offer (about 50 KB once escaped).
+# The largest answer is a page of 20 messages of 2,000 characters, 4 bytes each at most.
 MAX_ANSWER_BYTES: Final = 256 * 1024
 
 INSTRUCTIONS: Final = (

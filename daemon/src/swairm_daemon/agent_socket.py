@@ -393,4 +393,7 @@ def _error(request: Request, message: str) -> dict[str, object]:
 
 async def _send(stream: SocketStream, answer: dict[str, object]) -> None:
     with contextlib.suppress(anyio.BrokenResourceError, anyio.ClosedResourceError):
-        await stream.send(json.dumps(answer).encode() + b"\n")
+        # Not escaped to ASCII, which would triple the size of some texts: the bridge reads
+        # a bounded answer (``MAX_ANSWER_BYTES``).
+        text = json.dumps(answer, ensure_ascii=False)
+        await stream.send(text.encode(errors="replace") + b"\n")
